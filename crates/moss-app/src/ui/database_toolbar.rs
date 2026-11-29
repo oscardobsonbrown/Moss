@@ -117,8 +117,10 @@ pub fn view(s: &State, t: Theme) -> El {
     let is_list = kind == Some(ViewKind::List);
     let width = rune::memo::layout_with("db-toolbar", |r| r[2]).unwrap_or(360.);
     let filter_count = super::filter_builder::active_filter_count(s);
-    let action_width = 140.
-        + super::filter_builder::toolbar_button_width_for_count(filter_count)
+    let compact = width < 580.;
+    let search_w = if compact { 120. } else { 140. };
+    let action_width = search_w
+        + super::filter_builder::toolbar_button_width_for_count(filter_count, compact)
         + 6.
         + 32.
         + text_width("New")
@@ -242,7 +244,7 @@ pub fn view(s: &State, t: Theme) -> El {
         )
     });
     let search = super::inputs::field(&s.filter, "db-filter", "Search records", t)
-        .w(140.)
+        .w(search_w)
         .label("Search records")
         .on_edit(|s: &mut State| &mut s.filter)
         .on_input_change(|s: &mut State, tx| {
@@ -259,6 +261,7 @@ pub fn view(s: &State, t: Theme) -> El {
         .child(super::filter_builder::toolbar_button_with_count(
             s,
             filter_count,
+            compact,
             t,
         ))
         .child(

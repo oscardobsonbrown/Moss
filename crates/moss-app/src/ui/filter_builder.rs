@@ -84,11 +84,12 @@ pub(crate) fn active_filter_count(s: &State) -> usize {
     s.active_view_filter_count()
 }
 
-pub(crate) fn toolbar_button_with_count(s: &State, count: usize, t: Theme) -> El {
+pub(crate) fn toolbar_button_with_count(s: &State, count: usize, compact: bool, t: Theme) -> El {
     let is_open = s.filter_builder.is_some();
+    let icon_only = compact && count == 0;
     rune::memo(
         "db-filter-builder",
-        (count, is_open, t.dark, t.bg.r.to_bits()),
+        (count, is_open, icon_only, t.dark, t.bg.r.to_bits()),
         || {
             let label_text = match count {
                 0 => "Filter".to_owned(),
@@ -110,38 +111,55 @@ pub(crate) fn toolbar_button_with_count(s: &State, count: usize, t: Theme) -> El
             } else {
                 Color::TRANSPARENT
             };
-            row()
-                .h(30.)
-                .px(9.)
-                .gap(5.)
-                .center_y()
-                .radius(6.)
-                .fill(bg)
-                .border(1., border_color)
-                .hover(if count > 0 {
-                    green_dot.alpha(if t.dark { 0.28 } else { 0.22 })
-                } else {
-                    t.hover
-                })
-                .press(t.selected)
-                .role("button")
-                .label(&label_text)
-                .focusable(true)
-                .child(rune::icon(&FUNNEL_SIMPLE, 15.).color(fg))
-                .child(
-                    rune::text(&label_text)
-                        .font(TextStyle::new(13.5, 500.).family(Family::Sans))
-                        .color(if count > 0 { t.text } else { t.text }),
-                )
-                .on_press_tx(|s: &mut State, tx| {
-                    s.toggle_filter_builder(Some("db-filter-builder".into()));
-                    tx.instant();
-                })
+            let btn = if icon_only {
+                row()
+                    .size(32., 32.)
+                    .center()
+                    .radius(6.)
+                    .fill(bg)
+                    .hover(t.hover)
+                    .press(t.selected)
+                    .role("button")
+                    .label(&label_text)
+                    .focusable(true)
+                    .child(rune::icon(&FUNNEL_SIMPLE, 16.).color(fg))
+            } else {
+                row()
+                    .h(30.)
+                    .px(9.)
+                    .gap(5.)
+                    .center_y()
+                    .radius(6.)
+                    .fill(bg)
+                    .border(1., border_color)
+                    .hover(if count > 0 {
+                        green_dot.alpha(if t.dark { 0.28 } else { 0.22 })
+                    } else {
+                        t.hover
+                    })
+                    .press(t.selected)
+                    .role("button")
+                    .label(&label_text)
+                    .focusable(true)
+                    .child(rune::icon(&FUNNEL_SIMPLE, 15.).color(fg))
+                    .child(
+                        rune::text(&label_text)
+                            .font(TextStyle::new(13.5, 500.).family(Family::Sans))
+                            .color(t.text),
+                    )
+            };
+            btn.on_press_tx(|s: &mut State, tx| {
+                s.toggle_filter_builder(Some("db-filter-builder".into()));
+                tx.instant();
+            })
         },
     )
 }
 
-pub(crate) fn toolbar_button_width_for_count(count: usize) -> f32 {
+pub(crate) fn toolbar_button_width_for_count(count: usize, compact: bool) -> f32 {
+    if compact && count == 0 {
+        return 32.;
+    }
     TOOLBAR_BTN_WIDTH_CACHE.with(|cell| {
         if let Some(&w) = cell.borrow().get(&count) {
             return w;
