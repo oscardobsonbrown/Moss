@@ -156,7 +156,16 @@ mod tests {
             assert!(!json.contains("{{"), "unresolved palette token in style");
             let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid style JSON");
             assert_eq!(parsed["version"], 8);
-            assert_eq!(parsed["layers"].as_array().unwrap().len(), 22);
+            assert_eq!(parsed["layers"].as_array().unwrap().len(), 25);
+        }
+        let light = moss_maplibre::style_json(false);
+        for hex in [
+            "#3399b8", "#48accc", "#58b9d9", "#6fc3dc", "#d3d5d9", "#a4b6c9", "#dbcfaa", "#85b6a0",
+        ] {
+            assert!(
+                light.contains(hex),
+                "light map style must include island palette color {hex}"
+            );
         }
     }
 

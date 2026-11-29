@@ -7,8 +7,13 @@
     { "id": "background", "type": "background", "paint": { "background-color": "{{LAND}}" } },
     {
       "id": "landcover-natural", "type": "fill", "source": "openmaptiles", "source-layer": "landcover",
-      "filter": ["!=", "class", "ice"],
-      "paint": { "fill-color": "{{NATURAL}}", "fill-opacity": 0.7 }
+      "filter": ["!in", "class", "ice", "sand"],
+      "paint": { "fill-color": "{{NATURAL}}", "fill-opacity": 0.5 }
+    },
+    {
+      "id": "landcover-sand", "type": "fill", "source": "openmaptiles", "source-layer": "landcover",
+      "filter": ["==", "class", "sand"],
+      "paint": { "fill-color": "{{SAND}}", "fill-opacity": 1.0 }
     },
     {
       "id": "landuse-park", "type": "fill", "source": "openmaptiles", "source-layer": "landuse",
@@ -26,11 +31,22 @@
       "filter": ["==", "class", "aerodrome"],
       "paint": { "fill-color": "{{AIRPORT}}" }
     },
-    { "id": "water", "type": "fill", "source": "openmaptiles", "source-layer": "water", "paint": { "fill-color": "{{WATER}}" } },
+    {
+      "id": "water", "type": "fill", "source": "openmaptiles", "source-layer": "water",
+      "paint": { "fill-color": ["interpolate", ["linear"], ["zoom"], 3, "{{WATER_DEEP}}", 8, "{{WATER}}"] }
+    },
+    {
+      "id": "water-inland", "type": "fill", "source": "openmaptiles", "source-layer": "water",
+      "filter": ["all", ["has", "class"], ["!=", "class", "ocean"]],
+      "paint": { "fill-color": ["match", ["get", "class"], ["pond", "swimming_pool", "dock"], "{{WATER_SHOAL}}", "{{WATER_LAGOON}}"] }
+    },
     {
       "id": "waterway", "type": "line", "source": "openmaptiles", "source-layer": "waterway", "minzoom": 9,
       "layout": { "line-cap": "round", "line-join": "round" },
-      "paint": { "line-color": "{{WATER}}", "line-width": ["interpolate", ["linear"], ["zoom"], 9, 0.8, 15, 3.0] }
+      "paint": {
+        "line-color": "{{WATER_SHOAL}}",
+        "line-width": ["interpolate", ["linear"], ["zoom"], 9, 0.8, 15, 3.0]
+      }
     },
     {
       "id": "aeroway-fill", "type": "fill", "source": "openmaptiles", "source-layer": "aeroway",
@@ -40,7 +56,11 @@
     {
       "id": "aeroway-line", "type": "line", "source": "openmaptiles", "source-layer": "aeroway",
       "filter": ["==", "$type", "LineString"],
-      "paint": { "line-color": "{{AIRPORT}}", "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.0, 15, 6.0] }
+      "paint": { "line-color": "{{AIRPORT_RUNWAY}}", "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.0, 15, 6.0] }
+    },
+    {
+      "id": "building-shade", "type": "fill", "source": "openmaptiles", "source-layer": "building", "minzoom": 14,
+      "paint": { "fill-color": "{{BUILDING_SHADE}}", "fill-translate": [1.5, 1.5] }
     },
     {
       "id": "building", "type": "fill", "source": "openmaptiles", "source-layer": "building", "minzoom": 14,
@@ -101,7 +121,7 @@
         "text-size": ["interpolate", ["linear"], ["zoom"], 13.5, 10, 16, 12],
         "symbol-placement": "line", "text-max-angle": 30
       },
-      "paint": { "text-color": "{{LBL_ROAD}}", "text-halo-color": "{{LAND}}", "text-halo-width": 1.5 }
+      "paint": { "text-color": "{{LBL_ROAD}}", "text-halo-color": "{{LBL_ROAD_HALO}}", "text-halo-width": 1.5 }
     },
     {
       "id": "label-suburb", "type": "symbol", "source": "openmaptiles", "source-layer": "place", "minzoom": 11, "maxzoom": 15,
@@ -112,7 +132,7 @@
         "text-size": ["interpolate", ["linear"], ["zoom"], 11, 10, 14, 12],
         "text-transform": "uppercase", "text-letter-spacing": 0.08
       },
-      "paint": { "text-color": "{{LBL_SUBURB}}", "text-halo-color": "{{LAND}}", "text-halo-width": 1.5 }
+      "paint": { "text-color": "{{LBL_SUBURB}}", "text-halo-color": "{{LBL_HALO}}", "text-halo-width": 1.5 }
     },
     {
       "id": "label-city", "type": "symbol", "source": "openmaptiles", "source-layer": "place",
@@ -122,7 +142,7 @@
         "text-font": ["Noto Sans Bold"],
         "text-size": ["interpolate", ["linear"], ["zoom"], 6, 11, 12, 16, 15, 19]
       },
-      "paint": { "text-color": "{{LBL_CITY}}", "text-halo-color": "{{LAND}}", "text-halo-width": 1.8 }
+      "paint": { "text-color": "{{LBL_CITY}}", "text-halo-color": "{{LBL_HALO}}", "text-halo-width": 1.8 }
     },
     {
       "id": "label-country", "type": "symbol", "source": "openmaptiles", "source-layer": "place", "maxzoom": 7,
@@ -131,7 +151,7 @@
         "text-field": ["coalesce", ["get", "name:en"], ["get", "name:latin"], ["get", "name"]],
         "text-font": ["Noto Sans Bold"], "text-size": 12
       },
-      "paint": { "text-color": "{{LBL_COUNTRY}}", "text-halo-color": "{{LAND}}", "text-halo-width": 1.5 }
+      "paint": { "text-color": "{{LBL_COUNTRY}}", "text-halo-color": "{{LBL_HALO}}", "text-halo-width": 1.5 }
     }
   ]
 }

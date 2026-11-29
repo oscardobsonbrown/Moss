@@ -19,7 +19,7 @@ pub fn canvas(
     key_prefix: &str,
 ) -> El {
     let map_fill = if surface.is_some() && tiles.is_empty() {
-        let hex = if t.dark { 0x1f2124u32 } else { 0xf7f1dfu32 };
+        let hex = if t.dark { 0x1f2124u32 } else { 0xe4e8ecu32 };
         Color {
             r: rune::color::srgb_decode(((hex >> 16) & 255) as f32 / 255.),
             g: rune::color::srgb_decode(((hex >> 8) & 255) as f32 / 255.),
