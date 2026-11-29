@@ -35,6 +35,23 @@ pub struct MapDrag {
     pub start: crate::map_view::MapViewport,
     pub preview: crate::map_view::MapViewport,
 }
+#[derive(Clone, Debug)]
+pub struct WidgetDrag {
+    pub widget_id: String,
+    pub moved: bool,
+    pub origin: [f32; 2],
+    pub delta: [f32; 2],
+    pub point: [f32; 2],
+    /// Widget ID to insert before (`None` = append at end of grid).
+    pub before: Option<String>,
+    /// Visual indicator anchor: `(widget_id, after_trailing_edge)`.
+    pub indicator: Option<(String, bool)>,
+}
+#[derive(Clone, Debug)]
+pub struct HeightDrag {
+    pub widget_id: String,
+    pub preview: u16,
+}
 pub struct DashboardState {
     pub editing: bool,
     pub adding: bool,
@@ -45,8 +62,14 @@ pub struct DashboardState {
     pub chart_drilldown: Option<(String, usize)>,
     pub chart_settings: Option<String>,
     pub chart_settings_source: Option<Database>,
+    pub widget_menu: Option<String>,
+    pub widget_rects: BTreeMap<String, [f32; 4]>,
+    pub widget_drag: Option<WidgetDrag>,
+    pub height_drag: Option<HeightDrag>,
+    pub container_width: f32,
     pub filter_widget: Option<String>,
     pub filter_property: Option<(String, moss_core::PropertyKind)>,
+    pub filter_show_all_fields: bool,
     pub filter_input: rune::TextEdit,
     pub source_input: rune::TextEdit,
     pub source_search: String,
@@ -79,8 +102,14 @@ impl Default for DashboardState {
             chart_drilldown: None,
             chart_settings: None,
             chart_settings_source: None,
+            widget_menu: None,
+            widget_rects: BTreeMap::new(),
+            widget_drag: None,
+            height_drag: None,
+            container_width: 1080.,
             filter_widget: None,
             filter_property: None,
+            filter_show_all_fields: false,
             filter_input: rune::TextEdit::new(""),
             source_input: rune::TextEdit::new(""),
             source_search: String::new(),
@@ -132,7 +161,7 @@ impl Drop for DashboardState {
     }
 }
 impl State {
-    fn dashboard_target(&self) -> Option<(String, String, DashboardConfig)> {
+    pub(crate) fn dashboard_target(&self) -> Option<(String, String, DashboardConfig)> {
         let tab = self.tab()?;
         let db = tab.database.as_ref()?;
         let view = db.views.get(tab.view)?;
@@ -218,17 +247,61 @@ impl State {
             .zoomed(delta);
         state.map_viewports.insert(id.to_owned(), viewport);
     }
-    pub fn dashboard_apply_filter(&mut self) {
-        let Some((name, kind)) = self.database_views.dashboard.filter_property.clone() else {
+    #[cfg(test)]
+    pub fn dashboard_open_filter(&mut self, widget_id: Option<String>) {
+        let already_same = self.database_views.dashboard.filtering
+            && self.database_views.dashboard.filter_widget == widget_id;
+        if already_same {
+            self.database_views.dashboard.filtering = false;
             return;
+        }
+        let default_prop = best_default_filter_property(
+            &self.database_views.dashboard.widgets,
+            widget_id.as_deref(),
+        );
+        let d = &mut self.database_views.dashboard;
+        d.filtering = true;
+        d.adding = false;
+        d.widget_menu = None;
+        d.filter_widget = widget_id;
+        d.filter_property = default_prop;
+        d.filter_show_all_fields = false;
+        d.filter_input.replace_text("");
+        d.error = None;
+    }
+    pub fn dashboard_apply_filter(&mut self) {
+        let text = self
+            .database_views
+            .dashboard
+            .filter_input
+            .text
+            .trim()
+            .to_owned();
+        if text.is_empty() {
+            return;
+        }
+        if self.dashboard_apply_filter_inner(&text, true) {
+            self.database_views.dashboard.filter_input.replace_text("");
+        }
+    }
+    #[cfg(test)]
+    pub fn dashboard_apply_filter_value(&mut self, raw: &str) {
+        self.dashboard_apply_filter_inner(raw, true);
+    }
+    pub fn dashboard_toggle_filter_value(&mut self, raw: &str) {
+        self.dashboard_apply_filter_inner(raw, false);
+    }
+    fn dashboard_apply_filter_inner(&mut self, raw: &str, close_on_save: bool) -> bool {
+        let Some((name, kind)) = self.database_views.dashboard.filter_property.clone() else {
+            return false;
         };
-        let text = self.database_views.dashboard.filter_input.text.trim();
+        let text = raw.trim();
         let value = if kind == moss_core::PropertyKind::Number {
             match text.parse::<f64>() {
                 Ok(v) if v.is_finite() => serde_json::json!(v),
                 _ => {
                     self.database_views.dashboard.error = Some("Enter a valid number.".into());
-                    return;
+                    return false;
                 }
             }
         } else if kind == moss_core::PropertyKind::Checkbox {
@@ -237,20 +310,31 @@ impl State {
                 "false" => serde_json::json!(false),
                 _ => {
                     self.database_views.dashboard.error = Some("Enter true or false.".into());
-                    return;
+                    return false;
                 }
             }
         } else if kind == moss_core::PropertyKind::Date {
             if chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").is_err() {
                 self.database_views.dashboard.error = Some("Enter a date as YYYY-MM-DD.".into());
-                return;
+                return false;
             }
             serde_json::json!(text)
         } else {
             serde_json::json!(text)
         };
+        let op = if kind == moss_core::PropertyKind::MultiSelect {
+            moss_core::FilterOp::Contains
+        } else {
+            moss_core::FilterOp::Eq
+        };
+        let single_choice = matches!(
+            kind,
+            moss_core::PropertyKind::Select
+                | moss_core::PropertyKind::Status
+                | moss_core::PropertyKind::Checkbox
+        );
         let Some((_, _, mut config)) = self.dashboard_target() else {
-            return;
+            return false;
         };
         if let Some(widget_id) = self.database_views.dashboard.filter_widget.clone() {
             let Some(data) = self
@@ -260,7 +344,7 @@ impl State {
                 .get(&widget_id)
                 .and_then(|v| v.as_ref().ok())
             else {
-                return;
+                return false;
             };
             let mut matches = data
                 .database
@@ -268,44 +352,83 @@ impl State {
                 .iter()
                 .filter(|p| p.name == name && p.kind == kind);
             let Some(property) = matches.next() else {
-                return;
+                return false;
             };
             if matches.next().is_some() {
                 self.database_views.dashboard.error = Some("Property name is ambiguous.".into());
-                return;
+                return false;
             }
-            let rule = FilterExpr::Rule(moss_core::FilterRule {
+            let new_rule = moss_core::FilterRule {
                 property_id: property.id.clone(),
-                op: moss_core::FilterOp::Eq,
+                op,
                 value,
-            });
+            };
             let Some(widget) = config.widgets.iter_mut().find(|w| w.id == widget_id) else {
-                return;
+                return false;
             };
             let mut query = widget.query.clone().unwrap_or_default();
-            query.filter = Some(match query.filter.take() {
-                Some(saved) => FilterExpr::All(vec![saved, rule]),
-                None => rule,
-            });
-            widget.query = Some(query);
+            let mut rules = flatten_and_rules(query.filter.take());
+            if let Some(pos) = rules.iter().position(|r| {
+                r.property_id == new_rule.property_id
+                    && r.op == new_rule.op
+                    && r.value == new_rule.value
+            }) {
+                rules.remove(pos);
+            } else {
+                if single_choice {
+                    rules.retain(|r| r.property_id != new_rule.property_id);
+                }
+                rules.push(new_rule);
+            }
+            query.filter = fold_and_rules(rules);
+            widget.query = if query.filter.is_none() && query.sorts.is_empty() {
+                None
+            } else {
+                Some(query)
+            };
+        } else if let Some(pos) = config.global_filters.iter().position(|f| {
+            f.property_name == name && f.property_kind == kind && f.op == op && f.value == value
+        }) {
+            config.global_filters.remove(pos);
         } else {
+            if single_choice {
+                config
+                    .global_filters
+                    .retain(|f| !(f.property_name == name && f.property_kind == kind));
+            }
             config
                 .global_filters
                 .push(moss_core::dashboard::DashboardFilter {
                     property_name: name,
                     property_kind: kind,
-                    op: moss_core::FilterOp::Eq,
+                    op,
                     value,
                 });
         }
         if self.dashboard_save(config) {
-            self.database_views.dashboard.filtering = false;
+            if close_on_save {
+                self.database_views.dashboard.filtering = false;
+            }
+            return true;
         }
+        false
     }
     pub fn dashboard_remove_filter(&mut self, index: usize) {
         if let Some((_, _, mut config)) = self.dashboard_target() {
             if index < config.global_filters.len() {
                 config.global_filters.remove(index);
+                self.dashboard_save(config);
+            }
+        }
+    }
+    pub fn dashboard_clear_filters(&mut self) {
+        if let Some(widget_id) = self.database_views.dashboard.filter_widget.clone() {
+            self.dashboard_reset_widget_query(&widget_id);
+            return;
+        }
+        if let Some((_, _, mut config)) = self.dashboard_target() {
+            if !config.global_filters.is_empty() {
+                config.global_filters.clear();
                 self.dashboard_save(config);
             }
         }
@@ -482,18 +605,6 @@ impl State {
             }
         }
     }
-    pub fn dashboard_move_widget(&mut self, id: &str, delta: isize) {
-        if let Some((_, _, mut c)) = self.dashboard_target() {
-            if let Some(i) = c.widgets.iter().position(|w| w.id == id) {
-                let target = (i as isize + delta).clamp(0, c.widgets.len() as isize - 1) as usize;
-                if target != i {
-                    let w = c.widgets.remove(i);
-                    c.widgets.insert(target, w);
-                    self.dashboard_save(c);
-                }
-            }
-        }
-    }
     pub fn dashboard_reorder_widget(&mut self, id: &str, before: &str) {
         if id == before {
             return;
@@ -511,6 +622,7 @@ impl State {
             }
         }
     }
+    #[cfg(test)]
     pub fn dashboard_resize_width(&mut self, id: &str, delta: i8) {
         if let Some((_, _, mut config)) = self.dashboard_target() {
             if let Some(widget) = config.widgets.iter_mut().find(|w| w.id == id) {
@@ -519,6 +631,29 @@ impl State {
             }
         }
     }
+    pub fn dashboard_set_width(&mut self, id: &str, width: u8) {
+        if let Some((_, _, mut config)) = self.dashboard_target() {
+            if let Some(widget) = config.widgets.iter_mut().find(|w| w.id == id) {
+                let next = width.clamp(1, 4);
+                if widget.width != next {
+                    widget.width = next;
+                    self.dashboard_save(config);
+                }
+            }
+        }
+    }
+    pub fn dashboard_set_height(&mut self, id: &str, height: u16) {
+        if let Some((_, _, mut c)) = self.dashboard_target() {
+            if let Some(w) = c.widgets.iter_mut().find(|w| w.id == id) {
+                let next = height.clamp(120, 1200);
+                if w.height != next {
+                    w.height = next;
+                    self.dashboard_save(c);
+                }
+            }
+        }
+    }
+    #[cfg(test)]
     pub fn dashboard_resize_widget(&mut self, id: &str, delta: i16) {
         if let Some((_, _, mut c)) = self.dashboard_target() {
             if let Some(w) = c.widgets.iter_mut().find(|w| w.id == id) {
@@ -526,6 +661,275 @@ impl State {
                 self.dashboard_save(c);
             }
         }
+    }
+    pub fn dashboard_widget_drag(
+        &mut self,
+        widget_id: &str,
+        ordered_ids: &[String],
+        drag: &rune::Drag,
+        tx: &mut Tx,
+    ) {
+        if drag.cancelled() {
+            self.database_views.dashboard.widget_drag = None;
+            tx.instant();
+            return;
+        }
+        if drag.phase == rune::Phase::Down {
+            let point = drag.window_point();
+            let rect = self
+                .database_views
+                .dashboard
+                .widget_rects
+                .get(widget_id)
+                .copied();
+            let origin = rect
+                .map(|r| [r[0], r[1]])
+                .unwrap_or([point[0] - drag.x, point[1] - drag.y]);
+            self.database_views.dashboard.widget_menu = None;
+            self.database_views.dashboard.widget_drag = Some(WidgetDrag {
+                widget_id: widget_id.to_owned(),
+                moved: false,
+                origin,
+                delta: [0., 0.],
+                point,
+                before: None,
+                indicator: None,
+            });
+            tx.live_only();
+            return;
+        }
+        let point = drag.window_point();
+        let (before, indicator) = compute_widget_drop(
+            &self.database_views.dashboard.widget_rects,
+            ordered_ids,
+            widget_id,
+            point,
+        );
+        let Some(active) = &mut self.database_views.dashboard.widget_drag else {
+            return;
+        };
+        if active.widget_id != widget_id {
+            return;
+        }
+        active.moved |= drag.dx.hypot(drag.dy) >= 5.;
+        active.delta = [drag.dx, drag.dy];
+        active.point = point;
+        active.before = before;
+        active.indicator = indicator;
+
+        if drag.phase == rune::Phase::Up {
+            let active = self.database_views.dashboard.widget_drag.take().unwrap();
+            if active.moved && active.indicator.is_some() {
+                let target_before = active.before.as_deref().unwrap_or("");
+                self.dashboard_reorder_widget(&active.widget_id, target_before);
+            }
+            tx.instant();
+            return;
+        }
+        tx.instant();
+    }
+    pub fn dashboard_height_drag(
+        &mut self,
+        widget_id: &str,
+        start_height: u16,
+        drag: &rune::Drag,
+        tx: &mut Tx,
+    ) {
+        if drag.cancelled() {
+            self.database_views.dashboard.height_drag = None;
+            tx.instant();
+            return;
+        }
+        let raw = (start_height as i32 + drag.dy.round() as i32).clamp(120, 1200) as u16;
+        let snapped = snap_height_preset(raw);
+        if drag.phase == rune::Phase::Up {
+            self.database_views.dashboard.height_drag = None;
+            if drag.dy.abs() >= 4. && snapped != start_height {
+                self.dashboard_set_height(widget_id, snapped);
+            }
+            tx.instant();
+            return;
+        }
+        self.database_views.dashboard.height_drag = Some(HeightDrag {
+            widget_id: widget_id.to_owned(),
+            preview: snapped,
+        });
+        tx.instant();
+    }
+}
+
+pub const HEIGHT_PRESETS: [(&str, u16); 4] = [("sm", 128), ("md", 240), ("lg", 320), ("xl", 440)];
+
+pub fn flatten_and_rules(expr: Option<FilterExpr>) -> Vec<moss_core::FilterRule> {
+    let mut out = Vec::new();
+    fn walk(expr: FilterExpr, out: &mut Vec<moss_core::FilterRule>) {
+        match expr {
+            FilterExpr::Rule(r) => out.push(r),
+            FilterExpr::All(items) => {
+                for item in items {
+                    walk(item, out);
+                }
+            }
+            FilterExpr::Any(_) => {}
+        }
+    }
+    if let Some(expr) = expr {
+        walk(expr, &mut out);
+    }
+    out
+}
+
+fn fold_and_rules(mut rules: Vec<moss_core::FilterRule>) -> Option<FilterExpr> {
+    match rules.len() {
+        0 => None,
+        1 => Some(FilterExpr::Rule(rules.remove(0))),
+        _ => Some(FilterExpr::All(
+            rules.into_iter().map(FilterExpr::Rule).collect(),
+        )),
+    }
+}
+
+pub fn filter_property_priority(kind: moss_core::PropertyKind) -> u8 {
+    match kind {
+        moss_core::PropertyKind::MultiSelect => 0,
+        moss_core::PropertyKind::Select => 1,
+        moss_core::PropertyKind::Status => 2,
+        moss_core::PropertyKind::Checkbox => 3,
+        moss_core::PropertyKind::Date => 4,
+        moss_core::PropertyKind::Number => 5,
+        moss_core::PropertyKind::Title | moss_core::PropertyKind::Text => 6,
+        _ => 7,
+    }
+}
+
+pub fn best_default_filter_property(
+    widgets: &BTreeMap<String, Result<WidgetData, String>>,
+    widget_id: Option<&str>,
+) -> Option<(String, moss_core::PropertyKind)> {
+    let mut counts: BTreeMap<(String, u8), (moss_core::PropertyKind, usize)> = BTreeMap::new();
+    for (id, data) in widgets
+        .iter()
+        .filter_map(|(id, v)| v.as_ref().ok().map(|d| (id, d)))
+    {
+        if widget_id.is_some_and(|selected| selected != id) {
+            continue;
+        }
+        let mut seen_in_widget = std::collections::HashSet::new();
+        for prop in &data.database.properties {
+            let prio = filter_property_priority(prop.kind);
+            if prio >= 7 || !seen_in_widget.insert((prop.name.clone(), prio)) {
+                continue;
+            }
+            counts
+                .entry((prop.name.clone(), prio))
+                .and_modify(|e| e.1 += 1)
+                .or_insert((prop.kind, 1));
+        }
+    }
+    counts
+        .into_iter()
+        .min_by(|((na, pa), (_, ca)), ((nb, pb), (_, cb))| {
+            let cat_a = usize::from(*pa > 2);
+            let cat_b = usize::from(*pb > 2);
+            cat_a
+                .cmp(&cat_b)
+                .then_with(|| cb.cmp(ca))
+                .then_with(|| pa.cmp(pb))
+                .then_with(|| na.cmp(nb))
+        })
+        .map(|((name, _), (kind, _))| (name, kind))
+}
+
+pub fn height_preset_label(height: u16) -> &'static str {
+    HEIGHT_PRESETS
+        .iter()
+        .min_by_key(|(_, h)| h.abs_diff(height))
+        .map(|(label, _)| *label)
+        .unwrap_or("lg")
+}
+
+fn snap_height_preset(height: u16) -> u16 {
+    HEIGHT_PRESETS
+        .iter()
+        .min_by_key(|(_, h)| h.abs_diff(height))
+        .map(|(_, h)| *h)
+        .unwrap_or(320)
+}
+
+/// Compute both the logical `before` widget ID for `dashboard_reorder_widget` and the visual
+/// drop bar anchor `(anchor_widget_id, trailing_edge)` from live drawn widget rects.
+fn compute_widget_drop(
+    rects: &BTreeMap<String, [f32; 4]>,
+    ordered_ids: &[String],
+    source_id: &str,
+    point: [f32; 2],
+) -> (Option<String>, Option<(String, bool)>) {
+    let entries: Vec<(&String, [f32; 4])> = ordered_ids
+        .iter()
+        .filter_map(|id| rects.get(id).copied().map(|r| (id, r)))
+        .collect();
+    if entries.is_empty() {
+        return (None, None);
+    }
+
+    // 1. Direct hit test against any widget rect (including a small vertical/horizontal gutter tolerance)
+    let mut best_idx: Option<usize> = None;
+    let mut best_dist = f32::INFINITY;
+    for (idx, (_, r)) in entries.iter().enumerate() {
+        let dx = if point[0] < r[0] {
+            r[0] - point[0]
+        } else if point[0] > r[0] + r[2] {
+            point[0] - (r[0] + r[2])
+        } else {
+            0.
+        };
+        let dy = if point[1] < r[1] {
+            r[1] - point[1]
+        } else if point[1] > r[1] + r[3] {
+            point[1] - (r[1] + r[3])
+        } else {
+            0.
+        };
+        // Prioritize row alignment strongly so dragging horizontally stays on the hovered row
+        let dist = dy * 3.0 + dx;
+        if dist < best_dist {
+            best_dist = dist;
+            best_idx = Some(idx);
+        }
+    }
+    let Some(idx) = best_idx else {
+        return (None, None);
+    };
+    let (hit_id, hit_rect) = entries[idx];
+    if hit_id == source_id {
+        return (None, None);
+    }
+    let after = point[0] >= hit_rect[0] + hit_rect[2] * 0.5;
+    if !after {
+        // Drop before hit_id — suppress no-op if source is already immediately before hit_id
+        let source_pos = ordered_ids.iter().position(|id| id == source_id);
+        let hit_pos = ordered_ids.iter().position(|id| id == hit_id);
+        if let (Some(sp), Some(hp)) = (source_pos, hit_pos) {
+            if sp + 1 == hp {
+                return (None, None);
+            }
+        }
+        (Some(hit_id.clone()), Some((hit_id.clone(), false)))
+    } else {
+        // Drop after hit_id -> insert before the next widget in ordered_ids (excluding source)
+        let source_pos = ordered_ids.iter().position(|id| id == source_id);
+        let hit_pos = ordered_ids.iter().position(|id| id == hit_id);
+        if let (Some(sp), Some(hp)) = (source_pos, hit_pos) {
+            if hp + 1 == sp {
+                return (None, None);
+            }
+        }
+        let next = ordered_ids
+            .iter()
+            .skip(hit_pos.map_or(ordered_ids.len(), |p| p + 1))
+            .find(|id| id.as_str() != source_id)
+            .cloned();
+        (next, Some((hit_id.clone(), true)))
     }
 }
 fn load(
@@ -704,6 +1108,12 @@ pub fn poll(s: &mut State, _time: f64, tx: &mut Tx) -> bool {
         state.editing = false;
         state.adding = false;
         state.filtering = false;
+        state.widget_menu = None;
+        state.widget_drag = None;
+        state.height_drag = None;
+        state.widget_rects.clear();
+        state.chart_settings = None;
+        state.chart_settings_source = None;
         state.filter_widget = None;
         state.filter_property = None;
         state.chart_drilldown = None;

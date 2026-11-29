@@ -38,12 +38,16 @@ mod editor_drag;
 mod editor_selection;
 #[path = "../src/emoji_catalog.rs"]
 mod emoji_catalog;
+#[path = "../src/filter_builder.rs"]
+mod filter_builder;
 #[path = "../src/fonts.rs"]
 mod fonts;
 #[path = "../src/history.rs"]
 mod history;
 #[path = "../src/inline_links.rs"]
 mod inline_links;
+#[path = "../src/live_quotes.rs"]
+mod live_quotes;
 #[path = "../src/local_service.rs"]
 mod local_service;
 #[path = "../src/map_clusters.rs"]

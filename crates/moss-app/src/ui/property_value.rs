@@ -18,6 +18,10 @@ pub fn text(s: &State, prop: &Property, value: Option<&Value>) -> String {
         PropertyKind::Date => date_value(value, &prop.config),
         PropertyKind::Relation => relation_labels(s, prop, value).join(", "),
         PropertyKind::MultiSelect => multi_select_values(value).join(", "),
+        PropertyKind::Button => moss_core::ButtonConfig::label(prop),
+        PropertyKind::Number | PropertyKind::Formula | PropertyKind::Rollup => {
+            moss_core::format_number_value(prop, value).unwrap_or_else(|| display_value(value))
+        }
         _ => display_value(value),
     }
 }

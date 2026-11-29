@@ -85,6 +85,17 @@ pub fn view(s: &State, t: Theme, width: f32) -> El {
                                     s.choose_page_type(true);
                                     tx.instant();
                                 }),
+                        )
+                        .child(
+                            button("create-finance", "Finance", t)
+                                .w(132.)
+                                .h(38.)
+                                .border(1., t.line)
+                                .radius(6.)
+                                .on_press_tx(|s: &mut State, tx| {
+                                    s.choose_finance_page();
+                                    tx.instant();
+                                }),
                         ),
                 ),
         )

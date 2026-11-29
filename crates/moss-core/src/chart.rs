@@ -72,6 +72,7 @@ pub struct ChartProjection {
     pub config: ChartConfig,
     pub points: Vec<ChartPoint>,
     pub total: u64,
+    pub value_format: Option<crate::NumberFormatSpec>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChartPage {
@@ -141,6 +142,31 @@ fn category(value: Value, property: &Property, bucket: DateBucket) -> Result<Opt
         _ => Err(invalid("This property cannot be used as a chart category.")),
     }
 }
+fn category_values(
+    value: Value,
+    property: &Property,
+    bucket: DateBucket,
+) -> Result<Vec<Option<String>>> {
+    if property.kind == PropertyKind::MultiSelect {
+        if value.is_null() {
+            return Ok(vec![None]);
+        }
+        let items = value
+            .as_array()
+            .ok_or_else(|| invalid("Invalid multi-select value."))?;
+        let mut out = Vec::new();
+        for item in items {
+            if let Some(s) = item.as_str().filter(|s| !s.is_empty()) {
+                out.push(Some(s.to_owned()));
+            }
+        }
+        if out.is_empty() {
+            out.push(None);
+        }
+        return Ok(out);
+    }
+    Ok(vec![category(value, property, bucket)?])
+}
 fn supported_category(p: &Property) -> bool {
     matches!(
         p.kind,
@@ -148,6 +174,7 @@ fn supported_category(p: &Property) -> bool {
             | PropertyKind::Text
             | PropertyKind::Number
             | PropertyKind::Select
+            | PropertyKind::MultiSelect
             | PropertyKind::Status
             | PropertyKind::Date
             | PropertyKind::Checkbox
@@ -238,22 +265,23 @@ impl Store {
         let mut has_more = false;
         while let Some(row) = rows.next()? {
             let record: Record = decode(row.get(0)?)?;
-            let axis_value = if config.kind == ChartType::Number {
-                None
+            let axis_values = if config.kind == ChartType::Number {
+                vec![None]
+            } else if let Some(p) = axis {
+                category_values(record_value(&record, p), p, config.date_bucket)?
             } else {
-                axis.map(|p| category(record_value(&record, p), p, config.date_bucket))
-                    .transpose()?
-                    .flatten()
+                vec![None]
             };
-            let series_value = if config.kind == ChartType::Number {
-                None
+            let series_values = if config.kind == ChartType::Number {
+                vec![None]
+            } else if let Some(p) = series {
+                category_values(record_value(&record, p), p, config.date_bucket)?
             } else {
-                series
-                    .map(|p| category(record_value(&record, p), p, config.date_bucket))
-                    .transpose()?
-                    .flatten()
+                vec![None]
             };
-            if axis_value.as_deref() != category_key || series_value.as_deref() != series_key {
+            let matches_bucket = axis_values.iter().any(|a| a.as_deref() == category_key)
+                && series_values.iter().any(|s| s.as_deref() == series_key);
+            if !matches_bucket {
                 continue;
             }
             if records.len() == MAX_SAMPLES {
@@ -362,50 +390,59 @@ impl Store {
         let mut total = 0;
         while let Some(row) = rows.next()? {
             let record: Record = decode(row.get(0)?)?;
-            let key = (
-                if config.kind == ChartType::Number {
-                    None
-                } else {
-                    axis.map(|p| category(record_value(&record, p), p, config.date_bucket))
-                        .transpose()?
-                        .flatten()
-                },
-                if config.kind == ChartType::Number {
-                    None
-                } else {
-                    series
-                        .map(|p| category(record_value(&record, p), p, config.date_bucket))
-                        .transpose()?
-                        .flatten()
-                },
-            );
-            if !groups.contains_key(&key) && groups.len() >= MAX_GROUPS {
-                return Err(invalid(
-                    "Too many chart groups. Add a filter or choose another property.",
-                ));
-            }
-            let group = groups.entry(key).or_default();
-            group.count += 1;
-            total += 1;
-            if group.records.len() < MAX_SAMPLES {
-                group.records.push(ChartRecord {
-                    id: record.id.clone(),
-                    title: record.title.clone(),
-                });
-            }
-            if config.aggregation != Aggregate::Count {
+            let axis_values = if config.kind == ChartType::Number {
+                vec![None]
+            } else if let Some(p) = axis {
+                category_values(record_value(&record, p), p, config.date_bucket)?
+            } else {
+                vec![None]
+            };
+            let series_values = if config.kind == ChartType::Number {
+                vec![None]
+            } else if let Some(p) = series {
+                category_values(record_value(&record, p), p, config.date_bucket)?
+            } else {
+                vec![None]
+            };
+            let numeric_val = if config.aggregation != Aggregate::Count {
                 let v = record_value(&record, value.unwrap());
                 if !v.is_null() {
                     let n = v
                         .as_f64()
                         .ok_or_else(|| invalid("A chart value is not numeric."))?;
-                    group.numeric_count += 1;
-                    group.sum += n;
-                    if !group.sum.is_finite() {
-                        return Err(invalid("Chart total is too large."));
+                    Some(n)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            total += 1;
+            for axis_k in &axis_values {
+                for series_k in &series_values {
+                    let key = (axis_k.clone(), series_k.clone());
+                    if !groups.contains_key(&key) && groups.len() >= MAX_GROUPS {
+                        return Err(invalid(
+                            "Too many chart groups. Add a filter or choose another property.",
+                        ));
                     }
-                    group.min = Some(group.min.map_or(n, |m| m.min(n)));
-                    group.max = Some(group.max.map_or(n, |m| m.max(n)));
+                    let group = groups.entry(key).or_default();
+                    group.count += 1;
+                    if group.records.len() < MAX_SAMPLES {
+                        group.records.push(ChartRecord {
+                            id: record.id.clone(),
+                            title: record.title.clone(),
+                        });
+                    }
+                    if let Some(n) = numeric_val {
+                        group.numeric_count += 1;
+                        group.sum += n;
+                        if !group.sum.is_finite() {
+                            return Err(invalid("Chart total is too large."));
+                        }
+                        group.min = Some(group.min.map_or(n, |m| m.min(n)));
+                        group.max = Some(group.max.map_or(n, |m| m.max(n)));
+                    }
                 }
             }
         }
@@ -442,10 +479,12 @@ impl Store {
                 records: g.records,
             })
             .collect();
+        let value_format = value.and_then(|p| crate::NumberFormatSpec::from_config(&p.config));
         Ok(ChartProjection {
             config: config.clone(),
             points,
             total,
+            value_format,
         })
     }
 }

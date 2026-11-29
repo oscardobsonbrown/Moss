@@ -72,6 +72,9 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
     if s.tab()?.database.as_ref()?.id != editor.database_id {
         return None;
     }
+    let current_view = s
+        .tab()
+        .and_then(|tab| tab.database.as_ref().and_then(|db| db.views.get(tab.view)));
     let anchor = if editor.expected.is_some() || editor.from_settings {
         "db-view-settings"
     } else {
@@ -189,7 +192,78 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                         }),
                 );
             }
-            if KINDS.contains(&editor.kind) {
+            if editor.kind == ViewKind::Dashboard {
+                let editing = s.database_views.dashboard.editing;
+                let active_global_filters = current_view
+                    .and_then(|v| moss_core::dashboard::DashboardConfig::read(&v.config).ok())
+                    .map(|c| c.global_filter_count())
+                    .unwrap_or(0);
+                let filter_value = if active_global_filters > 0 {
+                    format!("{active_global_filters} active")
+                } else {
+                    String::new()
+                };
+                body = body
+                    .child(
+                        item(
+                            "view-dashboard-edit",
+                            if editing { "Done editing" } else { "Edit layout" },
+                            if editing { "On" } else { "" },
+                            &super::phosphor::NOTE_PENCIL,
+                            t.text,
+                            t,
+                        )
+                        .on_press_tx(|s: &mut State, tx| {
+                            if !s.autosave_view_name(true) {
+                                return;
+                            }
+                            let d = &mut s.database_views.dashboard;
+                            d.editing = !d.editing;
+                            d.adding = false;
+                            d.widget_menu = None;
+                            d.chart_settings = None;
+                            d.chart_settings_source = None;
+                            s.view_management = None;
+                            tx.instant();
+                        }),
+                    )
+                    .child(
+                        item("view-dashboard-add", "Add widget", "", &NEW, t.text, t).on_press_tx(
+                            |s: &mut State, tx| {
+                                if !s.autosave_view_name(true) {
+                                    return;
+                                }
+                                let d = &mut s.database_views.dashboard;
+                                d.editing = true;
+                                d.adding = true;
+                                d.filtering = false;
+                                d.widget_menu = None;
+                                d.chart_settings = None;
+                                d.chart_settings_source = None;
+                                s.view_management = None;
+                                tx.instant();
+                            },
+                        ),
+                    )
+                    .child(
+                        item(
+                            "view-dashboard-filter",
+                            "Filter widgets",
+                            &filter_value,
+                            &FILTER,
+                            t.text,
+                            t,
+                        )
+                        .on_press_tx(|s: &mut State, tx| {
+                            if !s.autosave_view_name(true) {
+                                return;
+                            }
+                            s.view_management = None;
+                            s.open_filter_builder(Some("db-filter-builder".into()));
+                            tx.instant();
+                        }),
+                    );
+            } else if KINDS.contains(&editor.kind) {
                 body = body.child(
                     item("view-properties", "Properties", "›", &menu::EYE, t.text, t)
                         .w_full()
@@ -204,7 +278,15 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                         }),
                 );
             }
-            if KINDS.contains(&editor.kind) {
+            if editor.kind != ViewKind::Dashboard && KINDS.contains(&editor.kind) {
+                let active_filter_count = current_view
+                    .map(|v| {
+                        crate::database_properties::flatten_view_filter_rules(
+                            v.query.filter.as_ref(),
+                        )
+                        .len()
+                    })
+                    .unwrap_or(0);
                 for (key, label, pane, glyph) in [
                     ("view-filter", "Filter", ViewPane::Filter, &FILTER),
                     ("view-sort", "Sort", ViewPane::Sort, &SORT),
@@ -215,7 +297,12 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                     {
                         continue;
                     }
-                    body = body.child(item(key, label, "›", glyph, t.text, t).on_press(
+                    let trailing = if pane == ViewPane::Filter && active_filter_count > 0 {
+                        format!("{active_filter_count} active ›")
+                    } else {
+                        "›".to_owned()
+                    };
+                    body = body.child(item(key, label, &trailing, glyph, t.text, t).on_press(
                         move |s: &mut State| {
                             if !s.autosave_view_name(true) {
                                 return;
@@ -679,6 +766,21 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                     .center_y()
                     .child(t.label("Choose a property", t.muted)),
             );
+            let active_filter_props: std::collections::HashSet<String> =
+                if pane == ViewPane::Filter {
+                    current_view
+                        .map(|v| {
+                            crate::database_properties::flatten_view_filter_rules(
+                                v.query.filter.as_ref(),
+                            )
+                            .into_iter()
+                            .map(|r| r.property_id)
+                            .collect()
+                        })
+                        .unwrap_or_default()
+                } else {
+                    std::collections::HashSet::new()
+                };
             for property in db.properties.iter().filter(|property| {
                 pane != ViewPane::Group
                     || editor.kind != ViewKind::Board
@@ -696,6 +798,8 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                     )
             }) {
                 let id = property.id.clone();
+                let end_mark = (pane == ViewPane::Filter && active_filter_props.contains(&id))
+                    .then_some(&super::phosphor::CHECK);
                 body = body.child(
                     menu::row_item(
                         format!("view-property-{id}"),
@@ -703,33 +807,17 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                         super::property_icons::view(property.kind, t.muted),
                         t,
                     )
-                    .child(menu::end(format!("view-property-{id}-end"), None, t))
+                    .child(menu::end(format!("view-property-{id}-end"), end_mark, t))
                     .on_press(move |s: &mut State| {
+                        if pane == ViewPane::Filter {
+                            s.open_view_property_filter(&id, Some("db-view-settings".into()));
+                            return;
+                        }
                         s.view_management = None;
                         s.open_database_property(Some(&id));
                         if let Some(e) = &mut s.database_property_editor {
                             e.anchor_override = Some("db-view-settings".into());
-                            if pane == ViewPane::Filter
-                                && !matches!(
-                                    e.kind,
-                                    moss_core::PropertyKind::Title
-                                        | moss_core::PropertyKind::Text
-                                        | moss_core::PropertyKind::Number
-                                        | moss_core::PropertyKind::Select
-                                        | moss_core::PropertyKind::Status
-                                        | moss_core::PropertyKind::Date
-                                        | moss_core::PropertyKind::Checkbox
-                                        | moss_core::PropertyKind::Url
-                                        | moss_core::PropertyKind::Email
-                                        | moss_core::PropertyKind::Phone
-                                )
-                            {
-                                e.filter_op = moss_core::FilterOp::IsEmpty;
-                            }
                             e.pane = match pane {
-                                ViewPane::Filter => {
-                                    crate::database_properties::PropertyPane::Filter
-                                }
                                 ViewPane::Sort => crate::database_properties::PropertyPane::Sort,
                                 _ => crate::database_properties::PropertyPane::Main,
                             };

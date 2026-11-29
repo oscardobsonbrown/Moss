@@ -278,9 +278,35 @@ impl State {
         let mut name_input = TextEdit::new(property.as_ref().map_or("", |p| p.name.as_str()));
         name_input.focused = true;
         let database_id = database.id.clone();
+        let kind = property.as_ref().map_or(PropertyKind::Text, |p| p.kind);
+        let default_filter_op = match kind {
+            PropertyKind::MultiSelect => FilterOp::Contains,
+            PropertyKind::Title
+            | PropertyKind::Text
+            | PropertyKind::Number
+            | PropertyKind::Select
+            | PropertyKind::Status
+            | PropertyKind::Date
+            | PropertyKind::Checkbox
+            | PropertyKind::Url
+            | PropertyKind::Email
+            | PropertyKind::Phone => FilterOp::Eq,
+            _ => FilterOp::IsEmpty,
+        };
+        let existing_rule = property.as_ref().and_then(|prop| {
+            let tab = self.tab()?;
+            let view = database.views.get(tab.view)?;
+            flatten_view_filter_rules(view.query.filter.as_ref())
+                .into_iter()
+                .find(|rule| rule.property_id == prop.id)
+        });
+        let (filter_op, filter_text) = match existing_rule {
+            Some(rule) => (rule.op, filter_value_to_input(&rule.value)),
+            None => (default_filter_op, String::new()),
+        };
         self.database_property_editor = Some(PropertyEditor {
             database_id,
-            kind: property.as_ref().map_or(PropertyKind::Text, |p| p.kind),
+            kind,
             pending_kind: None,
             color_option: None,
             property,
@@ -288,12 +314,12 @@ impl State {
             error: None,
             pane: PropertyPane::Main,
             insert_relative: None,
-            filter_op: FilterOp::Eq,
+            filter_op,
             anchor_override: None,
             rename_only: false,
             name_input,
             options_input: TextEdit::new(""),
-            filter_input: TextEdit::new(""),
+            filter_input: TextEdit::new(filter_text),
             advanced: Default::default(),
         });
         if self.database_property_editor.as_ref().is_some_and(|e| {
@@ -819,6 +845,18 @@ impl State {
     }
 
     pub fn set_table_filter(&mut self) {
+        self.apply_table_filter_inner(false);
+    }
+
+    pub fn toggle_table_filter_value(&mut self, value: &str) {
+        if let Some(editor) = &mut self.database_property_editor {
+            editor.filter_input.replace_text(value);
+            editor.error = None;
+        }
+        self.apply_table_filter_inner(true);
+    }
+
+    fn apply_table_filter_inner(&mut self, toggle_existing: bool) {
         let Some((db, view, property)) = self.table_property_context() else {
             return;
         };
@@ -864,25 +902,68 @@ impl State {
                 _ => serde_json::Value::String(text.to_owned()),
             }
         };
-        let rule = FilterExpr::Rule(FilterRule {
-            property_id: property.id,
+        let rule = FilterRule {
+            property_id: property.id.clone(),
             op,
             value,
-        });
+        };
         let expected = view.query.filter;
-        let next = Some(match expected.clone() {
-            Some(FilterExpr::All(mut existing)) => {
-                existing.push(rule);
-                FilterExpr::All(existing)
+        let single_choice = matches!(
+            property.kind,
+            PropertyKind::Select | PropertyKind::Status | PropertyKind::Checkbox
+        );
+        let next = match expected.clone() {
+            Some(FilterExpr::Rule(existing)) => {
+                if existing == rule {
+                    if toggle_existing {
+                        None
+                    } else {
+                        Some(FilterExpr::Rule(existing))
+                    }
+                } else if single_choice && existing.property_id == rule.property_id && existing.op == rule.op {
+                    Some(FilterExpr::Rule(rule))
+                } else {
+                    Some(FilterExpr::All(vec![
+                        FilterExpr::Rule(existing),
+                        FilterExpr::Rule(rule),
+                    ]))
+                }
             }
-            Some(existing) => FilterExpr::All(vec![existing, rule]),
-            None => rule,
-        });
+            Some(FilterExpr::All(mut items)) => {
+                if let Some(pos) = items
+                    .iter()
+                    .position(|item| matches!(item, FilterExpr::Rule(r) if r == &rule))
+                {
+                    if toggle_existing {
+                        items.remove(pos);
+                    }
+                } else {
+                    if single_choice {
+                        items.retain(|item| {
+                            !matches!(item, FilterExpr::Rule(r) if r.property_id == rule.property_id && r.op == rule.op)
+                        });
+                    }
+                    items.push(FilterExpr::Rule(rule));
+                }
+                fold_filter_items(items)
+            }
+            Some(existing) => Some(FilterExpr::All(vec![existing, FilterExpr::Rule(rule)])),
+            None => Some(FilterExpr::Rule(rule)),
+        };
         let result = self
             .store
             .set_view_filter(&db, &view.id, expected, next)
             .map_err(|e| e.to_string());
         self.table_action_result(result);
+    }
+
+    pub fn open_view_property_filter(&mut self, property_id: &str, anchor: Option<String>) {
+        self.view_management = None;
+        self.open_database_property(Some(property_id));
+        if let Some(e) = &mut self.database_property_editor {
+            e.anchor_override = anchor;
+            e.pane = PropertyPane::Filter;
+        }
     }
 
     pub fn clear_table_filter(&mut self) {
@@ -972,5 +1053,41 @@ impl State {
         if self.table_action_result(result) {
             self.refresh_table_summaries();
         }
+    }
+}
+
+pub fn flatten_view_filter_rules(expr: Option<&FilterExpr>) -> Vec<FilterRule> {
+    fn walk(expr: &FilterExpr, out: &mut Vec<FilterRule>) {
+        match expr {
+            FilterExpr::Rule(r) => out.push(r.clone()),
+            FilterExpr::All(items) | FilterExpr::Any(items) => {
+                for item in items {
+                    walk(item, out);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(expr) = expr {
+        walk(expr, &mut out);
+    }
+    out
+}
+
+fn fold_filter_items(mut items: Vec<FilterExpr>) -> Option<FilterExpr> {
+    match items.len() {
+        0 => None,
+        1 => items.pop(),
+        _ => Some(FilterExpr::All(items)),
+    }
+}
+
+fn filter_value_to_input(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Bool(b) => b.to_string(),
+        serde_json::Value::Number(n) => n.to_string(),
+        serde_json::Value::Null => String::new(),
+        other => other.to_string(),
     }
 }

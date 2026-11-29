@@ -1008,6 +1008,70 @@ pub(crate) fn filter_sql(
             ))
         }
         FilterExpr::Rule(rule) => {
+            let prop_kind = db
+                .properties
+                .iter()
+                .find(|p| p.id == rule.property_id)
+                .map(|p| p.kind);
+            if prop_kind == Some(crate::PropertyKind::MultiSelect)
+                && matches!(
+                    rule.op,
+                    FilterOp::Eq | FilterOp::Ne | FilterOp::Contains | FilterOp::NotContains
+                )
+            {
+                let neg = matches!(rule.op, FilterOp::Ne | FilterOp::NotContains);
+                if let Some(tag) = rule.value.as_str() {
+                    args.push(SqlValue::Text(rule.property_id.clone()));
+                    args.push(SqlValue::Text(tag.to_owned()));
+                    return Ok(format!(
+                        "{}EXISTS (SELECT 1 FROM json_each(records.values_json) p, json_each(p.value) item WHERE p.key=? AND p.type='array' AND item.value=?)",
+                        if neg { "NOT " } else { "" }
+                    ));
+                }
+                if let Some(items) = rule.value.as_array() {
+                    let tags: Vec<&str> = items
+                        .iter()
+                        .filter_map(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    if !tags.is_empty() {
+                        args.push(SqlValue::Text(rule.property_id.clone()));
+                        for tag in &tags {
+                            args.push(SqlValue::Text((*tag).to_owned()));
+                        }
+                        let placeholders = vec!["?"; tags.len()].join(", ");
+                        return Ok(format!(
+                            "{}EXISTS (SELECT 1 FROM json_each(records.values_json) p, json_each(p.value) item WHERE p.key=? AND p.type='array' AND item.value IN ({placeholders}))",
+                            if neg { "NOT " } else { "" }
+                        ));
+                    }
+                }
+            }
+            if matches!(
+                prop_kind,
+                Some(crate::PropertyKind::Select | crate::PropertyKind::Status)
+            ) && matches!(rule.op, FilterOp::Eq | FilterOp::Ne)
+            {
+                if let Some(items) = rule.value.as_array() {
+                    let choices: Vec<&str> = items
+                        .iter()
+                        .filter_map(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    if !choices.is_empty() {
+                        let e = property_expr(&rule.property_id, db, args)?;
+                        for choice in &choices {
+                            args.push(SqlValue::Text((*choice).to_owned()));
+                        }
+                        let placeholders = vec!["?"; choices.len()].join(", ");
+                        return Ok(if rule.op == FilterOp::Ne {
+                            format!("({e} IS NULL OR {e} NOT IN ({placeholders}))")
+                        } else {
+                            format!("({e} IN ({placeholders}))")
+                        });
+                    }
+                }
+            }
             let mut e = property_expr(&rule.property_id, db, args)?;
             let date_only = db
                 .properties

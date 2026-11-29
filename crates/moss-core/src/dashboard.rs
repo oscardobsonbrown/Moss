@@ -14,6 +14,8 @@ use std::collections::{BTreeMap, HashSet};
 pub struct DashboardConfig {
     pub widgets: Vec<DashboardWidget>,
     pub global_filters: Vec<DashboardFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub global_filter_expr: Option<DashboardFilterExpr>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -38,6 +40,55 @@ pub struct DashboardFilter {
     pub op: crate::FilterOp,
     pub value: Value,
 }
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
+pub enum DashboardFilterExpr {
+    Rule(DashboardFilter),
+    All(Vec<DashboardFilterExpr>),
+    Any(Vec<DashboardFilterExpr>),
+}
+impl DashboardFilterExpr {
+    pub fn rule_count(&self) -> usize {
+        match self {
+            Self::Rule(_) => 1,
+            Self::All(items) | Self::Any(items) => items.iter().map(Self::rule_count).sum(),
+        }
+    }
+    fn resolve_for(&self, db: &Database) -> Option<FilterExpr> {
+        match self {
+            Self::Rule(filter) => {
+                let mut matches = db.properties.iter().filter(|p| {
+                    p.name == filter.property_name && p.kind == filter.property_kind
+                });
+                let p = matches.next()?;
+                if matches.next().is_some() {
+                    return None;
+                }
+                Some(FilterExpr::Rule(crate::FilterRule {
+                    property_id: p.id.clone(),
+                    op: filter.op,
+                    value: filter.value.clone(),
+                }))
+            }
+            Self::All(items) => {
+                let mut parts: Vec<_> = items.iter().filter_map(|x| x.resolve_for(db)).collect();
+                match parts.len() {
+                    0 => None,
+                    1 => parts.pop(),
+                    _ => Some(FilterExpr::All(parts)),
+                }
+            }
+            Self::Any(items) => {
+                let mut parts: Vec<_> = items.iter().filter_map(|x| x.resolve_for(db)).collect();
+                match parts.len() {
+                    0 => None,
+                    1 => parts.pop(),
+                    _ => Some(FilterExpr::Any(parts)),
+                }
+            }
+        }
+    }
+}
 impl DashboardConfig {
     pub fn read(config: &Value) -> std::result::Result<Self, String> {
         match config.get("dashboard") {
@@ -45,30 +96,30 @@ impl DashboardConfig {
             Some(value) => serde_json::from_value(value.clone()).map_err(|e| e.to_string()),
         }
     }
-    pub fn filter_for(&self, db: &Database) -> Option<FilterExpr> {
-        let rules: Vec<_> =
+    pub fn effective_global_filter(&self) -> Option<DashboardFilterExpr> {
+        if let Some(expr) = &self.global_filter_expr {
+            return Some(expr.clone());
+        }
+        if self.global_filters.is_empty() {
+            return None;
+        }
+        if self.global_filters.len() == 1 {
+            return Some(DashboardFilterExpr::Rule(self.global_filters[0].clone()));
+        }
+        Some(DashboardFilterExpr::All(
             self.global_filters
                 .iter()
-                .filter_map(|filter| {
-                    let mut matches = db.properties.iter().filter(|p| {
-                        p.name == filter.property_name && p.kind == filter.property_kind
-                    });
-                    let p = matches.next()?;
-                    if matches.next().is_some() {
-                        return None;
-                    }
-                    Some(FilterExpr::Rule(crate::FilterRule {
-                        property_id: p.id.clone(),
-                        op: filter.op,
-                        value: filter.value.clone(),
-                    }))
-                })
-                .collect();
-        if rules.is_empty() {
-            None
-        } else {
-            Some(FilterExpr::All(rules))
-        }
+                .cloned()
+                .map(DashboardFilterExpr::Rule)
+                .collect(),
+        ))
+    }
+    pub fn global_filter_count(&self) -> usize {
+        self.effective_global_filter()
+            .map_or(0, |expr| expr.rule_count())
+    }
+    pub fn filter_for(&self, db: &Database) -> Option<FilterExpr> {
+        self.effective_global_filter()?.resolve_for(db)
     }
 }
 impl Store {

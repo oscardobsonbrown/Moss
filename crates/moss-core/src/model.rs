@@ -277,6 +277,15 @@ pub enum FilterExpr {
     Any(Vec<FilterExpr>),
 }
 
+impl FilterExpr {
+    pub fn rule_count(&self) -> usize {
+        match self {
+            Self::Rule(_) => 1,
+            Self::All(items) | Self::Any(items) => items.iter().map(Self::rule_count).sum(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct SortRule {
     pub property_id: String,

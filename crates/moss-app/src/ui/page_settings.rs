@@ -9,6 +9,7 @@ use rune::*;
 
 pub fn overlay(s: &State, t: Theme) -> El {
     let appearance = s.modal == Some(Modal::Appearance);
+    let settings = s.tab().map(|t| t.page.settings).unwrap_or_default();
     let menu = col()
         .key("page-actions-menu")
         .w(256.)
@@ -71,6 +72,28 @@ pub fn overlay(s: &State, t: Theme) -> El {
                         false
                     }
                 }),
+        )
+        .child(
+            toggle(
+                "page-actions-full-width",
+                &super::phosphor::ARROWS_OUT_LINE_HORIZONTAL,
+                "Full Width",
+                settings.full_width,
+                t,
+            )
+            .h(34.)
+            .pl(5.)
+            .pr(8.)
+            .radius(5.)
+            .on_hover_change(|s: &mut State, inside, tx| s.appearance_hover_sibling(inside, tx))
+            .on_press_tx(|s: &mut State, tx| {
+                tx.instant();
+                if let Some(tab) = s.tab() {
+                    let mut next = tab.page.settings;
+                    next.full_width = !next.full_width;
+                    s.set_page_settings(next);
+                }
+            }),
         )
         .children(s.tab().filter(|tab| tab.database.is_some()).map(|_| {
             col()
@@ -268,7 +291,7 @@ fn appearance_panel(s: &State, t: Theme) -> El {
             toggle(
                 "page-full-width",
                 &super::phosphor::ARROWS_OUT_LINE_HORIZONTAL,
-                "Full width",
+                "Full Width",
                 settings.full_width,
                 t,
             )

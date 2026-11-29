@@ -83,6 +83,8 @@ pub fn view(s: &State, t: Theme) -> El {
     let is_list = kind == Some(ViewKind::List);
     let width = rune::memo::layout_with("db-toolbar", |r| r[2]).unwrap_or(360.);
     let action_width = 140.
+        + super::filter_builder::toolbar_button_width(s)
+        + 6.
         + 32.
         + text_width("New")
         + 55.
@@ -189,6 +191,7 @@ pub fn view(s: &State, t: Theme) -> El {
         .flex_wrap()
         .min_w(0.)
         .child(search)
+        .child(super::filter_builder::toolbar_button(s, t))
         .child(
             row()
                 .key("db-view-settings")

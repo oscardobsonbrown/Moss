@@ -118,6 +118,11 @@ fn focused(s: &State) -> Option<(u64, bool)> {
         edit.hash(&mut h);
         (h.finish(), edit.preedit.is_some())
     }
+    if let Some(builder) = &s.filter_builder {
+        if let Some((id, edit)) = builder.focused_text_input() {
+            return Some(fingerprint(&id, edit));
+        }
+    }
     if let Some(editor) = &s.database_property_editor {
         for (id, edit) in [
             ("property-name", &editor.name_input),
