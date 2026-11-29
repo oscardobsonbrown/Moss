@@ -26,6 +26,7 @@ mod icons;
 mod image_block;
 mod inputs;
 pub(crate) mod map;
+mod map_block;
 mod map_canvas;
 mod map_clusters;
 mod map_controls;
@@ -218,6 +219,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     .children(filter_builder::picker_popup(s, t).map(El::raise))
     .children(dashboard::widget_menu_popup(s, t).map(El::raise))
     .children(graph_block::popup(s, t).map(El::raise))
+    .children(map_block::popup(s, t).map(El::raise))
     .children(board_menu::popup(s, t).map(El::raise))
     .children(board_card::drag_preview(s, t))
     .children(dashboard::drag_preview(s, t))

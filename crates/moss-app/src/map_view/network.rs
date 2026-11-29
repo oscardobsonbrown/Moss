@@ -174,7 +174,7 @@ pub(super) fn load_tile(
     }
     Err("Map tile is unavailable.".into())
 }
-pub(super) fn photon(query: &str) -> Result<Vec<PlaceValue>, String> {
+pub(crate) fn photon(query: &str) -> Result<Vec<PlaceValue>, String> {
     if cfg!(test) || std::env::var("MOSS_MAP_NETWORK").as_deref() == Ok("off") {
         return Err("Place search is disabled in tests.".into());
     }

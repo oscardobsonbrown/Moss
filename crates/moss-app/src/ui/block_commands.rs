@@ -23,6 +23,7 @@ fn icon(kind: BlockKind) -> &'static Icon {
         BlockKind::ChildPage => &phosphor::FILE,
         BlockKind::SimpleTable => &phosphor::TABLE,
         BlockKind::Graph => &phosphor::CHART_BAR,
+        BlockKind::Map => &phosphor::MAP_PIN,
         BlockKind::Image => &phosphor::IMAGES_SQUARE,
         BlockKind::Bookmark => &phosphor::LINK,
         _ => &phosphor::TEXT_T,

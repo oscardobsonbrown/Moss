@@ -23,6 +23,7 @@ pub mod dashboard;
 pub mod formula;
 pub mod graph;
 pub mod map;
+pub mod map_block;
 pub mod model;
 mod navigation;
 pub mod page_covers;

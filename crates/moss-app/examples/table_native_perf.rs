@@ -52,6 +52,8 @@ mod inline_links;
 mod live_quotes;
 #[path = "../src/local_service.rs"]
 mod local_service;
+#[path = "../src/map_block.rs"]
+mod map_block;
 #[path = "../src/map_clusters.rs"]
 mod map_clusters;
 #[path = "../src/map_interaction.rs"]

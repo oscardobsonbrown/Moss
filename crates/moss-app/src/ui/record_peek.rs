@@ -251,6 +251,20 @@ fn panel(s: &State, cx: &Cx<State>, t: Theme) -> El {
                     width,
                 );
             }
+            if kind == BlockKind::Map {
+                let width = rune::memo::layout_with(panel_key, |rect| rect[2]).unwrap_or(420.);
+                let compact_column =
+                    super::editor_layout::is_compact_graph_column_block(&peek.blocks, i);
+                return super::map_block::content(
+                    s,
+                    &block.block,
+                    i,
+                    true,
+                    compact_column,
+                    t,
+                    width,
+                );
+            }
             if kind == BlockKind::Divider {
                 return row()
                     .w_full()

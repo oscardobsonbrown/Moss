@@ -235,6 +235,7 @@ impl State {
                             | BlockKind::ChildPage
                             | BlockKind::Image
                             | BlockKind::Graph
+                            | BlockKind::Map
                             | BlockKind::Bookmark
                     )
                 })

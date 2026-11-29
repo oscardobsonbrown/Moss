@@ -425,11 +425,15 @@ impl State {
                 ids.contains(&block.block.id)
                     && matches!(
                         block.block.kind,
-                        BlockKind::Image | BlockKind::SimpleTable | BlockKind::Graph
+                        BlockKind::Image
+                            | BlockKind::SimpleTable
+                            | BlockKind::Graph
+                            | BlockKind::Map
                     )
             }) {
                 self.error = Some(
-                    "Copy supports text and links, but not images, tables, or graphs yet.".into(),
+                    "Copy supports text and links, but not images, tables, graphs, or maps yet."
+                        .into(),
                 );
                 tx.instant();
                 return true;

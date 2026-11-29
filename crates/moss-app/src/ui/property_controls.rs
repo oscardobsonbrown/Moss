@@ -401,22 +401,15 @@ fn picker_view(s: &State, t: Theme) -> Option<El> {
             s.save_picker_option_editor(None);
             tx.instant();
         });
-        let save_button = button("property-option-save", "Save", t)
+        let save_button = super::theme::primary_button("property-option-save", "Save", t)
             .w_full()
-            .center()
-            .fill(t.selected)
             .on_press_tx(|s: &mut State, tx| {
                 s.save_picker_option_editor(None);
                 tx.instant();
             });
-        let color_list = option_color_choices(
-            "property-color",
-            &opt_edit.color,
-            t,
-            |s, color| {
-                s.save_picker_option_editor(Some(color));
-            },
-        )
+        let color_list = option_color_choices("property-color", &opt_edit.color, t, |s, color| {
+            s.save_picker_option_editor(Some(color));
+        })
         .key("property-color-choices");
         panel = panel
             .child(back)
@@ -641,12 +634,7 @@ fn date_input(s: &State, edit: &TextEdit, key: &str, name: &str, index: u8, t: T
     )
     .label(name)
     .on_edit(move |s: &mut State| {
-        let date = s
-            .property_picker_mut()
-            .unwrap()
-            .date
-            .as_mut()
-            .unwrap();
+        let date = s.property_picker_mut().unwrap().date.as_mut().unwrap();
         match index {
             0 => &mut date.end_input,
             1 => &mut date.start_time_input,

@@ -23,6 +23,7 @@ mod tile_loader;
 #[path = "map_view/viewport.rs"]
 mod viewport;
 pub(crate) use network::attribution;
+pub(crate) use network::photon as search_photon;
 use network::photon;
 pub use surface::MapSurface;
 pub use tile_loader::MapTileLoader;

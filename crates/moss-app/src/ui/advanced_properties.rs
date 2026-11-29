@@ -261,7 +261,11 @@ pub fn editor_fields(s: &State, t: Theme) -> Option<El> {
 
 pub fn relation_picker(s: &State, t: Theme) -> Option<El> {
     let picker = s.relation_picker()?;
-    let anchor = s.property_anchor(&picker.record_id, &picker.property_id, PropertyKind::Relation)?;
+    let anchor = s.property_anchor(
+        &picker.record_id,
+        &picker.property_id,
+        PropertyKind::Relation,
+    )?;
     let input = super::inputs::field(
         &picker.search,
         "relation-record-search",
@@ -405,7 +409,8 @@ pub fn relation_picker(s: &State, t: Theme) -> Option<El> {
             .child(label("Selected", t.muted).px(8.))
             .child(selected)
             .children(
-                (remaining > 0).then(|| label(format!("{remaining} more selected"), t.muted).px(8.)),
+                (remaining > 0)
+                    .then(|| label(format!("{remaining} more selected"), t.muted).px(8.)),
             )
             .child(label("Records", t.muted).px(8.))
             .child(candidates)
@@ -420,10 +425,8 @@ pub fn relation_picker(s: &State, t: Theme) -> Option<El> {
                     })
             }))
             .child(
-                super::theme::button("relation-apply", "Apply", t)
+                super::theme::primary_button("relation-apply", "Apply", t)
                     .w_full()
-                    .center()
-                    .fill(t.selected)
                     .on_press_tx(|s: &mut State, tx| {
                         s.save_relation_picker();
                         tx.instant();

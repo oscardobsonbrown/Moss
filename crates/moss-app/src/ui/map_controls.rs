@@ -354,24 +354,16 @@ fn location_editor(s: &State, t: Theme) -> El {
         }
         if m.selected_place.is_some() {
             body = body.child(
-                button(
-                    "map-save-place",
-                    "Save location",
-                    Theme {
-                        text: Color::WHITE,
-                        ..t
-                    },
-                )
-                .fill(t.blue)
-                .hover(t.blue)
-                .on_press(|s: &mut State| {
-                    s.save_map_place();
-                    if s.database_views.map.search_error.is_none() {
-                        s.database_views.map.location_editor = false;
-                        s.database_views.map.place_query.focused = false;
-                        s.database_views.map.record_query.focused = false;
-                    }
-                }),
+                super::theme::primary_button("map-save-place", "Save location", t)
+                    .w_full()
+                    .on_press(|s: &mut State| {
+                        s.save_map_place();
+                        if s.database_views.map.search_error.is_none() {
+                            s.database_views.map.location_editor = false;
+                            s.database_views.map.place_query.focused = false;
+                            s.database_views.map.record_query.focused = false;
+                        }
+                    }),
             );
         }
     }

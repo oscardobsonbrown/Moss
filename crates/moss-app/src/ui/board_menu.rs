@@ -1,7 +1,4 @@
-use super::{
-    board, menu, phosphor,
-    theme::{Theme, button},
-};
+use super::{board, menu, phosphor, theme::Theme};
 use crate::{
     board_interaction::{MenuPane, MenuTarget},
     state::State,
@@ -271,7 +268,11 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                         tx.instant();
                     }),
                 )
-                .child(button("board-group-save", "Save", t).on_press(submit));
+                .child(
+                    super::theme::primary_button("board-group-save", "Save", t)
+                        .w_full()
+                        .on_press(submit),
+                );
             let _ = subgroup;
         }
         (

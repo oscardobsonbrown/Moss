@@ -7,6 +7,12 @@ pub const HEXAGON_FILL: Icon = Icon {
     body: include_str!("../../assets/phosphor/fill/hexagon-fill.svg"),
 };
 
+pub const MAP_PIN_FILL: Icon = Icon {
+    name: "phosphor-map-pin-fill",
+    view: 256.,
+    body: include_str!("../../assets/phosphor/fill/map-pin-fill.svg"),
+};
+
 macro_rules! icons {
     ($($id:ident => $name:literal),+ $(,)?) => {
         $(pub const $id: Icon = Icon {

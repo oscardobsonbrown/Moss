@@ -4,7 +4,8 @@
   "package_version": "2.1.1",
   "weight": "regular",
   "fill_sha256": {
-    "hexagon-fill": "750b85cbc3245bfb5c176fb7ec24bfb5a941f230d30ceec2ec37a069cf519982"
+    "hexagon-fill": "750b85cbc3245bfb5c176fb7ec24bfb5a941f230d30ceec2ec37a069cf519982",
+    "map-pin-fill": "0480a057e6ae95fc2176e33564b1ea6d6b6e31e2398bd9e789f7097baf3315df"
   },
   "sha256": {
     "airplane-tilt": "502cddc0643200dc2843339c7f0fc878a768fe3a6f8874d342ed49fda923a89e",
