@@ -56,11 +56,11 @@ fn new_page_is_inline_title_survives_reopen_and_sidebar_icons_align() {
     let compose = rt.presented("sidebar-compose").unwrap().0;
     let search = rt.presented("search-button").unwrap().0;
     assert!(compose[1] < search[1] && search[1] < private[1]);
+    assert!(rt.find("settings-button").is_none());
+    assert!(rt.find("trash-button").is_none());
     let id = rt.state.tab().unwrap().page.id.clone();
     for icon in [
         "sidebar-search-icon".into(),
-        "sidebar-icon-settings-button".into(),
-        "sidebar-icon-trash-button".into(),
         "sidebar-workspace-icon".into(),
         format!("page-icon-{id}"),
     ] {
@@ -177,14 +177,20 @@ fn failed_database_choice_keeps_page_and_document_choice_reads_new_content() {
 
 #[test]
 fn dashboard_creation_keeps_the_saved_page_and_opens_the_dashboard_view() {
-    let (mut s,path)=fixture();
+    let (mut s, path) = fixture();
     s.begin_page(None);
-    let id=s.tab().unwrap().page.id.clone();
-    s.tabs[s.active].title.replace_text("Project dashboard");s.save_title();
+    let id = s.tab().unwrap().page.id.clone();
+    s.tabs[s.active].title.replace_text("Project dashboard");
+    s.save_title();
     s.choose_dashboard_page();
-    let tab=s.tab().unwrap();let db=tab.database.as_ref().unwrap();
-    assert_eq!(tab.page.id,id);assert!(!tab.choosing_type);
-    assert_eq!(db.views[0].kind,ViewKind::Dashboard);assert_eq!(db.views[0].name,"Dashboard");
-    let saved=s.store.get_database(&db.id).unwrap().unwrap();assert_eq!(saved.views[0],db.views[0]);
-    drop(s);std::fs::remove_dir_all(path).unwrap();
+    let tab = s.tab().unwrap();
+    let db = tab.database.as_ref().unwrap();
+    assert_eq!(tab.page.id, id);
+    assert!(!tab.choosing_type);
+    assert_eq!(db.views[0].kind, ViewKind::Dashboard);
+    assert_eq!(db.views[0].name, "Dashboard");
+    let saved = s.store.get_database(&db.id).unwrap().unwrap();
+    assert_eq!(saved.views[0], db.views[0]);
+    drop(s);
+    std::fs::remove_dir_all(path).unwrap();
 }

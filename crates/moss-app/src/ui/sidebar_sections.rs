@@ -545,7 +545,7 @@ fn new_section(s: &State, t: Theme) -> El {
         )
         .child(
             t.label("New section", t.faint)
-                .font(TextStyle::new(14., 500.).family(Family::Sans)),
+                .font(TextStyle::new(14., 400.).family(Family::Sans)),
         )
         .child(el().grow(1.))
         .child(

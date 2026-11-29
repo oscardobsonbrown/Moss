@@ -144,11 +144,11 @@ fn compact_sidebar_hides_labels_and_centers_icon_targets() {
                 .find(|node| node.key.as_deref() == Some(key))
                 .unwrap_or_else(|| panic!("missing {key}"))
         };
+        assert!(rt.find("settings-button").is_none());
+        assert!(rt.find("trash-button").is_none());
         for key in [
             "sidebar-search-label",
             "sidebar-search-shortcut",
-            "sidebar-label-settings-button",
-            "sidebar-label-trash-button",
             "sidebar-workspace-name",
             "sidebar-workspace-chevron",
             &format!("page-open-{page}"),
@@ -168,8 +168,7 @@ fn compact_sidebar_hides_labels_and_centers_icon_targets() {
         }
         for key in [
             "sidebar-search-icon",
-            "sidebar-icon-settings-button",
-            "sidebar-icon-trash-button",
+            "sidebar-icon-sidebar-expand",
             "sidebar-workspace-icon",
             &format!("page-icon-{page}"),
         ] {
@@ -184,7 +183,6 @@ fn compact_sidebar_hides_labels_and_centers_icon_targets() {
         frames(&mut rt, 30);
         for key in [
             "sidebar-search-label",
-            "sidebar-label-settings-button",
             "sidebar-workspace-name",
             &format!("page-open-{page}"),
         ] {

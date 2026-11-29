@@ -325,10 +325,7 @@ pub fn page_row(
                     .opacity_motion(tok::motion::SNAP_EXIT)
                     .child(
                         text(title)
-                            .font(
-                                TextStyle::new(14., if active { 500. } else { 400. })
-                                    .family(Family::Sans),
-                            )
+                            .font(TextStyle::new(14., 400.).family(Family::Sans))
                             .color(if active { active_ink } else { inactive_ink })
                             .key(format!("{prefix}-title-{id}"))
                             .truncate()

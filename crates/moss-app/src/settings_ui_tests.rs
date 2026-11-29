@@ -47,7 +47,9 @@ fn settings_modal_uses_two_pane_layout_within_bounds_across_themes_and_sizes() {
     for dark in [false, true] {
         for (size, scale) in [((1440., 900.), 2.), ((850., 600.), 1.)] {
             let (mut rt, path) = runtime(size, dark, scale);
-            click(&mut rt, "settings-button");
+            click(&mut rt, "workspace-picker");
+            settle(&mut rt);
+            click(&mut rt, "workspace-settings");
             settle(&mut rt);
 
             let modal = info(&rt, "modal").target;
@@ -90,7 +92,9 @@ fn settings_modal_uses_two_pane_layout_within_bounds_across_themes_and_sizes() {
 fn settings_pointer_open_fades_and_command_comma_opens_instantly() {
     let (mut rt, path) = runtime((1200., 800.), false, 1.);
 
-    click(&mut rt, "settings-button");
+    click(&mut rt, "workspace-picker");
+    settle(&mut rt);
+    click(&mut rt, "workspace-settings");
     let pointer_opacity = info(&rt, "modal").opacity;
     assert!(
         pointer_opacity < 1.,
@@ -126,7 +130,10 @@ fn appearance_dropdown_switches_theme_and_escape_dismisses_dropdown_first() {
     rt.frame(0.3);
 
     click(&mut rt, "settings-appearance-trigger");
-    assert_eq!(rt.state.settings.dropdown, Some(SettingsDropdown::Appearance));
+    assert_eq!(
+        rt.state.settings.dropdown,
+        Some(SettingsDropdown::Appearance)
+    );
     assert!(rt.find("settings-appearance-menu").is_some());
 
     // First Escape closes only the dropdown, keeping Settings open.
@@ -170,7 +177,10 @@ fn general_section_renames_workspace_updates_icon_and_copies_details() {
     assert!(rt.find("settings-workspace-name-error").is_some());
 
     // Valid name saves and persists.
-    rt.state.settings.workspace_name.replace_text("Design Studio");
+    rt.state
+        .settings
+        .workspace_name
+        .replace_text("Design Studio");
     rt.invalidate();
     rt.frame(0.01);
     click(&mut rt, "settings-workspace-save");
@@ -242,7 +252,8 @@ fn connections_scroll_emits_no_extra_layers_and_pointer_motion_avoids_recommits(
         .count();
 
     rt.state.open_settings();
-    rt.state.select_settings_section(SettingsSection::Connections);
+    rt.state
+        .select_settings_section(SettingsSection::Connections);
     rt.invalidate();
     for _ in 0..240 {
         rt.frame(1. / 120.);
@@ -269,21 +280,16 @@ fn connections_scroll_emits_no_extra_layers_and_pointer_motion_avoids_recommits(
     rt.pointer_move(cx + 12., cy + 4.);
     rt.frame(1. / 120.);
     assert_eq!(
-        rt.stats.commits,
-        commits_before,
+        rt.stats.commits, commits_before,
         "pointer motion over Settings should not force view recommits when sidebar is expanded"
     );
 
     for step in 0..20 {
-        rt.wheel_event(
-            WheelEvent::new(-18., 0.)
-                .at(cx, cy)
-                .phase(if step == 0 {
-                    GesturePhase::Began
-                } else {
-                    GesturePhase::Ended
-                }),
-        );
+        rt.wheel_event(WheelEvent::new(-18., 0.).at(cx, cy).phase(if step == 0 {
+            GesturePhase::Began
+        } else {
+            GesturePhase::Ended
+        }));
         rt.frame(1. / 120.);
     }
     rt.wheel(cx, cy, -30.);
@@ -299,8 +305,7 @@ fn connections_scroll_emits_no_extra_layers_and_pointer_motion_avoids_recommits(
         "scrolling Settings should not allocate extra offscreen GPU layers (closed={closed_layers}, scroll={scroll_layers})"
     );
     assert_eq!(
-        rt.stats.commits,
-        commits_before,
+        rt.stats.commits, commits_before,
         "scrolling Settings should not trigger full view recommits"
     );
 
@@ -317,7 +322,12 @@ fn render_settings_review_snapshots() {
     let gpu = rune::render::Gpu::headless();
     let mut renderer = Renderer::new(&gpu.device, rune::render::OFFSCREEN_FORMAT);
     let cases = [
-        ("preferences-light", false, SettingsSection::Preferences, None),
+        (
+            "preferences-light",
+            false,
+            SettingsSection::Preferences,
+            None,
+        ),
         (
             "preferences-dropdown-light",
             false,
@@ -327,7 +337,12 @@ fn render_settings_review_snapshots() {
         ("preferences-dark", true, SettingsSection::Preferences, None),
         ("connections-dark", true, SettingsSection::Connections, None),
         ("general-light", false, SettingsSection::General, None),
-        ("import-export-light", false, SettingsSection::ImportExport, None),
+        (
+            "import-export-light",
+            false,
+            SettingsSection::ImportExport,
+            None,
+        ),
     ];
     for (name, dark, section, dropdown) in cases {
         let (mut rt, path) = runtime((1440., 900.), dark, 2.);

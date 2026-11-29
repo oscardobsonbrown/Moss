@@ -12,8 +12,6 @@ macro_rules! icons {
     };
 }
 icons! {
-    GEAR => "gear-six",
-    TRASH => "trash",
     SEARCH => "magnifying-glass",
     MORE => "dots-three",
     RIGHT => "caret-right",
