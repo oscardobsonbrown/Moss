@@ -21,6 +21,7 @@ pub mod chart;
 mod child_page_blocks;
 pub mod dashboard;
 pub mod formula;
+pub mod graph;
 pub mod map;
 pub mod model;
 mod navigation;

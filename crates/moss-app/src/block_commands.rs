@@ -24,7 +24,7 @@ pub struct BlockCommands {
     pub link_results: Vec<moss_core::SearchHit>,
 }
 
-pub const COMMANDS: [(BlockKind, &str, &str); 15] = [
+pub const COMMANDS: [(BlockKind, &str, &str); 16] = [
     (BlockKind::Paragraph, "Text", "paragraph"),
     (BlockKind::Heading1, "Heading 1", "h1"),
     (BlockKind::Heading2, "Heading 2", "h2"),
@@ -38,6 +38,11 @@ pub const COMMANDS: [(BlockKind, &str, &str); 15] = [
     (BlockKind::Code, "Code", "code block"),
     (BlockKind::ChildPage, "Page", "child subpage"),
     (BlockKind::SimpleTable, "Table", "simple table"),
+    (
+        BlockKind::Graph,
+        "Graph",
+        "chart plot bar line donut widget",
+    ),
     (BlockKind::Image, "Image", "photo picture"),
     (
         BlockKind::Bookmark,
@@ -74,13 +79,39 @@ fn set_kind(block: &mut EditableBlock, kind: BlockKind) {
 
 pub fn matches(query: &str) -> Vec<(BlockKind, &'static str)> {
     let query = query.trim().to_lowercase();
-    COMMANDS
+    let mut ranked: Vec<(u8, usize, BlockKind, &'static str)> = COMMANDS
         .iter()
         .chain(std::iter::once(&DIVIDER))
-        .filter(|(_, name, aliases)| {
-            name.to_lowercase().contains(&query) || aliases.contains(&query)
+        .enumerate()
+        .filter_map(|(order, (kind, name, aliases))| {
+            if query.is_empty() {
+                return Some((0, order, *kind, *name));
+            }
+            let lower = name.to_lowercase();
+            let rank = if lower == query {
+                0
+            } else if lower.starts_with(&query) {
+                1
+            } else if lower
+                .split_whitespace()
+                .any(|word| word.starts_with(&query))
+                || aliases
+                    .split_whitespace()
+                    .any(|word| word.starts_with(&query))
+            {
+                2
+            } else if lower.contains(&query) || aliases.contains(&query) {
+                3
+            } else {
+                return None;
+            };
+            Some((rank, order, *kind, *name))
         })
-        .map(|(kind, name, _)| (*kind, *name))
+        .collect();
+    ranked.sort_by_key(|(rank, order, _, _)| (*rank, *order));
+    ranked
+        .into_iter()
+        .map(|(_, _, kind, name)| (kind, name))
         .collect()
 }
 
@@ -325,15 +356,30 @@ impl State {
             }
             return;
         }
+        if mode == BlockCommandMode::Change
+            && blocks[index].block.kind == BlockKind::Graph
+            && kind != BlockKind::Graph
+        {
+            if let Some(menu) = &mut self.block_commands {
+                menu.error = Some(
+                    "A graph cannot be changed to another block type. Delete it or insert another block."
+                        .into(),
+                );
+            }
+            return;
+        }
         let reuse_empty =
             blocks[index].block.kind == BlockKind::Paragraph && blocks[index].edit.text.is_empty();
-        // A Divider, SimpleTable, or Image has no text input. Keep nonempty content visible
+        // A Divider, SimpleTable, Graph, or Image has no text input. Keep nonempty content visible
         // by inserting after it, even when the user chose Change.
         let insert = (mode == BlockCommandMode::InsertAfter && !reuse_empty)
             || (mode == BlockCommandMode::Change
                 && matches!(
                     kind,
-                    BlockKind::Divider | BlockKind::SimpleTable | BlockKind::Image
+                    BlockKind::Divider
+                        | BlockKind::SimpleTable
+                        | BlockKind::Graph
+                        | BlockKind::Image
                 )
                 && !blocks[index].edit.text.is_empty());
         let target_index = if insert {
@@ -390,6 +436,13 @@ impl State {
                     block.edit.focused = false;
                 }
                 self.start_simple_table_cell(&page_id, &target_id, 0, 0, peek);
+            } else if kind == BlockKind::Graph {
+                if let Some(blocks) = self.editor_blocks_mut_for_page(&page_id, peek)
+                    && let Some(block) = blocks.iter_mut().find(|b| b.block.id == target_id)
+                {
+                    block.edit.focused = false;
+                }
+                self.prepare_new_graph_block();
             }
         }
     }

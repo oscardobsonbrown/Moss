@@ -6,11 +6,28 @@ pub(crate) mod vertical_bar;
 
 use super::theme::Theme;
 use crate::state::State;
-use moss_core::{NumberFormat, NumberFormatSpec, chart::ChartPoint};
+use moss_core::{NumberFormat, NumberFormatSpec, chart::ChartPoint, graph::GraphPalette};
 use rune::*;
 use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::sync::OnceLock;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChartRenderStyle {
+    pub palette: GraphPalette,
+    pub show_legend: bool,
+    pub show_values: bool,
+}
+
+impl Default for ChartRenderStyle {
+    fn default() -> Self {
+        Self {
+            palette: GraphPalette::Default,
+            show_legend: true,
+            show_values: true,
+        }
+    }
+}
 
 fn srgb(rgb: u32) -> Color {
     Color {
@@ -24,6 +41,18 @@ fn srgb(rgb: u32) -> Color {
 struct ChartPalette {
     dark: [Color; 8],
     light: [Color; 8],
+    blue_dark: [Color; 5],
+    blue_light: [Color; 5],
+    emerald_dark: [Color; 5],
+    emerald_light: [Color; 5],
+    amber_dark: [Color; 5],
+    amber_light: [Color; 5],
+    violet_dark: [Color; 5],
+    violet_light: [Color; 5],
+    coral_dark: [Color; 5],
+    coral_light: [Color; 5],
+    mono_dark: [Color; 5],
+    mono_light: [Color; 5],
 }
 
 static PALETTE: OnceLock<ChartPalette> = OnceLock::new();
@@ -51,15 +80,119 @@ fn palette() -> &'static ChartPalette {
             srgb(0xdb2777), // rose
             srgb(0x475569), // slate
         ],
+        blue_dark: [
+            srgb(0x60a5fa),
+            srgb(0x3b82f6),
+            srgb(0x38bdf8),
+            srgb(0x818cf8),
+            srgb(0x22d3ee),
+        ],
+        blue_light: [
+            srgb(0x2563eb),
+            srgb(0x1d4ed8),
+            srgb(0x0284c7),
+            srgb(0x4f46e5),
+            srgb(0x0891b2),
+        ],
+        emerald_dark: [
+            srgb(0x34d399),
+            srgb(0x10b981),
+            srgb(0x2dd4bf),
+            srgb(0x4ade80),
+            srgb(0x6ee7b7),
+        ],
+        emerald_light: [
+            srgb(0x059669),
+            srgb(0x047857),
+            srgb(0x0d9488),
+            srgb(0x16a34a),
+            srgb(0x10b981),
+        ],
+        amber_dark: [
+            srgb(0xfbbf24),
+            srgb(0xf59e0b),
+            srgb(0xfb923c),
+            srgb(0xfacc15),
+            srgb(0xfcd34d),
+        ],
+        amber_light: [
+            srgb(0xd97706),
+            srgb(0xb45309),
+            srgb(0xea580c),
+            srgb(0xca8a04),
+            srgb(0xf59e0b),
+        ],
+        violet_dark: [
+            srgb(0xa78bfa),
+            srgb(0x8b5cf6),
+            srgb(0xc084fc),
+            srgb(0xf472b6),
+            srgb(0x818cf8),
+        ],
+        violet_light: [
+            srgb(0x7c3aed),
+            srgb(0x6d28d9),
+            srgb(0x9333ea),
+            srgb(0xdb2777),
+            srgb(0x4f46e5),
+        ],
+        coral_dark: [
+            srgb(0xf87171),
+            srgb(0xfb7185),
+            srgb(0xfb923c),
+            srgb(0xf472b6),
+            srgb(0xfca5a5),
+        ],
+        coral_light: [
+            srgb(0xdc2626),
+            srgb(0xe11d48),
+            srgb(0xea580c),
+            srgb(0xdb2777),
+            srgb(0xef4444),
+        ],
+        mono_dark: [
+            srgb(0xe2e8f0),
+            srgb(0x94a3b8),
+            srgb(0x64748b),
+            srgb(0xcbd5e1),
+            srgb(0x475569),
+        ],
+        mono_light: [
+            srgb(0x1e293b),
+            srgb(0x475569),
+            srgb(0x64748b),
+            srgb(0x334155),
+            srgb(0x94a3b8),
+        ],
     })
 }
 
 /// Refined, high-contrast chart palette tuned for both dark and light surfaces.
 #[inline]
-pub(crate) fn palette_color(index: usize, t: Theme) -> Color {
+pub(crate) fn palette_color_for(index: usize, choice: GraphPalette, t: Theme) -> Color {
     let p = palette();
-    let table = if t.dark { &p.dark } else { &p.light };
+    let table: &[Color] = match (choice, t.dark) {
+        (GraphPalette::Default, true) => &p.dark,
+        (GraphPalette::Default, false) => &p.light,
+        (GraphPalette::Blue, true) => &p.blue_dark,
+        (GraphPalette::Blue, false) => &p.blue_light,
+        (GraphPalette::Emerald, true) => &p.emerald_dark,
+        (GraphPalette::Emerald, false) => &p.emerald_light,
+        (GraphPalette::Amber, true) => &p.amber_dark,
+        (GraphPalette::Amber, false) => &p.amber_light,
+        (GraphPalette::Violet, true) => &p.violet_dark,
+        (GraphPalette::Violet, false) => &p.violet_light,
+        (GraphPalette::Coral, true) => &p.coral_dark,
+        (GraphPalette::Coral, false) => &p.coral_light,
+        (GraphPalette::Monochrome, true) => &p.mono_dark,
+        (GraphPalette::Monochrome, false) => &p.mono_light,
+    };
     table[index % table.len()]
+}
+
+#[inline]
+pub(crate) fn palette_swatch(choice: GraphPalette, t: Theme) -> Color {
+    palette_color_for(0, choice, t)
 }
 
 /// Semantic color for positive vs negative diverging values.

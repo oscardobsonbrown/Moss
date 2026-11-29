@@ -42,6 +42,8 @@ mod emoji_catalog;
 mod filter_builder;
 #[path = "../src/fonts.rs"]
 mod fonts;
+#[path = "../src/graph_block.rs"]
+mod graph_block;
 #[path = "../src/history.rs"]
 mod history;
 #[path = "../src/inline_links.rs"]

@@ -20,6 +20,7 @@ mod editor_colors;
 pub(crate) mod editor_layout;
 mod filter_builder;
 mod gallery;
+mod graph_block;
 mod history;
 mod icons;
 mod image_block;
@@ -216,6 +217,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     .children(filter_builder::popup(s, t).map(El::raise))
     .children(filter_builder::picker_popup(s, t).map(El::raise))
     .children(dashboard::widget_menu_popup(s, t).map(El::raise))
+    .children(graph_block::popup(s, t).map(El::raise))
     .children(board_menu::popup(s, t).map(El::raise))
     .children(board_card::drag_preview(s, t))
     .children(dashboard::drag_preview(s, t))

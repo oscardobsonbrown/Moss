@@ -1,6 +1,9 @@
-use super::{format_compact, format_value, metric_style, point_hit, semantic_bar_color};
+use super::{
+    ChartRenderStyle, format_compact, format_value, metric_style, palette_swatch, point_hit,
+    semantic_bar_color,
+};
 use crate::ui::theme::Theme;
-use moss_core::chart::ChartProjection;
+use moss_core::{chart::ChartProjection, graph::GraphPalette};
 use rune::*;
 
 const FONT_TIERS: [f32; 9] = [56., 48., 40., 34., 30., 26., 22., 19., 17.];
@@ -28,6 +31,7 @@ pub(crate) fn render(
     height: f32,
     prefix: &str,
     interactive: bool,
+    style: ChartRenderStyle,
 ) -> El {
     let fmt = data.value_format.as_ref();
     let raw_value = data.points.first().and_then(|p| p.value);
@@ -52,7 +56,15 @@ pub(crate) fn render(
         };
 
     let value_color = match raw_value {
-        Some(v) if v < 0.0 => semantic_bar_color(v, t),
+        Some(v) if v < 0.0 && style.palette == GraphPalette::Default => semantic_bar_color(v, t),
+        Some(_)
+            if !matches!(
+                style.palette,
+                GraphPalette::Default | GraphPalette::Monochrome
+            ) =>
+        {
+            palette_swatch(style.palette, t)
+        }
         Some(_) => t.text,
         None => t.muted,
     };

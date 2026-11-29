@@ -21,6 +21,7 @@ mod emoji_catalog;
 mod feature_perf_bench;
 mod filter_builder;
 mod fonts;
+mod graph_block;
 mod history;
 mod inline_links;
 mod live_quotes;
@@ -92,6 +93,15 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     {
         s.database_views.dashboard.widget_drag = None;
         s.database_views.dashboard.height_drag = None;
+        tx.instant();
+        return true;
+    }
+    if event.key == Key::Escape && s.graph_block.height_drag.is_some() {
+        s.graph_block.height_drag = None;
+        tx.instant();
+        return true;
+    }
+    if event.key == Key::Escape && s.escape_graph_settings() {
         tx.instant();
         return true;
     }
@@ -234,6 +244,7 @@ fn poll(s: &mut State, time: f64, tx: &mut Tx) -> bool {
     let sidebar = sidebar_reveal::poll(s, time, tx);
     let sidebar_drag = sidebar_sections::poll(s, time, tx);
     let views = database_views::poll(s, time, tx);
+    let graphs = graph_block::poll(s, time, tx);
     let covers = page_covers::poll(s, time, tx);
     let archives = archive_transfer::poll(s, time, tx);
     let place = place_property::poll(s, tx);
@@ -245,6 +256,7 @@ fn poll(s: &mut State, time: f64, tx: &mut Tx) -> bool {
         || sidebar
         || sidebar_drag
         || views
+        || graphs
         || covers
         || archives
         || appearance
@@ -261,6 +273,7 @@ fn spec() -> AppSpec<State> {
             s.updates.register(wake.clone());
             s.database_views.map.set_waker(wake.clone());
             s.database_views.dashboard.set_waker(wake.clone());
+            s.graph_block.set_waker(wake.clone());
             s.page_cover.set_waker(wake.clone());
             s.live_quotes.set_waker(wake.clone());
             s.archive_transfer.set_waker(wake);

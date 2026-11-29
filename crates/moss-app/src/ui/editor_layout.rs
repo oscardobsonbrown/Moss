@@ -338,6 +338,65 @@ pub fn decorate_for(s: &State, page_id: &str, id: &str, item: El, t: Theme, peek
     .children(marker)
     .children(super::comments::markers(s, page_id, id, peek, t))
 }
+pub const GRAPH_COLUMN_GAP: f32 = 12.;
+
+/// Returns `true` when `source[block_index]` is a Graph block sitting directly
+/// to the right of a compact (`GRAPH_COLUMN_GAP`) Graph-only column boundary.
+pub fn is_compact_graph_column_block(source: &[EditableBlock], block_index: usize) -> bool {
+    let Some(block) = source.get(block_index) else {
+        return false;
+    };
+    if block.block.kind != moss_core::BlockKind::Graph {
+        return false;
+    }
+    let Some((group, col_index)) = editor_drag::column(&block.block) else {
+        return false;
+    };
+    let mut start = block_index;
+    while start > 0 {
+        let Some((prev_group, _)) = editor_drag::column(&source[start - 1].block) else {
+            break;
+        };
+        if prev_group != group {
+            break;
+        }
+        start -= 1;
+    }
+    let mut end = block_index + 1;
+    while end < source.len() {
+        let Some((next_group, _)) = editor_drag::column(&source[end].block) else {
+            break;
+        };
+        if next_group != group {
+            break;
+        }
+        end += 1;
+    }
+    let mut all_graph: BTreeMap<usize, bool> = BTreeMap::new();
+    for item in &source[start..end] {
+        let Some((_, idx)) = editor_drag::column(&item.block) else {
+            continue;
+        };
+        let is_graph = item.block.kind == moss_core::BlockKind::Graph;
+        all_graph
+            .entry(idx)
+            .and_modify(|v| *v &= is_graph)
+            .or_insert(is_graph);
+    }
+    if all_graph.len() < 2 {
+        return false;
+    }
+    let indexes: Vec<_> = all_graph.keys().copied().collect();
+    let Some(pos) = indexes.iter().position(|&idx| idx == col_index) else {
+        return false;
+    };
+    let Some(&prev_col) = pos.checked_sub(1).and_then(|p| indexes.get(p)) else {
+        return false;
+    };
+    all_graph.get(&prev_col).copied().unwrap_or(false)
+        && all_graph.get(&col_index).copied().unwrap_or(false)
+}
+
 pub fn group(s: &State, tab: &Tab, blocks: Vec<El>, t: Theme) -> Vec<El> {
     group_for(s, &tab.page.id, &tab.blocks, blocks, t, false)
 }
@@ -359,12 +418,17 @@ fn group_for(
             out.push(element);
             continue;
         };
-        let mut columns: BTreeMap<usize, (f32, Vec<El>)> = BTreeMap::new();
-        columns
-            .entry(index)
-            .or_insert_with(|| (editor_drag::column_weight(&source[i].block), Vec::new()))
-            .1
-            .push(element);
+        let mut columns: BTreeMap<usize, (f32, bool, Vec<El>)> = BTreeMap::new();
+        let is_graph = source[i].block.kind == moss_core::BlockKind::Graph;
+        let entry = columns.entry(index).or_insert_with(|| {
+            (
+                editor_drag::column_weight(&source[i].block),
+                is_graph,
+                Vec::new(),
+            )
+        });
+        entry.1 &= is_graph;
+        entry.2.push(element);
         while let Some((j, _)) = iter.peek() {
             let Some((next_group, next_index)) = editor_drag::column(&source[*j].block) else {
                 break;
@@ -373,25 +437,28 @@ fn group_for(
                 break;
             }
             let weight = editor_drag::column_weight(&source[*j].block);
+            let next_is_graph = source[*j].block.kind == moss_core::BlockKind::Graph;
             let (_, element) = iter.next().unwrap();
-            columns
+            let entry = columns
                 .entry(next_index)
-                .or_insert_with(|| (weight, Vec::new()))
-                .1
-                .push(element);
+                .or_insert_with(|| (weight, next_is_graph, Vec::new()));
+            entry.1 &= next_is_graph;
+            entry.2.push(element);
         }
         if columns.len() < 2 {
-            out.extend(columns.into_values().flat_map(|(_, elements)| elements));
+            out.extend(columns.into_values().flat_map(|(_, _, elements)| elements));
             continue;
         }
         let indexes: Vec<_> = columns.keys().copied().collect();
+        let all_graph: BTreeMap<usize, bool> =
+            columns.iter().map(|(&idx, &(_, g, _))| (idx, g)).collect();
         let prefix = if peek { "peek-editor" } else { "editor" };
         let mut layout = row()
             .key(format!("{prefix}-column-group-{group}"))
             .w_full()
             .min_w(0.)
             .items_start();
-        for (position, (index, (weight, children))) in columns.into_iter().enumerate() {
+        for (position, (index, (weight, _, children))) in columns.into_iter().enumerate() {
             let weight = s
                 .editor_column_resize
                 .as_ref()
@@ -424,45 +491,60 @@ fn group_for(
                         .unwrap_or(100.);
                 let id = group.clone();
                 let step_id = group.clone();
-                layout = layout.child(
-                    row().w(60.).min_h(30.).self_stretch().items_start().child(
-                        row()
-                            .key(format!("{prefix}-column-resize-{group}-{index}"))
-                            .w(8.)
-                            .min_h(30.)
-                            .self_stretch()
-                            .center()
-                            .hover_group()
-                            .cursor(Cursor::ResizeColumn)
-                            .role("separator")
-                            .label("Resize columns. Use Left and Right arrows.")
-                            .focusable(true)
-                            .on_press_tx(|_: &mut State, tx| tx.instant())
-                            .on_step(move |s: &mut State, step, tx| {
-                                s.step_editor_columns(
-                                    &step_id,
-                                    index,
-                                    next,
-                                    [left_width, right_width],
-                                    step,
-                                    peek,
-                                );
-                                tx.instant();
-                            })
-                            .child(el().w(1.).h_full().fill(t.muted).group_opacity(0., 1.))
-                            .on_drag(move |s: &mut State, drag, tx| {
-                                s.resize_editor_columns(
-                                    &id,
-                                    index,
-                                    next,
-                                    [left_width, right_width],
-                                    drag,
-                                    peek,
-                                );
-                                tx.instant();
-                            }),
-                    ),
-                );
+                let compact_graph_gap = all_graph.get(&index).copied().unwrap_or(false)
+                    && all_graph.get(&next).copied().unwrap_or(false);
+                let resize_handle = row()
+                    .key(format!("{prefix}-column-resize-{group}-{index}"))
+                    .w(8.)
+                    .min_h(30.)
+                    .self_stretch()
+                    .center()
+                    .hover_group()
+                    .cursor(Cursor::ResizeColumn)
+                    .role("separator")
+                    .label("Resize columns. Use Left and Right arrows.")
+                    .focusable(true)
+                    .on_press_tx(|_: &mut State, tx| tx.instant())
+                    .on_step(move |s: &mut State, step, tx| {
+                        s.step_editor_columns(
+                            &step_id,
+                            index,
+                            next,
+                            [left_width, right_width],
+                            step,
+                            peek,
+                        );
+                        tx.instant();
+                    })
+                    .child(el().w(1.).h_full().fill(t.muted).group_opacity(0., 1.))
+                    .on_drag(move |s: &mut State, drag, tx| {
+                        s.resize_editor_columns(
+                            &id,
+                            index,
+                            next,
+                            [left_width, right_width],
+                            drag,
+                            peek,
+                        );
+                        tx.instant();
+                    });
+                let spacer = if compact_graph_gap {
+                    row()
+                        .w(GRAPH_COLUMN_GAP)
+                        .min_h(30.)
+                        .self_stretch()
+                        .justify_center()
+                        .items_start()
+                        .child(resize_handle)
+                } else {
+                    row()
+                        .w(60.)
+                        .min_h(30.)
+                        .self_stretch()
+                        .items_start()
+                        .child(resize_handle)
+                };
+                layout = layout.child(spacer);
             }
         }
         out.push(layout);

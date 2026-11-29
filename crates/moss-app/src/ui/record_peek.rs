@@ -237,6 +237,20 @@ fn panel(s: &State, cx: &Cx<State>, t: Theme) -> El {
             if kind == BlockKind::SimpleTable {
                 return super::simple_table::view(s, &block.block, true, t);
             }
+            if kind == BlockKind::Graph {
+                let width = rune::memo::layout_with(panel_key, |rect| rect[2]).unwrap_or(420.);
+                let compact_column =
+                    super::editor_layout::is_compact_graph_column_block(&peek.blocks, i);
+                return super::graph_block::content(
+                    s,
+                    &block.block,
+                    i,
+                    true,
+                    compact_column,
+                    t,
+                    width,
+                );
+            }
             if kind == BlockKind::Divider {
                 return row()
                     .w_full()
@@ -259,13 +273,17 @@ fn panel(s: &State, cx: &Cx<State>, t: Theme) -> El {
             )
         })();
         let background = super::editor_colors::block_paint(&block.block, Channel::Background, t);
+        let compact_column = super::editor_layout::is_compact_graph_column_block(&peek.blocks, i);
         let row = row()
             .key(format!("peek-drag-block-{}", block.block.id))
             .drawn_rect_into(&peek.block_rects.slot(&block.block.id))
             .w_full()
             .min_w(0.)
             .hover_group_shared(format!("peek-block-hover-{}", block.block.id))
-            .child(peek_gutter(s, &block.block.id, i, block.edit.focused, t))
+            .children(
+                (!compact_column)
+                    .then(|| peek_gutter(s, &block.block.id, i, block.edit.focused, t)),
+            )
             .child(view.grow(1.).min_w(0.));
         let row = if let Some(background) = background {
             row.radius(6.).fill(background)

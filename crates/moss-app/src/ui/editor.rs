@@ -435,6 +435,19 @@ pub fn view(s: &State, cx: &Cx<State>, t: Theme, available_width: f32) -> El {
                     BlockKind::Image => {
                         super::image_block::view(s, &b.block, i, t, available_width, &rect)
                     }
+                    BlockKind::Graph => {
+                        let compact_column =
+                            super::editor_layout::is_compact_graph_column_block(&tab.blocks, i);
+                        super::graph_block::view(
+                            s,
+                            &b.block,
+                            i,
+                            compact_column,
+                            t,
+                            available_width,
+                            &rect,
+                        )
+                    }
                     BlockKind::SimpleTable => row()
                         .key(format!("block-{}", b.block.id))
                         .drawn_rect_into(&rect)

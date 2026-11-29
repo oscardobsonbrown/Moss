@@ -107,6 +107,7 @@ pub enum BlockKind {
     SyncedBlock,
     ChildPage,
     SimpleTable,
+    Graph,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

@@ -423,10 +423,14 @@ impl State {
             };
             if blocks.iter().any(|block| {
                 ids.contains(&block.block.id)
-                    && matches!(block.block.kind, BlockKind::Image | BlockKind::SimpleTable)
+                    && matches!(
+                        block.block.kind,
+                        BlockKind::Image | BlockKind::SimpleTable | BlockKind::Graph
+                    )
             }) {
-                self.error =
-                    Some("Copy supports text and links, but not images or tables yet.".into());
+                self.error = Some(
+                    "Copy supports text and links, but not images, tables, or graphs yet.".into(),
+                );
                 tx.instant();
                 return true;
             }

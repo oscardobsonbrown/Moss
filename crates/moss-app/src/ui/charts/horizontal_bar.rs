@@ -1,9 +1,9 @@
 use super::{
-    format_compact, format_value, metric_style, palette_color, point_hit, point_label,
-    semantic_bar_color,
+    ChartRenderStyle, format_compact, format_value, metric_style, palette_color_for, point_hit,
+    point_label, semantic_bar_color,
 };
 use crate::ui::theme::Theme;
-use moss_core::chart::ChartProjection;
+use moss_core::{chart::ChartProjection, graph::GraphPalette};
 use rune::*;
 
 const ROW_PX: f32 = 4.;
@@ -17,6 +17,7 @@ pub(crate) fn render(
     height: f32,
     prefix: &str,
     interactive: bool,
+    style: ChartRenderStyle,
 ) -> El {
     let fmt = data.value_format.as_ref();
     let mut has_neg = false;
@@ -49,8 +50,12 @@ pub(crate) fn render(
     };
     let col_gap = if w < 260. { 6. } else { 10. };
     let label_w = (w * 0.24).clamp(76., 200.);
-    let val_w = (w * 0.20).clamp(68., 124.);
-    let overhead = ROW_PX * 2. + col_gap * 2.;
+    let val_w = if style.show_values {
+        (w * 0.20).clamp(68., 124.)
+    } else {
+        0.
+    };
+    let overhead = ROW_PX * 2. + col_gap * if style.show_values { 2. } else { 1. };
     let min_track_w = (w - label_w - val_w - overhead).clamp(36., 60.);
 
     let track_bg = t.line.alpha(if t.dark { 0.35 } else { 0.45 });
@@ -107,7 +112,11 @@ pub(crate) fn render(
                     el().w_frac(ratio)
                         .min_w(MIN_NONZERO_BAR_W)
                         .h_full()
-                        .fill(semantic_bar_color(v, t))
+                        .fill(if style.palette == GraphPalette::Default {
+                            semantic_bar_color(v, t)
+                        } else {
+                            palette_color_for(i, style.palette, t)
+                        })
                         .corners([TRACK_RADIUS, 0., 0., TRACK_RADIUS]),
                 );
             }
@@ -128,7 +137,11 @@ pub(crate) fn render(
                     el().w_frac(ratio)
                         .min_w(MIN_NONZERO_BAR_W)
                         .h_full()
-                        .fill(semantic_bar_color(v, t))
+                        .fill(if style.palette == GraphPalette::Default {
+                            semantic_bar_color(v, t)
+                        } else {
+                            palette_color_for(i, style.palette, t)
+                        })
                         .corners([0., TRACK_RADIUS, TRACK_RADIUS, 0.]),
                 );
             }
@@ -157,7 +170,11 @@ pub(crate) fn render(
                     el().w_frac(ratio)
                         .min_w(MIN_NONZERO_BAR_W)
                         .h_full()
-                        .fill(semantic_bar_color(v, t))
+                        .fill(if style.palette == GraphPalette::Default {
+                            semantic_bar_color(v, t)
+                        } else {
+                            palette_color_for(i, style.palette, t)
+                        })
                         .radius(TRACK_RADIUS),
                 );
             }
@@ -178,7 +195,7 @@ pub(crate) fn render(
                     el().w_frac(ratio)
                         .min_w(MIN_NONZERO_BAR_W)
                         .h_full()
-                        .fill(palette_color(i, t))
+                        .fill(palette_color_for(i, style.palette, t))
                         .radius(TRACK_RADIUS),
                 );
             }
@@ -198,7 +215,7 @@ pub(crate) fn render(
                     .truncate(),
             );
 
-        let bar_row = row()
+        let mut bar_row = row()
             .key(format!("{prefix}-point-{i}"))
             .w_full()
             .min_w(0.)
@@ -209,8 +226,10 @@ pub(crate) fn render(
             .center_y()
             .hover(t.hover)
             .child(label_el)
-            .child(track_el)
-            .child(val_el);
+            .child(track_el);
+        if style.show_values {
+            bar_row = bar_row.child(val_el);
+        }
 
         items = items.child(point_hit(bar_row, i, hit_label, interactive, t));
     }
