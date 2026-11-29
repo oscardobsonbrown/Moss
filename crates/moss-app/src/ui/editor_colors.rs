@@ -28,6 +28,7 @@ pub fn can_color(s: &State, menu: &BlockCommands) -> bool {
             b.block.kind,
             BlockKind::Divider
                 | BlockKind::SimpleTable
+                | BlockKind::Graph
                 | BlockKind::Image
                 | BlockKind::Bookmark
                 | BlockKind::ChildPage
@@ -36,7 +37,8 @@ pub fn can_color(s: &State, menu: &BlockCommands) -> bool {
 }
 
 pub fn block_paint(block: &Block, channel: Channel, t: Theme) -> Option<Color> {
-    text_colors::block_color(block, channel).map(|color| Palette::paint(Some(color), channel, t.dark))
+    text_colors::block_color(block, channel)
+        .map(|color| Palette::paint(Some(color), channel, t.dark))
 }
 
 pub fn popup(

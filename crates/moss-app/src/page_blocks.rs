@@ -26,18 +26,30 @@ pub fn load_links(
 
 impl State {
     pub fn apply_text_link(&mut self, url: Option<&str>) {
-        let Some(menu) = &self.block_commands else { return };
-        let BlockCommandMode::TextLink { selection, .. } = menu.mode else { return };
+        let Some(menu) = &self.block_commands else {
+            return;
+        };
+        let BlockCommandMode::TextLink { selection, .. } = menu.mode else {
+            return;
+        };
         if menu.error.is_some() {
             return;
         }
         let peek = menu.peek;
         let blocks = if peek {
-            self.record_peek.as_mut().filter(|p| p.page.id == menu.page_id).map(|p| &mut p.blocks)
+            self.record_peek
+                .as_mut()
+                .filter(|p| p.page.id == menu.page_id)
+                .map(|p| &mut p.blocks)
         } else {
-            self.tabs.get_mut(self.active).filter(|t| t.page.id == menu.page_id).map(|t| &mut t.blocks)
+            self.tabs
+                .get_mut(self.active)
+                .filter(|t| t.page.id == menu.page_id)
+                .map(|t| &mut t.blocks)
         };
-        let Some(block) = blocks.and_then(|blocks| blocks.iter_mut().find(|b| b.block.id == menu.block_id)) else {
+        let Some(block) =
+            blocks.and_then(|blocks| blocks.iter_mut().find(|b| b.block.id == menu.block_id))
+        else {
             return;
         };
         if block.edit.range() != selection {
@@ -54,7 +66,8 @@ impl State {
             self.tab().is_some_and(|t| t.dirty_blocks)
         };
         if dirty {
-            self.block_commands.as_mut().unwrap().error = Some("Link is not saved. Retry to keep it.".into());
+            self.block_commands.as_mut().unwrap().error =
+                Some("Link is not saved. Retry to keep it.".into());
         } else {
             self.block_commands = None;
             self.block_command_search.focused = false;
@@ -125,7 +138,9 @@ impl State {
         {
             if let Some(id) = page {
                 match self.store.get_page(&id) {
-                    Ok(Some(p)) if p.workspace_id == self.workspace.id && p.deleted_at.is_none() => {
+                    Ok(Some(p))
+                        if p.workspace_id == self.workspace.id && p.deleted_at.is_none() =>
+                    {
                         self.apply_text_link(Some(&format!("moss-page:{id}")));
                     }
                     _ => self.error = Some("Page is not available.".into()),
@@ -159,8 +174,8 @@ impl State {
         let Some(index) = blocks.iter().position(|b| b.block.id == block_id) else {
             return;
         };
-        let reuse = blocks[index].block.kind == BlockKind::Paragraph
-            && blocks[index].edit.text.is_empty();
+        let reuse =
+            blocks[index].block.kind == BlockKind::Paragraph && blocks[index].edit.text.is_empty();
         let index = if reuse {
             index
         } else {
@@ -219,6 +234,7 @@ impl State {
                         BlockKind::Divider
                             | BlockKind::ChildPage
                             | BlockKind::Image
+                            | BlockKind::Graph
                             | BlockKind::Bookmark
                     )
                 })
@@ -259,7 +275,11 @@ impl State {
             menu.peek,
         );
         if peek {
-            if !self.record_peek.as_ref().is_some_and(|p| p.page.id == parent) {
+            if !self
+                .record_peek
+                .as_ref()
+                .is_some_and(|p| p.page.id == parent)
+            {
                 return;
             }
             if self.record_peek.as_ref().is_some_and(|p| p.dirty_title) {

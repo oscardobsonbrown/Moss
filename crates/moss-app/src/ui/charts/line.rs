@@ -1,6 +1,6 @@
 use super::{
-    format_category_label, format_compact, format_value, metric_style, palette_color, point_hit,
-    point_label, semantic_bar_color,
+    ChartRenderStyle, format_category_label, format_compact, format_value, metric_style,
+    palette_color_for, point_hit, point_label, semantic_bar_color,
 };
 use crate::ui::theme::Theme;
 use moss_core::chart::{ChartPoint, ChartProjection};
@@ -21,6 +21,7 @@ pub(crate) fn render(
     height: f32,
     prefix: &str,
     interactive: bool,
+    style: ChartRenderStyle,
 ) -> El {
     let fmt = data.value_format.as_ref();
 
@@ -133,7 +134,12 @@ pub(crate) fn render(
     let total_h = height.max(56.);
     let compact_w = total_w < 220.;
     let compact_h = total_h < 105.;
-    let show_header = total_h >= 135.;
+    let show_header = total_h >= 135.
+        && if series_entries.len() > 1 {
+            style.show_legend
+        } else {
+            style.show_values
+        };
 
     let header_h = if show_header { 22. } else { 0. };
     let header_gap = if show_header { 6. } else { 0. };
@@ -228,7 +234,7 @@ pub(crate) fn render(
 
     // Translucent area fill for a single-series line with >= 2 distinct points.
     if series_entries.len() == 1 {
-        let color = palette_color(0, t);
+        let color = palette_color_for(0, style.palette, t);
         let mut line_pts: Vec<[f32; 2]> = Vec::with_capacity(series_entries[0].1.len());
         for pt in &series_entries[0].1 {
             let coord = [map_x(pt.cat_idx), map_y(pt.value)];
@@ -267,7 +273,7 @@ pub(crate) fn render(
 
     // Stroke each series polyline smoothly.
     for (series_idx, (_, pts)) in series_entries.iter().enumerate() {
-        let color = palette_color(series_idx, t);
+        let color = palette_color_for(series_idx, style.palette, t);
         let coords: Vec<[f32; 2]> = pts
             .iter()
             .map(|pt| [map_x(pt.cat_idx), map_y(pt.value)])
@@ -291,7 +297,7 @@ pub(crate) fn render(
         .child(canvas(shape).size(plot_w, plot_h));
 
     for (series_idx, (_, pts)) in series_entries.iter().enumerate() {
-        let color = palette_color(series_idx, t);
+        let color = palette_color_for(series_idx, style.palette, t);
         for pt in pts {
             let x = map_x(pt.cat_idx);
             let y = map_y(pt.value);
@@ -383,7 +389,7 @@ pub(crate) fn render(
     let mut root = col().w(total_w).min_w(0.);
 
     if show_header {
-        let header = render_header(&series_entries, fmt, total_w, header_h, t);
+        let header = render_header(&series_entries, fmt, total_w, header_h, style, t);
         root = root.child(header.mb(header_gap));
     }
 
@@ -413,6 +419,7 @@ fn render_header(
     fmt: Option<&moss_core::NumberFormatSpec>,
     total_w: f32,
     header_h: f32,
+    style: ChartRenderStyle,
     t: Theme,
 ) -> El {
     if series_entries.len() == 1 {
@@ -491,7 +498,7 @@ fn render_header(
     let max_items = if total_w < 260. { 3 } else { 5 };
     let mut legend = row().w(total_w).h(header_h).gap(10.).center_y().min_w(0.);
     for (idx, (name, _)) in series_entries.iter().take(max_items).enumerate() {
-        let color = palette_color(idx, t);
+        let color = palette_color_for(idx, style.palette, t);
         let label = name.unwrap_or("Series");
         legend = legend.child(
             row()

@@ -1,9 +1,12 @@
 use super::{
-    format_category_label, format_compact, format_value, metric_style, palette_color, point_hit,
-    point_label, semantic_bar_color,
+    ChartRenderStyle, format_category_label, format_compact, format_value, metric_style,
+    palette_color_for, point_hit, point_label, semantic_bar_color,
 };
 use crate::ui::theme::Theme;
-use moss_core::chart::{ChartPoint, ChartProjection};
+use moss_core::{
+    chart::{ChartPoint, ChartProjection},
+    graph::GraphPalette,
+};
 use rune::*;
 
 const Y_AXIS_W: f32 = 52.;
@@ -143,6 +146,7 @@ fn resolve_series_colors(
     series: &[Option<&str>],
     has_neg: &[bool],
     has_pos: &[bool],
+    palette: GraphPalette,
     t: Theme,
 ) -> Vec<Color> {
     let any_neg_series = series
@@ -154,6 +158,9 @@ fn resolve_series_colors(
         .iter()
         .enumerate()
         .map(|(s_idx, s_name)| {
+            if palette != GraphPalette::Default {
+                return palette_color_for(s_idx, palette, t);
+            }
             if let Some(name) = s_name {
                 if is_negative_series_name(name) {
                     return semantic_bar_color(-1.0, t);
@@ -167,7 +174,7 @@ fn resolve_series_colors(
             } else if any_neg_series && has_pos[s_idx] && !has_neg[s_idx] {
                 semantic_bar_color(1.0, t)
             } else {
-                palette_color(s_idx, t)
+                palette_color_for(s_idx, palette, t)
             }
         })
         .collect()
@@ -180,6 +187,7 @@ pub(crate) fn render(
     height: f32,
     prefix: &str,
     interactive: bool,
+    style: ChartRenderStyle,
 ) -> El {
     let root_key = format!("{prefix}-bars-vertical");
     if data.points.is_empty() {
@@ -240,8 +248,9 @@ pub(crate) fn render(
     }
 
     let has_named_series = series.iter().any(Option::is_some);
-    let series_colors = resolve_series_colors(&series, &series_has_neg, &series_has_pos, t);
-    let show_legend = has_named_series && height >= 115.;
+    let series_colors =
+        resolve_series_colors(&series, &series_has_neg, &series_has_pos, style.palette, t);
+    let show_legend = style.show_legend && has_named_series && height >= 115.;
     let legend_h = if show_legend { 24. } else { 0. };
     let x_lh = (11.5 * 1.25_f32).round() * t.text_scale;
     let x_axis_h = x_lh + 2.;
@@ -273,7 +282,7 @@ pub(crate) fn render(
     };
     let cluster_w = n_series as f32 * bar_w + (n_series.saturating_sub(1) as f32) * bar_gap;
     let bar_pitch = if n_series > 1 { bar_w + bar_gap } else { cat_w };
-    let show_inline_labels = slot_w >= 54. && bar_pitch >= 44.;
+    let show_inline_labels = style.show_values && slot_w >= 54. && bar_pitch >= 44.;
     let hit_w = if n_series > 1 {
         (bar_w + 4.).min((bar_pitch - 1.).max(bar_w))
     } else {
@@ -357,10 +366,10 @@ pub(crate) fn render(
                 if let Some(v) = p.value.filter(|v| v.is_finite()) {
                     let bar_color = if has_named_series {
                         series_colors[s_idx]
-                    } else if has_negative_data {
+                    } else if style.palette == GraphPalette::Default && has_negative_data {
                         semantic_bar_color(v, t)
                     } else {
-                        palette_color(0, t)
+                        palette_color_for(0, style.palette, t)
                     };
 
                     let y_val = val_to_y(v);

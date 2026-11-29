@@ -15,7 +15,27 @@ pub fn projection_scoped_sized(
     height: f32,
     prefix: &str,
 ) -> El {
-    render(data, t, width, height, prefix, false)
+    render(
+        data,
+        t,
+        width,
+        height,
+        prefix,
+        false,
+        charts::ChartRenderStyle::default(),
+    )
+}
+
+/// Pure read-only Chart drawing with explicit style options (used by Graph blocks).
+pub fn projection_styled(
+    data: &ChartProjection,
+    t: Theme,
+    width: f32,
+    height: f32,
+    prefix: &str,
+    style: charts::ChartRenderStyle,
+) -> El {
+    render(data, t, width, height, prefix, false, style)
 }
 
 fn render(
@@ -25,6 +45,7 @@ fn render(
     height: f32,
     prefix: &str,
     interactive: bool,
+    style: charts::ChartRenderStyle,
 ) -> El {
     if data.points.is_empty() {
         return col()
@@ -33,15 +54,19 @@ fn render(
             .child(t.label("No matching records.", t.muted));
     }
     match data.config.kind {
-        ChartType::Number => charts::number::render(data, t, width, height, prefix, interactive),
+        ChartType::Number => {
+            charts::number::render(data, t, width, height, prefix, interactive, style)
+        }
         ChartType::VerticalBar => {
-            charts::vertical_bar::render(data, t, width, height, prefix, interactive)
+            charts::vertical_bar::render(data, t, width, height, prefix, interactive, style)
         }
         ChartType::HorizontalBar => {
-            charts::horizontal_bar::render(data, t, width, height, prefix, interactive)
+            charts::horizontal_bar::render(data, t, width, height, prefix, interactive, style)
         }
-        ChartType::Line => charts::line::render(data, t, width, height, prefix, interactive),
-        ChartType::Donut => charts::donut::render(data, t, width, height, prefix, interactive),
+        ChartType::Line => charts::line::render(data, t, width, height, prefix, interactive, style),
+        ChartType::Donut => {
+            charts::donut::render(data, t, width, height, prefix, interactive, style)
+        }
     }
 }
 fn supported(kind: PropertyKind) -> bool {
@@ -254,7 +279,15 @@ pub fn view_with_width(s: &State, tab: &Tab, db: &Database, t: Theme, width: f32
     }
     if let Some(data) = &state.projection {
         let fmt = data.value_format.as_ref();
-        body = body.child(render(data, t, width.max(360.), 320., "chart", true));
+        body = body.child(render(
+            data,
+            t,
+            width.max(360.),
+            320.,
+            "chart",
+            true,
+            charts::ChartRenderStyle::default(),
+        ));
         if let Some(point) = state.hovered.and_then(|i| data.points.get(i)) {
             body = body.child(
                 t.label(

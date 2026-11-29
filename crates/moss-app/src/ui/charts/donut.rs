@@ -1,4 +1,7 @@
-use super::{format_compact, format_value, metric_style, palette_color, point_hit, point_label};
+use super::{
+    ChartRenderStyle, format_compact, format_value, metric_style, palette_color_for, point_hit,
+    point_label,
+};
 use crate::ui::theme::Theme;
 use moss_core::chart::ChartProjection;
 use rune::*;
@@ -11,6 +14,7 @@ pub(crate) fn render(
     height: f32,
     prefix: &str,
     interactive: bool,
+    style: ChartRenderStyle,
 ) -> El {
     let fmt = data.value_format.as_ref();
     let mut sum = 0.0_f64;
@@ -40,7 +44,9 @@ pub(crate) fn render(
     } else {
         (width * 0.045).clamp(16., 44.)
     };
-    let ring_size = if compact_h {
+    let ring_size = if !style.show_legend {
+        (height - 12.).clamp(64., 296.).min((width - 24.).max(64.))
+    } else if compact_h {
         (height - 8.).clamp(56., 104.).min((width * 0.36).max(56.))
     } else if stacked {
         let max_by_h = (height * 0.56).clamp(96., 230.);
@@ -74,7 +80,7 @@ pub(crate) fn render(
         if sweep <= 1e-4 {
             continue;
         }
-        let color = palette_color(i, t);
+        let color = palette_color_for(i, style.palette, t);
         if sweep >= TAU - 0.05 {
             // Split near-full rings into two simple ~180° annular polygons so the polygon never
             // self-touches; overlap the internal seam slightly to prevent an AA hairline.
@@ -157,13 +163,25 @@ pub(crate) fn render(
         );
     }
 
-    let ring = el()
+    let mut ring = el()
         .key(format!("{prefix}-donut-ring"))
         .size(ring_size, ring_size)
         .center()
         .shape(shape)
-        .help(total_full)
-        .child(center_col);
+        .help(total_full);
+    if style.show_values {
+        ring = ring.child(center_col);
+    }
+    if !style.show_legend {
+        return row()
+            .key(format!("{prefix}-donut"))
+            .w_full()
+            .grow(1.)
+            .min_w(0.)
+            .min_h(height)
+            .center()
+            .child(ring);
+    }
 
     let max_legend_w = if stacked {
         width.min(380.)
@@ -215,7 +233,7 @@ pub(crate) fn render(
             (label, String::new())
         };
 
-        let item = row()
+        let mut item = row()
             .key(format!("{prefix}-point-{i}"))
             .w_full()
             .min_w(0.)
@@ -225,7 +243,11 @@ pub(crate) fn render(
             .radius(4.)
             .center_y()
             .help(tooltip)
-            .child(el().size(8., 8.).fill(palette_color(i, t)).radius(4.))
+            .child(
+                el().size(8., 8.)
+                    .fill(palette_color_for(i, style.palette, t))
+                    .radius(4.),
+            )
             .child(
                 text(text_label)
                     .font(label_style)
@@ -233,8 +255,9 @@ pub(crate) fn render(
                     .grow(1.)
                     .min_w(0.)
                     .truncate(),
-            )
-            .child(
+            );
+        if style.show_values {
+            item = item.child(
                 row()
                     .gap(6.)
                     .center_y()
@@ -246,6 +269,7 @@ pub(crate) fn render(
                             .child(text(share_text).font(pct_style).color(t.muted)),
                     ),
             );
+        }
 
         legend = legend.child(point_hit(item, i, hit_label, interactive, t));
     }
