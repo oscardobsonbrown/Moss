@@ -7,6 +7,7 @@ mod board_settings;
 mod calendar;
 mod cell_recovery;
 mod chart;
+mod charts;
 mod child_pages;
 pub(crate) mod comments;
 mod dashboard;
@@ -17,6 +18,7 @@ mod database_toolbar;
 mod editor;
 mod editor_colors;
 pub(crate) mod editor_layout;
+mod filter_builder;
 mod gallery;
 mod history;
 mod icons;
@@ -211,8 +213,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     .children(sidebar_page_menu::popup(s, t).map(El::raise))
     .children(sidebar_section_menu::popup(s, t).map(El::raise))
     .children(view_management::popup(s, t).map(El::raise))
+    .children(filter_builder::popup(s, t).map(El::raise))
+    .children(filter_builder::picker_popup(s, t).map(El::raise))
+    .children(dashboard::widget_menu_popup(s, t).map(El::raise))
     .children(board_menu::popup(s, t).map(El::raise))
     .children(board_card::drag_preview(s, t))
+    .children(dashboard::drag_preview(s, t))
     .children(calendar::drag_preview(s, t))
     .children(sidebar_sections::page_drag_preview(s, t))
     .children(page_icon_picker::popup(s, t).map(El::raise))

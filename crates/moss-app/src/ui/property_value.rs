@@ -18,6 +18,10 @@ pub fn text(s: &State, prop: &Property, value: Option<&Value>) -> String {
         PropertyKind::Date => date_value(value, &prop.config),
         PropertyKind::Relation => relation_labels(s, prop, value).join(", "),
         PropertyKind::MultiSelect => multi_select_values(value).join(", "),
+        PropertyKind::Button => moss_core::ButtonConfig::label(prop),
+        PropertyKind::Number | PropertyKind::Formula | PropertyKind::Rollup => {
+            moss_core::format_number_value(prop, value).unwrap_or_else(|| display_value(value))
+        }
         _ => display_value(value),
     }
 }
@@ -377,8 +381,10 @@ where
     F: Fn(&mut State, &'static str) + Clone + 'static,
 {
     let sample = chrono::NaiveDate::from_ymd_opt(2026, 11, 12).unwrap();
-    col().w_full().gap(2.).children(
-        moss_core::DATE_FORMATS.into_iter().map(move |(id, name)| {
+    col()
+        .w_full()
+        .gap(2.)
+        .children(moss_core::DATE_FORMATS.into_iter().map(move |(id, name)| {
             let selected = active_format == id;
             let preview = if id == "relative" {
                 "Today".to_owned()
@@ -411,8 +417,7 @@ where
                     on_pick(s, id);
                     tx.instant();
                 })
-        }),
-    )
+        }))
 }
 fn relation_items(s: &State, prop: &Property, value: &Value) -> Vec<(Option<String>, String)> {
     let values: Vec<&Value> = match value {

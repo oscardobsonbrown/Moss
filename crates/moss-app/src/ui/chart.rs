@@ -1,3 +1,4 @@
+use super::charts;
 use super::theme::{Theme, button};
 use crate::state::{State, Tab};
 use moss_core::{
@@ -5,291 +6,42 @@ use moss_core::{
     chart::{Aggregate, ChartConfig, ChartProjection, ChartType, DateBucket},
 };
 use rune::*;
-use std::collections::BTreeMap;
 
-fn color(index: usize, t: Theme) -> Color {
-    let palette = [
-        t.blue,
-        Color {
-            r: 0.28,
-            g: 0.59,
-            b: 0.42,
-            a: 1.,
-        },
-        Color {
-            r: 0.72,
-            g: 0.40,
-            b: 0.19,
-            a: 1.,
-        },
-        Color {
-            r: 0.57,
-            g: 0.36,
-            b: 0.70,
-            a: 1.,
-        },
-        t.error,
-    ];
-    palette[index % palette.len()]
+/// Pure read-only Chart drawing with explicit width and height budget (used by responsive Dashboard cards).
+pub fn projection_scoped_sized(
+    data: &ChartProjection,
+    t: Theme,
+    width: f32,
+    height: f32,
+    prefix: &str,
+) -> El {
+    render(data, t, width, height, prefix, false)
 }
-fn number(value: Option<f64>) -> String {
-    value.map_or_else(
-        || "—".into(),
-        |v| {
-            if v.fract() == 0. {
-                format!("{v:.0}")
-            } else {
-                format!("{v:.2}")
-            }
-        },
-    )
-}
-fn point_label(p: &moss_core::chart::ChartPoint) -> String {
-    match &p.series {
-        Some(series) => format!("{} · {}", p.category, series),
-        None => p.category.clone(),
-    }
-}
-fn point_hit(element: El, index: usize, label: String, interactive: bool, t: Theme) -> El {
-    if !interactive {
-        return element;
-    }
-    element
-        .role("button")
-        .label(label)
-        .focusable(true)
-        .hover(t.hover)
-        .on_hover_change(move |s: &mut State, inside, _| {
-            s.database_views.chart.hovered = inside.then_some(index);
-        })
-        .on_press(move |s: &mut State| s.open_chart_category(index))
-}
-/// Pure read-only Chart drawing. Point keys follow projection order for embedding.
-pub fn projection_scoped(data: &ChartProjection, t: Theme, width: f32, prefix: &str) -> El {
-    render(data, t, width, prefix, false)
-}
-fn render(data: &ChartProjection, t: Theme, width: f32, prefix: &str, interactive: bool) -> El {
+
+fn render(
+    data: &ChartProjection,
+    t: Theme,
+    width: f32,
+    height: f32,
+    prefix: &str,
+    interactive: bool,
+) -> El {
     if data.points.is_empty() {
         return col()
             .key(format!("{prefix}-empty"))
-            .padding(20.)
+            .padding(16.)
             .child(t.label("No matching records.", t.muted));
     }
-    if data.config.kind == ChartType::Number {
-        return point_hit(
-            col()
-                .key(format!("{prefix}-number"))
-                .padding(16.)
-                .gap(4.)
-                .child(t.sized_label(number(data.points[0].value), 36., t.text))
-                .child(t.label(format!("{} records", data.total), t.muted)),
-            0,
-            "Total".into(),
-            interactive,
-            t,
-        );
-    }
-    let width = width.max(260.);
-    let max_abs = data
-        .points
-        .iter()
-        .filter_map(|p| p.value)
-        .map(f64::abs)
-        .fold(0f64, f64::max)
-        .max(1.);
     match data.config.kind {
+        ChartType::Number => charts::number::render(data, t, width, height, prefix, interactive),
         ChartType::VerticalBar => {
-            let mut items = row()
-                .key(format!("{prefix}-bars-vertical"))
-                .gap(10.)
-                .items_end();
-            for (i, p) in data.points.iter().enumerate() {
-                let v = p.value.unwrap_or(0.);
-                let height = ((v.abs() / max_abs) as f32 * 100.).max(if v == 0. { 1. } else { 2. });
-                items = items.child(point_hit(
-                    col()
-                        .key(format!("{prefix}-point-{i}"))
-                        .w(64.)
-                        .gap(3.)
-                        .items_center()
-                        .child(t.label(number(p.value), t.text))
-                        .child(
-                            col()
-                                .h(200.)
-                                .w(32.)
-                                .items_center()
-                                .child(el().h(if v >= 0. { 100. - height } else { 100. }))
-                                .child(el().w(26.).h(height).fill(color(i, t)).radius(3.)),
-                        )
-                        .child(t.label(point_label(p), t.muted).w_full().truncate()),
-                    i,
-                    point_label(p),
-                    interactive,
-                    t,
-                ));
-            }
-            row().w_full().scroll_x().child(items)
+            charts::vertical_bar::render(data, t, width, height, prefix, interactive)
         }
         ChartType::HorizontalBar => {
-            let mut items = col()
-                .key(format!("{prefix}-bars-horizontal"))
-                .w(width.max(300.))
-                .gap(6.);
-            for (i, p) in data.points.iter().enumerate() {
-                let v = p.value.unwrap_or(0.);
-                let half = ((width - 170.).max(100.)) / 2.;
-                let amount = ((v.abs() / max_abs) as f32 * half).max(if v == 0. { 1. } else { 2. });
-                items = items.child(point_hit(
-                    row()
-                        .key(format!("{prefix}-point-{i}"))
-                        .w_full()
-                        .gap(8.)
-                        .center_y()
-                        .child(t.label(point_label(p), t.text).w(105.).truncate())
-                        .child(row().w(half).h(18.).child(el().grow(1.)).children(
-                            (v < 0.).then(|| el().w(amount).h(18.).fill(color(i, t)).radius(3.)),
-                        ))
-                        .child(el().w(1.).h(20.).fill(t.line))
-                        .child(row().w(half).h(18.).children(
-                            (v >= 0.).then(|| el().w(amount).h(18.).fill(color(i, t)).radius(3.)),
-                        ))
-                        .child(t.label(number(p.value), t.muted)),
-                    i,
-                    point_label(p),
-                    interactive,
-                    t,
-                ));
-            }
-            row().w_full().scroll_x().child(items)
+            charts::horizontal_bar::render(data, t, width, height, prefix, interactive)
         }
-        ChartType::Line => {
-            let mut categories: Vec<&str> =
-                data.points.iter().map(|p| p.category.as_str()).collect();
-            categories.sort();
-            categories.dedup();
-            let chart_width = (categories.len() as f32 * 56.).max(width - 20.).max(260.);
-            let mut series: BTreeMap<Option<&str>, Vec<[f32; 2]>> = BTreeMap::new();
-            for p in &data.points {
-                if let Some(value) = p.value {
-                    let x = 20.
-                        + categories
-                            .iter()
-                            .position(|c| *c == p.category)
-                            .unwrap_or(0) as f32
-                            * ((chart_width - 40.)
-                                / categories.len().saturating_sub(1).max(1) as f32);
-                    let y = 110. - ((value / max_abs) as f32 * 90.);
-                    series.entry(p.series.as_deref()).or_default().push([x, y]);
-                }
-            }
-            let mut shape = Shape::new().view_box(chart_width, 220.).line(
-                [20., 110.],
-                [chart_width - 20., 110.],
-                1.,
-                LineCap::Butt,
-                t.line,
-            );
-            let series_keys: Vec<_> = series.keys().copied().collect();
-            for (i, points) in series.into_values().enumerate() {
-                if points.len() > 1 {
-                    shape = shape.stroke(points, 2., color(i, t));
-                }
-            }
-            let mut graph = row()
-                .w(chart_width)
-                .h(220.)
-                .child(canvas(shape).w(chart_width).h(220.));
-            for (i, p) in data.points.iter().enumerate() {
-                if let Some(value) = p.value {
-                    let x = 20.
-                        + categories
-                            .iter()
-                            .position(|c| *c == p.category)
-                            .unwrap_or(0) as f32
-                            * ((chart_width - 40.)
-                                / categories.len().saturating_sub(1).max(1) as f32);
-                    let y = 110. - ((value / max_abs) as f32 * 90.);
-                    let series_index = series_keys
-                        .iter()
-                        .position(|series| *series == p.series.as_deref())
-                        .unwrap_or(0);
-                    graph = graph.child(point_hit(
-                        el().key(format!("{prefix}-line-marker-{i}"))
-                            .absolute(x - 8., y - 8.)
-                            .size(16., 16.)
-                            .center()
-                            .child(el().size(6., 6.).radius(3.).fill(color(series_index, t))),
-                        i,
-                        point_label(p),
-                        interactive,
-                        t,
-                    ));
-                }
-            }
-            let mut labels = row().gap(6.);
-            for (i, p) in data.points.iter().enumerate() {
-                labels = labels.child(point_hit(
-                    t.label(format!("{}: {}", point_label(p), number(p.value)), t.muted)
-                        .key(format!("{prefix}-point-{i}")),
-                    i,
-                    point_label(p),
-                    interactive,
-                    t,
-                ));
-            }
-            row()
-                .w_full()
-                .scroll_x()
-                .child(col().w(chart_width).child(graph).child(labels))
-        }
-        ChartType::Donut => {
-            if data.points.iter().any(|p| p.value.is_some_and(|v| v < 0.)) {
-                return t
-                    .label("Donut charts require non-negative values.", t.error)
-                    .wrap();
-            }
-            let sum: f64 = data.points.iter().filter_map(|p| p.value).sum();
-            if sum <= 0. {
-                return t.label("No positive values to display.", t.muted);
-            }
-            let mut shape = Shape::new().view_box(200., 200.);
-            let mut angle = -std::f64::consts::FRAC_PI_2;
-            for (i, p) in data.points.iter().enumerate() {
-                let sweep = p.value.unwrap_or(0.) / sum * std::f64::consts::TAU;
-                if sweep > 0. {
-                    let steps = ((sweep / 0.08).ceil() as usize).max(2);
-                    let points = (0..=steps)
-                        .map(|n| {
-                            let a = angle + sweep * n as f64 / steps as f64;
-                            [100. + 66. * a.cos() as f32, 100. + 66. * a.sin() as f32]
-                        })
-                        .collect::<Vec<_>>();
-                    shape = shape.stroke_with(points, false, 26., LineCap::Butt, color(i, t));
-                }
-                angle += sweep;
-            }
-            let mut legend = col().gap(4.);
-            for (i, p) in data.points.iter().enumerate() {
-                legend = legend.child(point_hit(
-                    row()
-                        .key(format!("{prefix}-point-{i}"))
-                        .gap(6.)
-                        .center_y()
-                        .child(el().size(8., 8.).fill(color(i, t)).radius(4.))
-                        .child(t.label(format!("{}: {}", point_label(p), number(p.value)), t.text)),
-                    i,
-                    point_label(p),
-                    interactive,
-                    t,
-                ));
-            }
-            row()
-                .gap(16.)
-                .center_y()
-                .child(canvas(shape).size(200., 200.))
-                .child(legend)
-        }
-        ChartType::Number => unreachable!(),
+        ChartType::Line => charts::line::render(data, t, width, height, prefix, interactive),
+        ChartType::Donut => charts::donut::render(data, t, width, height, prefix, interactive),
     }
 }
 fn supported(kind: PropertyKind) -> bool {
@@ -299,6 +51,7 @@ fn supported(kind: PropertyKind) -> bool {
             | PropertyKind::Text
             | PropertyKind::Number
             | PropertyKind::Select
+            | PropertyKind::MultiSelect
             | PropertyKind::Status
             | PropertyKind::Date
             | PropertyKind::Checkbox
@@ -467,7 +220,7 @@ fn setup(db: &Database, config: &ChartConfig, t: Theme) -> El {
     }
     panel
 }
-pub fn view(s: &State, tab: &Tab, db: &Database, t: Theme) -> El {
+pub fn view_with_width(s: &State, tab: &Tab, db: &Database, t: Theme, width: f32) -> El {
     let state = &s.database_views.chart;
     let view = &db.views[tab.view];
     let config = super::super::chart_view::config(&view.config).unwrap_or_default();
@@ -500,11 +253,16 @@ pub fn view(s: &State, tab: &Tab, db: &Database, t: Theme) -> El {
         );
     }
     if let Some(data) = &state.projection {
-        body = body.child(render(data, t, 520., "chart", true));
+        let fmt = data.value_format.as_ref();
+        body = body.child(render(data, t, width.max(360.), 320., "chart", true));
         if let Some(point) = state.hovered.and_then(|i| data.points.get(i)) {
             body = body.child(
                 t.label(
-                    format!("{}: {}", point_label(point), number(point.value)),
+                    format!(
+                        "{}: {}",
+                        charts::point_label(point),
+                        charts::format_value(point.value, fmt)
+                    ),
                     t.muted,
                 )
                 .key("chart-hover-label"),
@@ -517,8 +275,8 @@ pub fn view(s: &State, tab: &Tab, db: &Database, t: Theme) -> El {
                     format!("chart-category-{index}"),
                     format!(
                         "{}   {}  ·  {} records",
-                        point_label(p),
-                        number(p.value),
+                        charts::point_label(p),
+                        charts::format_value(p.value, fmt),
                         p.count
                     ),
                     t,
@@ -542,7 +300,7 @@ pub fn view(s: &State, tab: &Tab, db: &Database, t: Theme) -> El {
                         .center_y()
                         .child(
                             t.label(
-                                format!("{} · {} records", point_label(point), point.count),
+                                format!("{} · {} records", charts::point_label(point), point.count),
                                 t.text,
                             )
                             .grow(1.),

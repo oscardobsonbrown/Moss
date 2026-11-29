@@ -109,6 +109,34 @@ fn cell(
         );
     } else {
         let record_id = record.id.clone();
+        let button_prop = prop.filter(|p| p.kind == PropertyKind::Button);
+        if let Some(prop) = button_prop {
+            let btn_label = moss_core::ButtonConfig::label(prop);
+            let db_id = record.database_id.clone();
+            let rec_id = record.id.clone();
+            let prop_id = prop.id.clone();
+            let key = format!("cell-button-{index}-{}", prop.id);
+            return wrapper.px(8.).center_y().child(
+                row()
+                    .key(key)
+                    .h(24.)
+                    .px(8.)
+                    .center_y()
+                    .radius(4.)
+                    .fill(t.sidebar)
+                    .border(1., t.line)
+                    .hover(t.hover)
+                    .press(t.selected)
+                    .role("button")
+                    .label(&btn_label)
+                    .focusable(true)
+                    .child(t.sized_label(&btn_label, 12.5, t.text).truncate())
+                    .on_press_tx(move |s: &mut State, tx| {
+                        s.execute_record_button(&db_id, &rec_id, &prop_id);
+                        tx.instant();
+                    }),
+            );
+        }
         let checkbox = prop.is_some_and(|p| p.kind == PropertyKind::Checkbox);
         let checkbox_value = property.as_ref().and_then(|id| record.values.get(id));
         let valid_checkbox =
@@ -221,7 +249,9 @@ fn cell(
                         if !crate::property_controls::is_popup_picker_kind(kind)
                             && !matches!(
                                 kind,
-                                PropertyKind::Relation | PropertyKind::Formula | PropertyKind::Rollup
+                                PropertyKind::Relation
+                                    | PropertyKind::Formula
+                                    | PropertyKind::Rollup
                             )
                         {
                             tx.instant();
@@ -415,8 +445,11 @@ pub(super) fn view(s: &State, tab: &Tab, db: &Database, t: Theme) -> Vec<El> {
                             current
                                 .map(|i| {
                                     let record = &tab.records[i];
-                                    let mut record_hash = std::collections::hash_map::DefaultHasher::new();
-                                    serde_json::to_string(record).unwrap_or_default().hash(&mut record_hash);
+                                    let mut record_hash =
+                                        std::collections::hash_map::DefaultHasher::new();
+                                    serde_json::to_string(record)
+                                        .unwrap_or_default()
+                                        .hash(&mut record_hash);
                                     let record_version = record_hash.finish();
                                     let interactive = pinned
                                         || s.database_views.table_move.is_some()
@@ -772,7 +805,15 @@ fn table_summary(
             Some(crate::table_summaries::SummaryValue::Ready(value)) if value.is_null() => {
                 "—".to_owned()
             }
-            Some(crate::table_summaries::SummaryValue::Ready(value)) => display_value(value),
+            Some(crate::table_summaries::SummaryValue::Ready(value)) => {
+                let numeric_op = matches!(operation, Some("sum" | "average" | "min" | "max"));
+                if numeric_op {
+                    moss_core::format_number_value(prop, value)
+                        .unwrap_or_else(|| display_value(value))
+                } else {
+                    display_value(value)
+                }
+            }
             Some(crate::table_summaries::SummaryValue::Error(error)) => {
                 format!("Error: {error}")
             }

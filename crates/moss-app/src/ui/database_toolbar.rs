@@ -2,15 +2,49 @@ use super::theme::Theme;
 use crate::state::State;
 use moss_core::ViewKind;
 use rune::*;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+
+thread_local! {
+    static TEXT_WIDTH_CACHE: RefCell<HashMap<String, f32>> = RefCell::new(HashMap::new());
+    static MORE_WIDTH_CACHE: RefCell<HashMap<usize, f32>> = RefCell::new(HashMap::new());
+}
 
 fn text_width(value: &str) -> f32 {
-    rune::text::measure(
-        value,
-        &[],
-        TextStyle::new(14., 500.).family(Family::Sans),
-        None,
-    )
-    .0
+    TEXT_WIDTH_CACHE.with(|cell| {
+        if let Some(&w) = cell.borrow().get(value) {
+            return w;
+        }
+        let w = rune::text::measure(
+            value,
+            &[],
+            TextStyle::new(14., 500.).family(Family::Sans),
+            None,
+        )
+        .0;
+        let mut map = cell.borrow_mut();
+        if map.len() >= 256 {
+            map.clear();
+        }
+        map.insert(value.to_owned(), w);
+        w
+    })
+}
+
+fn more_label_width(count: usize) -> f32 {
+    MORE_WIDTH_CACHE.with(|cell| {
+        if let Some(&w) = cell.borrow().get(&count) {
+            return w;
+        }
+        let w = text_width(&format!("{count} more…"));
+        let mut map = cell.borrow_mut();
+        if map.len() >= 64 {
+            map.clear();
+        }
+        map.insert(count, w);
+        w
+    })
 }
 
 fn toolbar_button(key: &str, title: impl Into<String>, t: Theme) -> El {
@@ -38,7 +72,7 @@ fn fitted_tabs(widths: &[f32], active: usize, available: f32) -> Vec<usize> {
             + 4. * indices.len().saturating_sub(1) as f32
             + 32.
             + if overflow {
-                text_width(&format!("{} more…", widths.len() - indices.len())) + 22.
+                more_label_width(widths.len() - indices.len()) + 22.
             } else {
                 0.
             }
@@ -82,7 +116,12 @@ pub fn view(s: &State, t: Theme) -> El {
     let is_gallery = kind == Some(ViewKind::Gallery);
     let is_list = kind == Some(ViewKind::List);
     let width = rune::memo::layout_with("db-toolbar", |r| r[2]).unwrap_or(360.);
-    let action_width = 140.
+    let filter_count = super::filter_builder::active_filter_count(s);
+    let compact = width < 580.;
+    let search_w = if compact { 120. } else { 140. };
+    let action_width = search_w
+        + super::filter_builder::toolbar_button_width_for_count(filter_count, compact)
+        + 6.
         + 32.
         + text_width("New")
         + 55.
@@ -105,7 +144,7 @@ pub fn view(s: &State, t: Theme) -> El {
     let minimum_lane = widths.get(tab.view).copied().unwrap_or(70.)
         + 32.
         + if widths.len() > 1 {
-            text_width(&format!("{} more…", widths.len() - 1)) + 22.
+            more_label_width(widths.len() - 1) + 22.
         } else {
             0.
         };
@@ -117,65 +156,95 @@ pub fn view(s: &State, t: Theme) -> El {
     };
     let indices = fitted_tabs(&widths, tab.view, lane_width);
     let hidden = db.views.len().saturating_sub(indices.len());
-    let mut tabs = row().key("db-view-tabs").gap(4.).center_y().min_w(0.);
-    for index in indices {
+    let mut tabs_hasher = std::collections::hash_map::DefaultHasher::new();
+    stacked.hash(&mut tabs_hasher);
+    tab.view.hash(&mut tabs_hasher);
+    hidden.hash(&mut tabs_hasher);
+    t.dark.hash(&mut tabs_hasher);
+    t.bg.r.to_bits().hash(&mut tabs_hasher);
+    indices.len().hash(&mut tabs_hasher);
+    for &index in &indices {
         let item = &db.views[index];
-        let active = index == tab.view;
-        let color = if active { t.text } else { t.muted };
-        tabs = tabs.child(
+        index.hash(&mut tabs_hasher);
+        widths[index].to_bits().hash(&mut tabs_hasher);
+        item.name.hash(&mut tabs_hasher);
+        std::mem::discriminant(&item.kind).hash(&mut tabs_hasher);
+        item.config
+            .get("icon")
+            .and_then(serde_json::Value::as_str)
+            .hash(&mut tabs_hasher);
+        item.config
+            .get("icon_color")
+            .and_then(serde_json::Value::as_str)
+            .hash(&mut tabs_hasher);
+    }
+    let tabs_version = tabs_hasher.finish();
+    let tabs = rune::memo("db-view-tabs", tabs_version, || {
+        let mut tabs = row().gap(4.).center_y().min_w(0.);
+        tabs = if stacked {
+            tabs.w_full()
+        } else {
+            tabs.grow(1.)
+        };
+        for index in indices {
+            let item = &db.views[index];
+            let active = index == tab.view;
+            let color = if active { t.text } else { t.muted };
+            tabs = tabs.child(
+                row()
+                    .key(format!("db-view-{index}"))
+                    .w(widths[index])
+                    .h(32.)
+                    .px(14.)
+                    .gap(7.)
+                    .center_y()
+                    .radius(999.)
+                    .fill(if active {
+                        t.selected
+                    } else {
+                        Color::TRANSPARENT
+                    })
+                    .hover(t.hover)
+                    .role("tab")
+                    .label(&item.name)
+                    .focusable(true)
+                    .focus_selected(active)
+                    .child(super::view_icons::for_view(item, color, t.dark))
+                    .child(
+                        t.label(&item.name, color)
+                            .font(TextStyle::new(14., 500.).family(t.family))
+                            .truncate()
+                            .min_w(0.)
+                            .grow(1.),
+                    )
+                    .on_press_tx(move |s: &mut State, tx| {
+                        s.select_database_view(index);
+                        tx.instant();
+                    }),
+            );
+        }
+        if hidden > 0 {
+            tabs = tabs.child(
+                toolbar_button("db-views", format!("{hidden} more…"), t)
+                    .on_press(|s: &mut State| s.open_view_chooser()),
+            );
+        }
+        tabs.child(
             row()
-                .key(format!("db-view-{index}"))
-                .w(widths[index])
-                .h(32.)
-                .px(14.)
-                .gap(7.)
-                .center_y()
-                .radius(999.)
-                .fill(if active {
-                    t.selected
-                } else {
-                    Color::TRANSPARENT
-                })
+                .key("db-add-view")
+                .size(28., 32.)
+                .center()
+                .radius(5.)
                 .hover(t.hover)
-                .role("tab")
-                .label(&item.name)
+                .role("button")
+                .label("Add view")
                 .focusable(true)
-                .focus_selected(active)
-                .child(super::view_icons::for_view(item, color, t.dark))
-                .child(
-                    t.label(&item.name, color)
-                        .font(TextStyle::new(14., 500.).family(t.family))
-                        .truncate()
-                        .min_w(0.)
-                        .grow(1.),
-                )
-                .on_press_tx(move |s: &mut State, tx| {
-                    s.select_database_view(index);
-                    tx.instant();
-                }),
-        );
-    }
-    if hidden > 0 {
-        tabs = tabs.child(
-            toolbar_button("db-views", format!("{hidden} more…"), t)
-                .on_press(|s: &mut State| s.open_view_chooser()),
-        );
-    }
-    tabs = tabs.child(
-        row()
-            .key("db-add-view")
-            .size(28., 32.)
-            .center()
-            .radius(5.)
-            .hover(t.hover)
-            .role("button")
-            .label("Add view")
-            .focusable(true)
-            .child(rune::icon(&super::view_icons::TOOLBAR_PLUS, 18.).color(t.muted))
-            .on_press(|s: &mut State| s.open_new_view()),
-    );
+                .child(rune::icon(&super::view_icons::TOOLBAR_PLUS, 18.).color(t.muted))
+                .on_press(|s: &mut State| s.open_new_view()),
+        )
+    });
     let search = super::inputs::field(&s.filter, "db-filter", "Search records", t)
-        .w(140.)
+        .w(search_w)
         .label("Search records")
         .on_edit(|s: &mut State| &mut s.filter)
         .on_input_change(|s: &mut State, tx| {
@@ -189,6 +258,12 @@ pub fn view(s: &State, t: Theme) -> El {
         .flex_wrap()
         .min_w(0.)
         .child(search)
+        .child(super::filter_builder::toolbar_button_with_count(
+            s,
+            filter_count,
+            compact,
+            t,
+        ))
         .child(
             row()
                 .key("db-view-settings")
@@ -216,7 +291,7 @@ pub fn view(s: &State, t: Theme) -> El {
             .key("db-toolbar")
             .w_full()
             .gap(6.)
-            .child(tabs.w_full())
+            .child(tabs)
             .child(actions.w_full())
     } else {
         row()
@@ -224,7 +299,7 @@ pub fn view(s: &State, t: Theme) -> El {
             .w_full()
             .gap(6.)
             .center_y()
-            .child(tabs.grow(1.).min_w(0.))
+            .child(tabs)
             .child(actions)
     }
 }

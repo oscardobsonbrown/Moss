@@ -162,6 +162,7 @@ pub struct State {
     pub database_views: crate::database_views::DatabaseViews,
     pub summary_jobs: crate::table_summaries::SummaryJobs,
     pub table_window_jobs: crate::table_window::TableWindowJobs,
+    pub live_quotes: crate::live_quotes::LiveQuotes,
     pub store: Store,
     pub path: PathBuf,
     pub workspaces: Vec<Workspace>,
@@ -214,6 +215,7 @@ pub struct State {
     pub gallery_settings_open: bool,
     pub database_new_open: bool,
     pub database_property_editor: Option<crate::database_properties::PropertyEditor>,
+    pub filter_builder: Option<crate::filter_builder::FilterBuilderState>,
     pub metadata_menu: Option<crate::database_properties::MetadataMenu>,
     pub metadata_drag: crate::database_properties::MetadataDrag,
     pub computed_change_count: u64,
@@ -305,6 +307,7 @@ impl State {
             database_views: Default::default(),
             summary_jobs: Default::default(),
             table_window_jobs: Default::default(),
+            live_quotes: Default::default(),
             local_service: Default::default(),
             agent_presence: Default::default(),
             presence_open: None,
@@ -362,6 +365,7 @@ impl State {
             gallery_settings_open: false,
             database_new_open: false,
             database_property_editor: None,
+            filter_builder: None,
             metadata_menu: None,
             metadata_drag: Default::default(),
             computed_change_count: 0,
@@ -699,6 +703,7 @@ impl State {
         }
         let Some(tab) = self.tab() else {
             self.database_property_editor = None;
+            self.filter_builder = None;
             self.sidebar_page_menu = None;
             return true;
         };
@@ -712,6 +717,7 @@ impl State {
         let saved = self.tab().is_none_or(|t| !t.dirty_title && !t.dirty_blocks);
         if saved {
             self.database_property_editor = None;
+            self.filter_builder = None;
             self.sidebar_page_menu = None;
         }
         saved
@@ -920,6 +926,40 @@ impl State {
                 self.modal = None;
             } else {
                 self.error = Some("The workspace window is not available.".into());
+            }
+        }
+    }
+    pub fn execute_record_button(&mut self, database_id: &str, record_id: &str, property_id: &str) {
+        match self
+            .store
+            .execute_button(database_id, record_id, property_id)
+        {
+            Ok(moss_core::ButtonOutcome::UpdatedRecord { .. }) => {
+                self.error = None;
+            }
+            Ok(moss_core::ButtonOutcome::CreatedRecord { .. }) => {
+                self.error = None;
+                self.refresh_pages();
+            }
+            Ok(moss_core::ButtonOutcome::FetchQuote {
+                database_id,
+                record_id,
+                ticker,
+                price_property_id,
+                updated_property_id,
+            }) => {
+                self.error = None;
+                self.live_quotes
+                    .request_targets(vec![moss_core::LiveQuoteTarget {
+                        database_id,
+                        record_id,
+                        ticker,
+                        price_property_id,
+                        updated_property_id,
+                    }]);
+            }
+            Err(e) => {
+                self.error = Some(format!("Button action failed: {e}"));
             }
         }
     }

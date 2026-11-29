@@ -177,6 +177,9 @@ impl Store {
                     .insert(relation.id.clone(), json!([record_ids[1]]));
                 self.save_record(&record)?;
             }
+            if name == "Projects & Tasks" {
+                let _ = self.create_finance_suite(&w.id, None, "Finance")?;
+            }
             result.push(w);
         }
         Ok(result)

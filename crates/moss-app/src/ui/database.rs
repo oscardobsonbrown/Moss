@@ -6,7 +6,7 @@ use rune::*;
 use std::collections::BTreeMap;
 
 // shortcut: views use the current record page; replace with complete indexed view projections before release.
-pub fn view(s: &State, t: Theme) -> El {
+pub fn view(s: &State, t: Theme, width: f32) -> El {
     let Some(tab) = s.tab() else {
         return col();
     };
@@ -17,6 +17,11 @@ pub fn view(s: &State, t: Theme) -> El {
         family: crate::fonts::family(tab.page.settings.font),
         text_scale: crate::fonts::scale(tab.page.settings),
         ..t
+    };
+    let content_width = if tab.page.settings.full_width {
+        (width - 56.).max(320.)
+    } else {
+        (width.min(1000.) - 56.).max(320.)
     };
     let is_gallery = db
         .views
@@ -31,9 +36,17 @@ pub fn view(s: &State, t: Theme) -> El {
         Some(ViewKind::Timeline) => vec![super::timeline::view(s, tab, db, t)],
         Some(ViewKind::Gallery) => vec![super::gallery::view(s, tab, db, t)],
         Some(ViewKind::List) => vec![list(s, tab, db, t)],
-        Some(ViewKind::Chart) => vec![super::chart::view(s, tab, db, t)],
+        Some(ViewKind::Chart) => vec![super::chart::view_with_width(s, tab, db, t, content_width)],
         Some(ViewKind::Map) => vec![super::map::view(s, tab, db, t)],
-        Some(ViewKind::Dashboard) => vec![super::dashboard::view(s, tab, db, t)],
+        Some(ViewKind::Dashboard) => {
+            vec![super::dashboard::view_with_width(
+                s,
+                tab,
+                db,
+                t,
+                content_width,
+            )]
+        }
         Some(other) => vec![col().padding(20.).child(t.label(
             format!("{} view is not available yet.", other.label()),
             t.muted,
@@ -162,7 +175,12 @@ pub fn view(s: &State, t: Theme) -> El {
             } else {
                 viewport
             };
-            if is_gallery || matches!(kind, Some(ViewKind::Map | ViewKind::Calendar)) {
+            if is_gallery
+                || matches!(
+                    kind,
+                    Some(ViewKind::Map | ViewKind::Calendar | ViewKind::Dashboard)
+                )
+            {
                 let mut viewport = viewport.scroll(ScrollSpec {
                     stick_bottom: false,
                 });

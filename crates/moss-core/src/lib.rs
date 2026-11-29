@@ -3,14 +3,20 @@ mod archive;
 pub mod board;
 mod board_copy;
 mod board_settings;
+pub mod buttons;
 mod calculation;
-pub mod comments;
-pub mod history;
 pub mod calendar;
+pub mod comments;
+pub mod finance_template;
+pub mod history;
 mod image_blocks;
 mod imported_links;
+pub mod number_format;
 pub mod record_layout;
+pub use buttons::{ButtonAction, ButtonConfig, ButtonOutcome};
 pub use calculation::calculation_error;
+pub use finance_template::LiveQuoteTarget;
+pub use number_format::{NumberFormat, NumberFormatSpec, format_number_value};
 pub mod chart;
 mod child_page_blocks;
 pub mod dashboard;
@@ -57,6 +63,8 @@ pub use record_windows::{RecordWindow, RecordWindowState};
 pub use rusqlite::InterruptHandle;
 pub use store::Store;
 
+#[cfg(test)]
+mod perf_bench;
 #[cfg(test)]
 mod store_tests;
 
