@@ -340,13 +340,20 @@ pub fn decorate_for(s: &State, page_id: &str, id: &str, item: El, t: Theme, peek
 }
 pub const GRAPH_COLUMN_GAP: f32 = 12.;
 
-/// Returns `true` when `source[block_index]` is a Graph block sitting directly
-/// to the right of a compact (`GRAPH_COLUMN_GAP`) Graph-only column boundary.
+fn is_compact_card_kind(kind: moss_core::BlockKind) -> bool {
+    matches!(
+        kind,
+        moss_core::BlockKind::Graph | moss_core::BlockKind::Map
+    )
+}
+
+/// Returns `true` when `source[block_index]` is a Graph or Map card block sitting
+/// directly to the right of a compact (`GRAPH_COLUMN_GAP`) card-only column boundary.
 pub fn is_compact_graph_column_block(source: &[EditableBlock], block_index: usize) -> bool {
     let Some(block) = source.get(block_index) else {
         return false;
     };
-    if block.block.kind != moss_core::BlockKind::Graph {
+    if !is_compact_card_kind(block.block.kind) {
         return false;
     }
     let Some((group, col_index)) = editor_drag::column(&block.block) else {
@@ -372,29 +379,29 @@ pub fn is_compact_graph_column_block(source: &[EditableBlock], block_index: usiz
         }
         end += 1;
     }
-    let mut all_graph: BTreeMap<usize, bool> = BTreeMap::new();
+    let mut all_card: BTreeMap<usize, bool> = BTreeMap::new();
     for item in &source[start..end] {
         let Some((_, idx)) = editor_drag::column(&item.block) else {
             continue;
         };
-        let is_graph = item.block.kind == moss_core::BlockKind::Graph;
-        all_graph
+        let is_card = is_compact_card_kind(item.block.kind);
+        all_card
             .entry(idx)
-            .and_modify(|v| *v &= is_graph)
-            .or_insert(is_graph);
+            .and_modify(|v| *v &= is_card)
+            .or_insert(is_card);
     }
-    if all_graph.len() < 2 {
+    if all_card.len() < 2 {
         return false;
     }
-    let indexes: Vec<_> = all_graph.keys().copied().collect();
+    let indexes: Vec<_> = all_card.keys().copied().collect();
     let Some(pos) = indexes.iter().position(|&idx| idx == col_index) else {
         return false;
     };
     let Some(&prev_col) = pos.checked_sub(1).and_then(|p| indexes.get(p)) else {
         return false;
     };
-    all_graph.get(&prev_col).copied().unwrap_or(false)
-        && all_graph.get(&col_index).copied().unwrap_or(false)
+    all_card.get(&prev_col).copied().unwrap_or(false)
+        && all_card.get(&col_index).copied().unwrap_or(false)
 }
 
 pub fn group(s: &State, tab: &Tab, blocks: Vec<El>, t: Theme) -> Vec<El> {
@@ -419,15 +426,15 @@ fn group_for(
             continue;
         };
         let mut columns: BTreeMap<usize, (f32, bool, Vec<El>)> = BTreeMap::new();
-        let is_graph = source[i].block.kind == moss_core::BlockKind::Graph;
+        let is_card = is_compact_card_kind(source[i].block.kind);
         let entry = columns.entry(index).or_insert_with(|| {
             (
                 editor_drag::column_weight(&source[i].block),
-                is_graph,
+                is_card,
                 Vec::new(),
             )
         });
-        entry.1 &= is_graph;
+        entry.1 &= is_card;
         entry.2.push(element);
         while let Some((j, _)) = iter.peek() {
             let Some((next_group, next_index)) = editor_drag::column(&source[*j].block) else {
@@ -437,12 +444,12 @@ fn group_for(
                 break;
             }
             let weight = editor_drag::column_weight(&source[*j].block);
-            let next_is_graph = source[*j].block.kind == moss_core::BlockKind::Graph;
+            let next_is_card = is_compact_card_kind(source[*j].block.kind);
             let (_, element) = iter.next().unwrap();
             let entry = columns
                 .entry(next_index)
-                .or_insert_with(|| (weight, next_is_graph, Vec::new()));
-            entry.1 &= next_is_graph;
+                .or_insert_with(|| (weight, next_is_card, Vec::new()));
+            entry.1 &= next_is_card;
             entry.2.push(element);
         }
         if columns.len() < 2 {

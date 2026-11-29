@@ -24,7 +24,7 @@ pub struct BlockCommands {
     pub link_results: Vec<moss_core::SearchHit>,
 }
 
-pub const COMMANDS: [(BlockKind, &str, &str); 16] = [
+pub const COMMANDS: [(BlockKind, &str, &str); 17] = [
     (BlockKind::Paragraph, "Text", "paragraph"),
     (BlockKind::Heading1, "Heading 1", "h1"),
     (BlockKind::Heading2, "Heading 2", "h2"),
@@ -43,6 +43,7 @@ pub const COMMANDS: [(BlockKind, &str, &str); 16] = [
         "Graph",
         "chart plot bar line donut widget",
     ),
+    (BlockKind::Map, "Map", "location place pin geo"),
     (BlockKind::Image, "Image", "photo picture"),
     (
         BlockKind::Bookmark,
@@ -368,9 +369,21 @@ impl State {
             }
             return;
         }
+        if mode == BlockCommandMode::Change
+            && blocks[index].block.kind == BlockKind::Map
+            && kind != BlockKind::Map
+        {
+            if let Some(menu) = &mut self.block_commands {
+                menu.error = Some(
+                    "A map cannot be changed to another block type. Delete it or insert another block."
+                        .into(),
+                );
+            }
+            return;
+        }
         let reuse_empty =
             blocks[index].block.kind == BlockKind::Paragraph && blocks[index].edit.text.is_empty();
-        // A Divider, SimpleTable, Graph, or Image has no text input. Keep nonempty content visible
+        // A Divider, SimpleTable, Graph, Map, or Image has no text input. Keep nonempty content visible
         // by inserting after it, even when the user chose Change.
         let insert = (mode == BlockCommandMode::InsertAfter && !reuse_empty)
             || (mode == BlockCommandMode::Change
@@ -379,6 +392,7 @@ impl State {
                     BlockKind::Divider
                         | BlockKind::SimpleTable
                         | BlockKind::Graph
+                        | BlockKind::Map
                         | BlockKind::Image
                 )
                 && !blocks[index].edit.text.is_empty());
@@ -443,6 +457,13 @@ impl State {
                     block.edit.focused = false;
                 }
                 self.prepare_new_graph_block();
+            } else if kind == BlockKind::Map {
+                if let Some(blocks) = self.editor_blocks_mut_for_page(&page_id, peek)
+                    && let Some(block) = blocks.iter_mut().find(|b| b.block.id == target_id)
+                {
+                    block.edit.focused = false;
+                }
+                self.prepare_new_map_block();
             }
         }
     }

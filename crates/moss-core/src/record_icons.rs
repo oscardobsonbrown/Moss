@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 // The requested IDs must drive the indexed lookups, even in a large workspace.
 const RECORD_APPEARANCE_SQL: &str = "SELECT r.id, COALESCE(json_extract(p.data, '$.icon'), ''),
                EXISTS(SELECT 1 FROM blocks b WHERE b.page_id=p.id AND
-                   (json_extract(b.data, '$.kind') IN ('divider','image','video','audio','pdf','file','bookmark','embed','table_of_contents','synced_block','child_page','simple_table','graph')
+                   (json_extract(b.data, '$.kind') IN ('divider','image','video','audio','pdf','file','bookmark','embed','table_of_contents','synced_block','child_page','simple_table','graph','map')
                     OR length(trim(COALESCE(json_extract(b.data, '$.text'), ''), char(9,10,11,12,13,32,133,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288))) > 0))
              FROM json_each(?2) requested
              CROSS JOIN records r ON r.id=requested.value
@@ -40,6 +40,7 @@ pub fn blocks_have_content(blocks: &[Block]) -> bool {
                 | BlockKind::ChildPage
                 | BlockKind::SimpleTable
                 | BlockKind::Graph
+                | BlockKind::Map
         ) || !block.text.trim().is_empty()
     })
 }

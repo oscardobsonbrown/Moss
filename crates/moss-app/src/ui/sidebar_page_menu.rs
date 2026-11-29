@@ -69,14 +69,15 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                         .size(32., 32.)
                         .center()
                         .radius(6.)
-                        .hover(super::sidebar_actions::row_hover(t))
+                        .fill(t.blue)
+                        .hover(t.blue.alpha(0.88))
                         .hover_motion(Anim::INSTANT, Anim::INSTANT)
-                        .press(super::sidebar_actions::row_press(t))
+                        .press(t.blue.alpha(0.80))
                         .role("button")
                         .label("Save name")
                         .help("Save name")
                         .focusable(true)
-                        .child(rune::icon(&super::phosphor::CHECK, 16.).color(t.muted))
+                        .child(rune::icon(&super::phosphor::CHECK, 16.).color(Color::WHITE))
                         .on_press_tx(|s: &mut State, tx| {
                             s.rename_sidebar_page();
                             tx.instant();

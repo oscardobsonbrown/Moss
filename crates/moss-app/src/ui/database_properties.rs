@@ -503,22 +503,8 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                             }),
                         )
                         .child(
-                            row()
-                                .key("table-filter-apply")
+                            super::theme::primary_button("table-filter-apply", "Apply filter", t)
                                 .w_full()
-                                .h(30.)
-                                .center()
-                                .radius(5.)
-                                .fill(t.blue)
-                                .hover(t.blue.alpha(0.88))
-                                .role("button")
-                                .label("Apply filter")
-                                .focusable(true)
-                                .child(
-                                    text("Apply filter")
-                                        .font(TextStyle::new(13., 500.).family(t.family))
-                                        .color(Color::WHITE),
-                                )
                                 .on_press(|s: &mut State| {
                                     s.set_table_filter();
                                 }),
@@ -611,22 +597,8 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                         }),
                     )
                     .child(
-                        row()
-                            .key("table-filter-apply")
+                        super::theme::primary_button("table-filter-apply", "Apply filter", t)
                             .w_full()
-                            .h(30.)
-                            .center()
-                            .radius(5.)
-                            .fill(t.blue)
-                            .hover(t.blue.alpha(0.88))
-                            .role("button")
-                            .label("Apply filter")
-                            .focusable(true)
-                            .child(
-                                text("Apply filter")
-                                    .font(TextStyle::new(13., 500.).family(t.family))
-                                    .color(Color::WHITE),
-                            )
                             .on_press(|s: &mut State| {
                                 s.set_table_filter();
                             }),
@@ -634,22 +606,8 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
             }
         } else {
             body = body.child(
-                row()
-                    .key("table-filter-apply")
+                super::theme::primary_button("table-filter-apply", "Apply filter", t)
                     .w_full()
-                    .h(30.)
-                    .center()
-                    .radius(5.)
-                    .fill(t.blue)
-                    .hover(t.blue.alpha(0.88))
-                    .role("button")
-                    .label("Apply filter")
-                    .focusable(true)
-                    .child(
-                        text("Apply filter")
-                            .font(TextStyle::new(13., 500.).family(t.family))
-                            .color(Color::WHITE),
-                    )
                     .on_press(|s: &mut State| {
                         s.set_table_filter();
                     }),
@@ -986,14 +944,12 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
             body = body.children(super::advanced_properties::editor_fields(s, t));
         }
         body = body.child(
-            button(
+            super::theme::primary_button(
                 "property-save",
                 if is_new { "Add property" } else { "Save" },
                 t,
             )
             .w_full()
-            .center()
-            .fill(t.selected)
             .on_press_tx(|s: &mut State, tx| {
                 s.save_database_property();
                 tx.instant();

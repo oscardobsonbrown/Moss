@@ -928,7 +928,7 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                     .instant_changes(),
             )
             .children((editor.pane == ViewPane::Create).then(|| {
-                item("view-create", "Create view", "", &NEW, t.text, t)
+                super::theme::primary_button_with_icon("view-create", "Create view", Some(&NEW), t)
                     .w_full()
                     .on_press(|s: &mut State| {
                         s.save_view_name();

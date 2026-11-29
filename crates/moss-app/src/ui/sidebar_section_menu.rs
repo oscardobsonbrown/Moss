@@ -42,16 +42,21 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                     }),
                 )
                 .child(
-                    item(
+                    super::theme::primary_button_with_icon(
                         "sidebar-section-save",
                         if matches!(current.mode, SectionMenuMode::Create) {
                             "Create section"
                         } else {
                             "Save name"
                         },
-                        &phosphor::CHECK,
+                        Some(if matches!(current.mode, SectionMenuMode::Create) {
+                            &phosphor::PLUS
+                        } else {
+                            &phosphor::CHECK
+                        }),
                         t,
                     )
+                    .w_full()
                     .on_press_tx(|s: &mut State, tx| {
                         s.save_sidebar_section_name();
                         tx.instant();

@@ -108,6 +108,8 @@ mod simple_table_ui_tests;
 
 #[path = "graph_block_ui_tests.rs"]
 mod graph_block_ui_tests;
+#[path = "map_block_ui_tests.rs"]
+mod map_block_ui_tests;
 
 #[path = "map_controls_tests.rs"]
 mod map_controls_tests;

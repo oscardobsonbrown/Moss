@@ -75,40 +75,77 @@ pub fn canvas(
         let records = cluster.records;
         let count = records.len();
         let label = if count == 1 {
-            format!("Open {}", records[0].title)
+            if database_id.is_empty() {
+                records[0].title.clone()
+            } else {
+                format!("Open {}", records[0].title)
+            }
+        } else if database_id.is_empty() {
+            format!("{count} pins")
         } else {
             format!("Open {count} places")
         };
-        let target_anchor = anchor.clone();
-        let mut marker = row()
-            .key(anchor)
-            .absolute(cluster.x - 10., cluster.y - 20.)
-            .size(20., 24.)
-            .center()
-            .radius(10.)
-            .fill(t.blue)
-            .role("button")
-            .label(label)
-            .focusable(true)
-            .cursor(Cursor::Pointer);
-        marker = if count == 1 {
-            marker.child(rune::icon(&super::phosphor::MAP_PIN, 16.).color(Color::WHITE))
+        let help_text = if count == 1 {
+            records[0].title.clone()
         } else {
-            marker.child(t.label(count.to_string(), Color::WHITE))
+            records
+                .iter()
+                .take(4)
+                .map(|r| r.title.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
         };
-        canvas = canvas.child(marker.on_press(move |s: &mut State| {
-            if records.len() == 1 {
-                s.open_database_record(&db, &records[0].id, &mode);
-            } else {
-                crate::map_clusters::open(
-                    s,
-                    target_anchor.clone(),
-                    db.clone(),
-                    mode.clone(),
-                    records.clone(),
-                );
-            }
-        }));
+        let target_anchor = anchor.clone();
+        let marker = if count == 1 {
+            el().key(anchor)
+                .absolute(cluster.x - 12., cluster.y - 23.)
+                .size(24., 24.)
+                .role("button")
+                .label(label)
+                .help(help_text)
+                .focusable(true)
+                .cursor(Cursor::Pointer)
+                .child(
+                    rune::icon(&super::phosphor::MAP_PIN_FILL, 24.)
+                        .color(t.blue)
+                        .absolute(0., 0.),
+                )
+        } else {
+            row()
+                .key(anchor)
+                .absolute(cluster.x - 12., cluster.y - 12.)
+                .size(24., 24.)
+                .center()
+                .radius(12.)
+                .fill(t.blue)
+                .role("button")
+                .label(label)
+                .help(help_text)
+                .focusable(true)
+                .cursor(Cursor::Pointer)
+                .child(
+                    text(count.to_string())
+                        .font(TextStyle::new(12., 600.).family(t.family))
+                        .color(Color::WHITE),
+                )
+        };
+        if database_id.is_empty() {
+            canvas = canvas.child(marker);
+        } else {
+            canvas = canvas.child(marker.on_press(move |s: &mut State| {
+                if records.len() == 1 {
+                    s.open_database_record(&db, &records[0].id, &mode);
+                } else {
+                    crate::map_clusters::open(
+                        s,
+                        target_anchor.clone(),
+                        db.clone(),
+                        mode.clone(),
+                        records.clone(),
+                    );
+                }
+            }));
+        }
     }
     canvas.child(
         row()
@@ -246,9 +283,10 @@ mod tests {
         rt.frame(0.);
         assert!(rt.presented("map-surface").is_some());
         assert!(
-            rt.elements()
-                .into_iter()
-                .all(|e| !e.key.as_deref().is_some_and(|k| k.starts_with("map-marker-"))),
+            rt.elements().into_iter().all(|e| !e
+                .key
+                .as_deref()
+                .is_some_and(|k| k.starts_with("map-marker-"))),
             "unconfigured map must stay pin-less"
         );
 

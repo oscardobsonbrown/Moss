@@ -108,6 +108,7 @@ pub enum BlockKind {
     ChildPage,
     SimpleTable,
     Graph,
+    Map,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

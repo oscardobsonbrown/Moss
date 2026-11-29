@@ -116,6 +116,36 @@ pub fn button(key: impl Into<String>, title: impl Into<String>, t: Theme) -> El 
         .center_y()
         .child(t.label(title, t.text))
 }
+pub fn primary_button(key: impl Into<String>, title: impl Into<String>, t: Theme) -> El {
+    primary_button_with_icon(key, title, None, t)
+}
+pub fn primary_button_with_icon(
+    key: impl Into<String>,
+    title: impl Into<String>,
+    icon: Option<&'static Icon>,
+    t: Theme,
+) -> El {
+    let title = title.into();
+    row()
+        .key(key)
+        .role("button")
+        .label(&title)
+        .focusable(true)
+        .h(30.)
+        .px(10.)
+        .gap(6.)
+        .radius(6.)
+        .fill(t.blue)
+        .hover(t.blue.alpha(0.88))
+        .press(t.blue.alpha(0.80))
+        .center()
+        .children(icon.map(|glyph| rune::icon(glyph, 14.).color(Color::WHITE)))
+        .child(
+            text(title)
+                .font(TextStyle::new(13.5, 500.).family(t.family))
+                .color(Color::WHITE),
+        )
+}
 pub fn link_button(key: impl Into<String>, title: impl Into<String>, t: Theme) -> El {
     let title = title.into();
     row()
