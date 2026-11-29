@@ -9,7 +9,12 @@ const CHAR_WIDTH_FACTOR: f32 = 0.62;
 const COMPACT_FALLBACK_WIDTH: f32 = 155.;
 
 fn fit_font_size(label: &str, avail_w: f32, max_size: f32, text_scale: f32) -> Option<f32> {
-    let chars = label.chars().count().max(1) as f32;
+    let len = if label.is_ascii() {
+        label.len()
+    } else {
+        label.chars().count()
+    };
+    let chars = len.max(1) as f32;
     FONT_TIERS
         .into_iter()
         .filter(|&size| size <= max_size)

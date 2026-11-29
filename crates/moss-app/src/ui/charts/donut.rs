@@ -13,12 +13,21 @@ pub(crate) fn render(
     interactive: bool,
 ) -> El {
     let fmt = data.value_format.as_ref();
-    if data.points.iter().any(|p| p.value.is_some_and(|v| v < 0.)) {
-        return t
-            .label("Donut charts require non-negative values.", t.error)
-            .wrap();
+    let mut sum = 0.0_f64;
+    let mut positive_count = 0usize;
+    for p in &data.points {
+        if let Some(v) = p.value {
+            if v < 0. {
+                return t
+                    .label("Donut charts require non-negative values.", t.error)
+                    .wrap();
+            }
+            sum += v;
+            if v > 0. {
+                positive_count += 1;
+            }
+        }
     }
-    let sum: f64 = data.points.iter().filter_map(|p| p.value).sum();
     if sum <= 0. {
         return t.label("No positive values to display.", t.muted);
     }
@@ -46,11 +55,6 @@ pub(crate) fn render(
     let r_out = ring_size * 0.46;
     let r_in = ring_size * 0.30;
 
-    let positive_count = data
-        .points
-        .iter()
-        .filter(|p| p.value.is_some_and(|v| v > 0.))
-        .count();
     let gap_rad = if positive_count >= 2 { 0.028_f32 } else { 0. };
 
     let mut shape = Shape::new().view_box(ring_size, ring_size);
@@ -194,16 +198,26 @@ pub(crate) fn render(
         legend.grow(1.).max_w(max_legend_w)
     };
 
+    let label_style = metric_style(legend_font, 400., t);
+    let val_style = metric_style(legend_font, 500., t).features("'tnum' 1");
+    let pct_style = metric_style((legend_font - 1.).max(10.5), 400., t).features("'tnum' 1");
+    let row_py = if compact_h { 1. } else { 2. };
+
     for (i, p) in data.points.iter().enumerate() {
         let v = p.value.unwrap_or(0.);
         let label = point_label(p);
         let full_val = format_value(p.value, fmt);
-        let display_val = match p.value {
-            Some(val) if use_compact => format_compact(val, fmt),
-            _ => full_val.clone(),
-        };
         let share_text = format_share(v, sum);
         let tooltip = format!("{label}: {full_val} ({share_text})");
+        let display_val = match p.value {
+            Some(val) if use_compact => format_compact(val, fmt),
+            _ => full_val,
+        };
+        let (text_label, hit_label) = if interactive {
+            (label.clone(), label)
+        } else {
+            (label, String::new())
+        };
 
         let item = row()
             .key(format!("{prefix}-point-{i}"))
@@ -211,14 +225,14 @@ pub(crate) fn render(
             .min_w(0.)
             .gap(8.)
             .px(4.)
-            .py(if compact_h { 1. } else { 2. })
+            .py(row_py)
             .radius(4.)
             .center_y()
             .help(tooltip)
             .child(el().size(8., 8.).fill(palette_color(i, t)).radius(4.))
             .child(
-                text(&label)
-                    .font(metric_style(legend_font, 400., t))
+                text(text_label)
+                    .font(label_style)
                     .color(t.text)
                     .grow(1.)
                     .min_w(0.)
@@ -228,24 +242,16 @@ pub(crate) fn render(
                 row()
                     .gap(6.)
                     .center_y()
+                    .child(text(display_val).font(val_style).color(t.text))
                     .child(
-                        text(display_val)
-                            .font(metric_style(legend_font, 500., t).features("'tnum' 1"))
-                            .color(t.text),
-                    )
-                    .child(
-                        row().w(pct_col_w).justify_end().child(
-                            text(share_text)
-                                .font(
-                                    metric_style((legend_font - 1.).max(10.5), 400., t)
-                                        .features("'tnum' 1"),
-                                )
-                                .color(t.muted),
-                        ),
+                        row()
+                            .w(pct_col_w)
+                            .justify_end()
+                            .child(text(share_text).font(pct_style).color(t.muted)),
                     ),
             );
 
-        legend = legend.child(point_hit(item, i, label, interactive, t));
+        legend = legend.child(point_hit(item, i, hit_label, interactive, t));
     }
 
     if stacked {
@@ -283,14 +289,14 @@ fn annular_sector_polygon(
 ) -> Vec<[f32; 2]> {
     let sweep = (a1 - a0).max(0.);
     let steps = ((sweep / 0.05).ceil() as usize).max(6);
-    let mut poly = Vec::with_capacity((steps + 1) * 2);
+    let total = (steps + 1) * 2;
+    let mut poly = vec![[0.0_f32; 2]; total];
+    let inv_steps = 1.0 / steps as f32;
     for s in 0..=steps {
-        let a = a0 + sweep * (s as f32 / steps as f32);
-        poly.push([cx + r_out * a.cos(), cy + r_out * a.sin()]);
-    }
-    for s in (0..=steps).rev() {
-        let a = a0 + sweep * (s as f32 / steps as f32);
-        poly.push([cx + r_in * a.cos(), cy + r_in * a.sin()]);
+        let a = a0 + sweep * (s as f32 * inv_steps);
+        let (sin, cos) = a.sin_cos();
+        poly[s] = [cx + r_out * cos, cy + r_out * sin];
+        poly[total - 1 - s] = [cx + r_in * cos, cy + r_in * sin];
     }
     poly
 }

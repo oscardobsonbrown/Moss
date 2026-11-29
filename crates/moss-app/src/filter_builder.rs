@@ -3,7 +3,6 @@ use moss_core::dashboard::{DashboardConfig, DashboardFilter, DashboardFilterExpr
 use moss_core::{Database, FilterExpr, FilterOp, FilterRule, Property, PropertyKind, ViewKind};
 use rune::TextEdit;
 use serde_json::Value;
-use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FilterTarget {
@@ -103,8 +102,10 @@ pub struct FilterBuilderState {
     pub target: FilterTarget,
     pub anchor: String,
     pub root: FilterGroupDraft,
+    pub fields: Vec<FilterField>,
     pub open_picker: Option<OpenPicker>,
     pub error: Option<String>,
+    pub draft_rev: u64,
     next_id: u64,
 }
 
@@ -312,18 +313,79 @@ pub fn selected_option_values(value: &Value) -> Vec<String> {
     }
 }
 
+const fn property_kind_name(kind: PropertyKind) -> &'static str {
+    match kind {
+        PropertyKind::Title => "Title",
+        PropertyKind::Text => "Text",
+        PropertyKind::Number => "Number",
+        PropertyKind::Select => "Select",
+        PropertyKind::MultiSelect => "MultiSelect",
+        PropertyKind::Status => "Status",
+        PropertyKind::Date => "Date",
+        PropertyKind::Person => "Person",
+        PropertyKind::Files => "Files",
+        PropertyKind::Checkbox => "Checkbox",
+        PropertyKind::Url => "Url",
+        PropertyKind::Email => "Email",
+        PropertyKind::Phone => "Phone",
+        PropertyKind::Relation => "Relation",
+        PropertyKind::Rollup => "Rollup",
+        PropertyKind::Formula => "Formula",
+        PropertyKind::CreatedTime => "CreatedTime",
+        PropertyKind::EditedTime => "EditedTime",
+        PropertyKind::UniqueId => "UniqueId",
+        PropertyKind::Place => "Place",
+        PropertyKind::Button => "Button",
+    }
+}
+
 pub fn dashboard_field_key(name: &str, kind: PropertyKind) -> String {
-    format!("{name}\x1f{kind:?}")
+    let kind_name = property_kind_name(kind);
+    let mut key = String::with_capacity(name.len() + 1 + kind_name.len());
+    key.push_str(name);
+    key.push('\x1f');
+    key.push_str(kind_name);
+    key
+}
+
+fn append_property_options_with_colors(p: &Property, out: &mut Vec<(String, String)>) {
+    if !matches!(
+        p.kind,
+        PropertyKind::Select | PropertyKind::MultiSelect | PropertyKind::Status
+    ) {
+        return;
+    }
+    let Some(items) = p.config.get("options").and_then(Value::as_array) else {
+        return;
+    };
+    if out.is_empty() {
+        out.reserve(items.len());
+    }
+    for (index, entry) in items.iter().enumerate() {
+        let Some(name) = moss_core::option_name(entry) else {
+            continue;
+        };
+        if out.iter().any(|(existing, _)| existing == name) {
+            continue;
+        }
+        let color = entry
+            .get("color")
+            .and_then(Value::as_str)
+            .filter(|c| moss_core::is_valid_option_color(c))
+            .or_else(|| {
+                (p.kind == PropertyKind::Status)
+                    .then(|| moss_core::default_status_option_color(name))
+                    .flatten()
+            })
+            .unwrap_or_else(|| moss_core::auto_option_color(&p.id, index));
+        out.push((name.to_owned(), color.to_owned()));
+    }
 }
 
 fn property_options_with_colors(p: &Property) -> Vec<(String, String)> {
-    moss_core::property_options(p)
-        .into_iter()
-        .map(|opt| {
-            let color = moss_core::resolved_option_color(p, &opt.name).to_owned();
-            (opt.name, color)
-        })
-        .collect()
+    let mut out = Vec::new();
+    append_property_options_with_colors(p, &mut out);
+    out
 }
 
 fn field_priority(kind: PropertyKind) -> u8 {
@@ -649,8 +711,9 @@ pub fn database_filter_fields(db: &Database) -> Vec<FilterField> {
 }
 
 pub fn dashboard_global_filter_fields(s: &State) -> Vec<FilterField> {
-    let mut map: BTreeMap<(String, String), (PropertyKind, Vec<(String, String)>, usize)> =
-        BTreeMap::new();
+    let mut unique_dbs: [Option<(&Database, usize)>; 12] = [None; 12];
+    let mut unique_len = 0usize;
+    let mut extra_dbs: Vec<(&Database, usize)> = Vec::new();
     for data in s
         .database_views
         .dashboard
@@ -658,37 +721,71 @@ pub fn dashboard_global_filter_fields(s: &State) -> Vec<FilterField> {
         .values()
         .filter_map(|v| v.as_ref().ok())
     {
-        for p in &data.database.properties {
-            if matches!(
-                p.kind,
-                PropertyKind::Button
-                    | PropertyKind::Formula
-                    | PropertyKind::Relation
-                    | PropertyKind::Rollup
-                    | PropertyKind::Place
-            ) {
-                continue;
-            }
-            let key = (p.name.clone(), format!("{:?}", p.kind));
-            let entry = map.entry(key).or_insert_with(|| (p.kind, Vec::new(), 0));
-            entry.2 += 1;
-            for opt in property_options_with_colors(p) {
-                if !entry.1.iter().any(|(existing, _)| existing == &opt.0) {
-                    entry.1.push(opt);
+        let mut found = false;
+        for slot in &mut unique_dbs[..unique_len] {
+            if let Some((db, count)) = slot {
+                if db.id == data.database.id {
+                    *count += 1;
+                    found = true;
+                    break;
                 }
             }
         }
+        if found {
+            continue;
+        }
+        if let Some((_, count)) = extra_dbs
+            .iter_mut()
+            .find(|(db, _)| db.id == data.database.id)
+        {
+            *count += 1;
+        } else if unique_len < unique_dbs.len() {
+            unique_dbs[unique_len] = Some((&data.database, 1));
+            unique_len += 1;
+        } else {
+            extra_dbs.push((&data.database, 1));
+        }
     }
-    let mut fields: Vec<FilterField> = map
-        .into_iter()
-        .map(|((name, _), (kind, options, coverage))| FilterField {
-            key: dashboard_field_key(&name, kind),
-            name,
-            kind,
-            options,
-            coverage: Some(coverage),
-        })
-        .collect();
+    let mut fields: Vec<FilterField> = Vec::with_capacity(24);
+    {
+        let mut process_db = |db: &Database, weight: usize| {
+            for p in &db.properties {
+                if matches!(
+                    p.kind,
+                    PropertyKind::Button
+                        | PropertyKind::Formula
+                        | PropertyKind::Relation
+                        | PropertyKind::Rollup
+                        | PropertyKind::Place
+                ) {
+                    continue;
+                }
+                if let Some(existing) = fields
+                    .iter_mut()
+                    .find(|f| f.kind == p.kind && f.name == p.name)
+                {
+                    if let Some(cov) = &mut existing.coverage {
+                        *cov += weight;
+                    }
+                    append_property_options_with_colors(p, &mut existing.options);
+                } else {
+                    fields.push(FilterField {
+                        key: dashboard_field_key(&p.name, p.kind),
+                        name: p.name.clone(),
+                        kind: p.kind,
+                        options: property_options_with_colors(p),
+                        coverage: Some(weight),
+                    });
+                }
+            }
+        };
+        for (db, weight) in unique_dbs[..unique_len].iter().flatten().copied() {
+            process_db(db, weight);
+        }
+        for (db, weight) in extra_dbs {
+            process_db(db, weight);
+        }
+    }
     fields.sort_by(|a, b| {
         field_priority(a.kind)
             .cmp(&field_priority(b.kind))
@@ -696,6 +793,22 @@ pub fn dashboard_global_filter_fields(s: &State) -> Vec<FilterField> {
             .then_with(|| a.name.cmp(&b.name))
     });
     fields
+}
+
+fn dashboard_filter_expr_rule_count(v: &Value) -> usize {
+    let Some(obj) = v.as_object() else {
+        return 0;
+    };
+    match obj.get("type").and_then(Value::as_str) {
+        Some("rule") => 1,
+        Some("all" | "any") => obj
+            .get("value")
+            .and_then(Value::as_array)
+            .map_or(0, |items| {
+                items.iter().map(dashboard_filter_expr_rule_count).sum()
+            }),
+        _ => 0,
+    }
 }
 
 impl State {
@@ -710,9 +823,15 @@ impl State {
             return 0;
         };
         if view.kind == ViewKind::Dashboard {
-            DashboardConfig::read(&view.config)
-                .map(|c| c.global_filter_count())
-                .unwrap_or(0)
+            let Some(dash) = view.config.get("dashboard").and_then(Value::as_object) else {
+                return 0;
+            };
+            if let Some(expr) = dash.get("global_filter_expr").filter(|v| !v.is_null()) {
+                return dashboard_filter_expr_rule_count(expr);
+            }
+            dash.get("global_filters")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len)
         } else {
             view.query.filter.as_ref().map_or(0, FilterExpr::rule_count)
         }
@@ -766,6 +885,7 @@ impl State {
             let expr = DashboardConfig::read(&view.config)
                 .ok()
                 .and_then(|c| c.effective_global_filter());
+            let fields = dashboard_global_filter_fields(self);
             let root = dashboard_expr_to_draft(expr.as_ref(), &mut next_id);
             self.database_views.dashboard.filtering = false;
             self.database_views.dashboard.widget_menu = None;
@@ -775,8 +895,10 @@ impl State {
                 target,
                 anchor,
                 root,
+                fields,
                 open_picker: None,
                 error: None,
+                draft_rev: 1,
                 next_id,
             });
         } else {
@@ -792,8 +914,10 @@ impl State {
                 target,
                 anchor,
                 root,
+                fields,
                 open_picker: None,
                 error: None,
+                draft_rev: 1,
                 next_id,
             });
         }
@@ -841,8 +965,10 @@ impl State {
             target,
             anchor: anchor.unwrap_or_else(|| format!("dashboard-widget-{widget_id}")),
             root,
+            fields,
             open_picker: None,
             error: None,
+            draft_rev: 1,
             next_id,
         });
     }
@@ -851,12 +977,32 @@ impl State {
         self.filter_builder = None;
     }
 
-    pub fn filter_builder_add_condition(&mut self, group_id: &str) {
-        let Some(target) = self.filter_builder.as_ref().map(|b| b.target.clone()) else {
+    fn ensure_filter_builder_fields(&mut self) {
+        let Some(target) = self
+            .filter_builder
+            .as_ref()
+            .filter(|b| b.fields.is_empty())
+            .map(|b| b.target.clone())
+        else {
             return;
         };
         let fields = self.filter_builder_fields(&target);
-        let Some(field) = pick_default_field(&fields).cloned() else {
+        if let Some(b) = &mut self.filter_builder {
+            b.fields = fields;
+            b.draft_rev = b.draft_rev.wrapping_add(1);
+        }
+    }
+
+    pub fn filter_builder_add_condition(&mut self, group_id: &str) {
+        if self.filter_builder.is_none() {
+            return;
+        }
+        self.ensure_filter_builder_fields();
+        let Some(field) = self
+            .filter_builder
+            .as_ref()
+            .and_then(|b| pick_default_field(&b.fields).cloned())
+        else {
             if let Some(b) = &mut self.filter_builder {
                 b.error = Some("No filterable properties available.".into());
             }
@@ -886,6 +1032,7 @@ impl State {
                 new_cond_id = Some(cid);
             }
             builder.error = None;
+            builder.draft_rev = builder.draft_rev.wrapping_add(1);
             builder.open_picker = if open_value_picker {
                 new_cond_id.map(OpenPicker::Value)
             } else {
@@ -898,11 +1045,15 @@ impl State {
     }
 
     pub fn filter_builder_add_group(&mut self, parent_group_id: &str) {
-        let Some(target) = self.filter_builder.as_ref().map(|b| b.target.clone()) else {
+        if self.filter_builder.is_none() {
             return;
-        };
-        let fields = self.filter_builder_fields(&target);
-        let Some(field) = pick_default_field(&fields).cloned() else {
+        }
+        self.ensure_filter_builder_fields();
+        let Some(field) = self
+            .filter_builder
+            .as_ref()
+            .and_then(|b| pick_default_field(&b.fields).cloned())
+        else {
             if let Some(b) = &mut self.filter_builder {
                 b.error = Some("No filterable properties available.".into());
             }
@@ -933,6 +1084,7 @@ impl State {
             }
             builder.open_picker = None;
             builder.error = None;
+            builder.draft_rev = builder.draft_rev.wrapping_add(1);
         }
         if should_persist {
             self.filter_builder_persist();
@@ -946,6 +1098,7 @@ impl State {
             }
             builder.open_picker = None;
             builder.error = None;
+            builder.draft_rev = builder.draft_rev.wrapping_add(1);
         }
         self.filter_builder_persist();
     }
@@ -958,6 +1111,7 @@ impl State {
         if let Some(b) = &mut self.filter_builder {
             b.open_picker = None;
             b.error = None;
+            b.draft_rev = b.draft_rev.wrapping_add(1);
         }
         if removed {
             self.filter_builder_persist();
@@ -965,11 +1119,15 @@ impl State {
     }
 
     pub fn filter_builder_set_field(&mut self, condition_id: &str, field_key: &str) {
-        let Some(target) = self.filter_builder.as_ref().map(|b| b.target.clone()) else {
+        if self.filter_builder.is_none() {
             return;
-        };
-        let fields = self.filter_builder_fields(&target);
-        let Some(field) = fields.into_iter().find(|f| f.key == field_key) else {
+        }
+        self.ensure_filter_builder_fields();
+        let Some(field) = self
+            .filter_builder
+            .as_ref()
+            .and_then(|b| b.fields.iter().find(|f| f.key == field_key).cloned())
+        else {
             return;
         };
         let op = default_op_for_kind(field.kind);
@@ -989,6 +1147,7 @@ impl State {
             }
             builder.open_picker = open_value_picker.then(|| OpenPicker::Value(condition_id.into()));
             builder.error = None;
+            builder.draft_rev = builder.draft_rev.wrapping_add(1);
         }
         self.filter_builder_persist();
     }
@@ -1004,6 +1163,7 @@ impl State {
             }
             builder.open_picker = None;
             builder.error = None;
+            builder.draft_rev = builder.draft_rev.wrapping_add(1);
         }
         self.filter_builder_persist();
     }
@@ -1032,6 +1192,7 @@ impl State {
                 builder.open_picker = None;
             }
             builder.error = None;
+            builder.draft_rev = builder.draft_rev.wrapping_add(1);
         }
         self.filter_builder_persist();
     }
@@ -1045,6 +1206,7 @@ impl State {
             }
             builder.open_picker = None;
             builder.error = None;
+            builder.draft_rev = builder.draft_rev.wrapping_add(1);
         }
         self.filter_builder_persist();
     }
@@ -1079,6 +1241,7 @@ impl State {
                 }
             }
             builder.error = err;
+            builder.draft_rev = builder.draft_rev.wrapping_add(1);
         }
         self.filter_builder_persist();
     }
@@ -1089,6 +1252,7 @@ impl State {
             builder.root.conjunction = Conjunction::All;
             builder.open_picker = None;
             builder.error = None;
+            builder.draft_rev = builder.draft_rev.wrapping_add(1);
         }
         self.filter_builder_persist();
     }
@@ -1168,6 +1332,7 @@ mod tests {
     use super::*;
     use moss_core::new_id;
     use rune::{Env, Runtime};
+    use std::collections::BTreeMap;
 
     fn click(rt: &mut Runtime<State>, key: &str) {
         let (x, y) = rt.find(key).unwrap_or_else(|| panic!("Missing {key}"));

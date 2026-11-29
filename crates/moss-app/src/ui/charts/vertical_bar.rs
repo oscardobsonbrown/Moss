@@ -110,63 +110,52 @@ fn compute_y_scale(data_min: f64, data_max: f64, has_finite: bool, plot_h: f32) 
 }
 
 fn is_negative_series_name(name: &str) -> bool {
-    matches!(
-        name.trim().to_ascii_lowercase().as_str(),
-        "expense"
-            | "expenses"
-            | "debt"
-            | "debts"
-            | "liability"
-            | "liabilities"
-            | "outflow"
-            | "outflows"
-            | "spending"
-            | "spend"
-            | "cost"
-            | "costs"
-            | "loss"
-            | "losses"
-    )
+    const NAMES: &[&str] = &[
+        "expense",
+        "expenses",
+        "debt",
+        "debts",
+        "liability",
+        "liabilities",
+        "outflow",
+        "outflows",
+        "spending",
+        "spend",
+        "cost",
+        "costs",
+        "loss",
+        "losses",
+    ];
+    let trimmed = name.trim();
+    NAMES.iter().any(|n| trimmed.eq_ignore_ascii_case(n))
 }
 
 fn is_positive_series_name(name: &str) -> bool {
-    matches!(
-        name.trim().to_ascii_lowercase().as_str(),
-        "income"
-            | "incomes"
-            | "asset"
-            | "assets"
-            | "inflow"
-            | "inflows"
-            | "revenue"
-            | "revenues"
-            | "profit"
-            | "profits"
-            | "savings"
-            | "gain"
-            | "gains"
-    )
+    const NAMES: &[&str] = &[
+        "income",
+        "incomes",
+        "asset",
+        "assets",
+        "inflow",
+        "inflows",
+        "revenue",
+        "revenues",
+        "profit",
+        "profits",
+        "savings",
+        "gain",
+        "gains",
+    ];
+    let trimmed = name.trim();
+    NAMES.iter().any(|n| trimmed.eq_ignore_ascii_case(n))
 }
 
 fn resolve_series_colors(
-    points: &[ChartPoint],
     series: &[Option<&str>],
+    has_neg: &[bool],
+    has_pos: &[bool],
     t: Theme,
 ) -> Vec<Color> {
-    let mut has_neg = vec![false; series.len()];
-    let mut has_pos = vec![false; series.len()];
-    for p in points {
-        if let Some(v) = p.value.filter(|v| v.is_finite()) {
-            if let Some(s_idx) = series.iter().position(|s| *s == p.series.as_deref()) {
-                if v < 0.0 {
-                    has_neg[s_idx] = true;
-                } else if v > 0.0 {
-                    has_pos[s_idx] = true;
-                }
-            }
-        }
-    }
-
     let any_neg_series = series.iter().enumerate().any(|(i, s)| {
         s.is_some_and(is_negative_series_name) || (has_neg[i] && !has_pos[i])
     });
@@ -209,31 +198,58 @@ pub(crate) fn render(
 
     let fmt = data.value_format.as_ref();
 
-    // Collect distinct categories and series in stable first-appearance order.
+    // Collect distinct categories and series in stable first-appearance order, recording indices.
     let mut categories: Vec<&str> = Vec::new();
+    let mut cat_index_map: Option<std::collections::HashMap<&str, usize>> =
+        (data.points.len() > 16).then(|| std::collections::HashMap::with_capacity(data.points.len()));
     let mut series: Vec<Option<&str>> = Vec::new();
+    let mut series_has_neg: Vec<bool> = Vec::new();
+    let mut series_has_pos: Vec<bool> = Vec::new();
+    let mut point_slots: Vec<(usize, usize)> = Vec::with_capacity(data.points.len());
     let mut data_min = f64::INFINITY;
     let mut data_max = f64::NEG_INFINITY;
     let mut has_finite = false;
 
     for p in &data.points {
         let cat = p.category.as_str();
-        if !categories.contains(&cat) {
+        let c_idx = if let Some(map) = &mut cat_index_map {
+            *map.entry(cat).or_insert_with(|| {
+                let idx = categories.len();
+                categories.push(cat);
+                idx
+            })
+        } else if let Some(idx) = categories.iter().position(|c| *c == cat) {
+            idx
+        } else {
+            let idx = categories.len();
             categories.push(cat);
-        }
+            idx
+        };
         let ser = p.series.as_deref();
-        if !series.contains(&ser) {
+        let s_idx = if let Some(idx) = series.iter().position(|s| *s == ser) {
+            idx
+        } else {
+            let idx = series.len();
             series.push(ser);
-        }
+            series_has_neg.push(false);
+            series_has_pos.push(false);
+            idx
+        };
+        point_slots.push((c_idx, s_idx));
         if let Some(v) = p.value.filter(|v| v.is_finite()) {
             data_min = data_min.min(v);
             data_max = data_max.max(v);
             has_finite = true;
+            if v < 0.0 {
+                series_has_neg[s_idx] = true;
+            } else if v > 0.0 {
+                series_has_pos[s_idx] = true;
+            }
         }
     }
 
     let has_named_series = series.iter().any(Option::is_some);
-    let series_colors = resolve_series_colors(&data.points, &series, t);
+    let series_colors = resolve_series_colors(&series, &series_has_neg, &series_has_pos, t);
     let show_legend = has_named_series && height >= 115.;
     let legend_h = if show_legend { 24. } else { 0. };
     let x_lh = (11.5 * 1.25_f32).round() * t.text_scale;
@@ -285,22 +301,14 @@ pub(crate) fn render(
     };
 
     // Group points by (category_index, series_index), preserving original point index.
-    let mut cells: Vec<Vec<Vec<(usize, &ChartPoint)>>> =
-        vec![vec![Vec::new(); n_series]; n_cats];
-    for (point_index, p) in data.points.iter().enumerate() {
-        let c_idx = categories
-            .iter()
-            .position(|c| *c == p.category.as_str())
-            .unwrap_or(0);
-        let s_idx = series
-            .iter()
-            .position(|s| *s == p.series.as_deref())
-            .unwrap_or(0);
-        cells[c_idx][s_idx].push((point_index, p));
+    let mut cells: Vec<Vec<(usize, &ChartPoint)>> = vec![Vec::new(); n_cats * n_series];
+    for (point_index, (p, &(c_idx, s_idx))) in data.points.iter().zip(&point_slots).enumerate() {
+        cells[c_idx * n_series + s_idx].push((point_index, p));
     }
 
     // Build gridlines + stronger zero baseline behind bars.
     let mut grid = Shape::new().view_box(content_w, plot_h);
+    let grid_line_color = t.line.alpha(0.35);
     for &tick in &y_scale.ticks {
         if tick == 0.0 {
             continue;
@@ -311,7 +319,7 @@ pub(crate) fn render(
             [content_w, gy],
             1.,
             LineCap::Butt,
-            t.line.alpha(0.35),
+            grid_line_color,
         );
     }
     let zy = zero_y.clamp(0.5, (plot_h - 0.5).max(0.5));
@@ -329,11 +337,14 @@ pub(crate) fn render(
         .child(canvas(grid).w(content_w).h(plot_h).absolute(0., 0.));
 
     let val_lh = (10.5 * 1.25_f32).round() * t.text_scale;
+    let inline_val_style = metric_style(10.5, 400., t);
     let has_negative_data = has_finite && data_min < 0.0;
 
-    for (c_idx, cat_cells) in cells.iter().enumerate() {
+    for c_idx in 0..n_cats {
         let cluster_left = c_idx as f32 * cat_w + (cat_w - cluster_w) * 0.5;
-        for (s_idx, cell_points) in cat_cells.iter().enumerate() {
+        let row_base = c_idx * n_series;
+        for s_idx in 0..n_series {
+            let cell_points = &cells[row_base + s_idx];
             if cell_points.is_empty() {
                 continue;
             }
@@ -403,7 +414,7 @@ pub(crate) fn render(
                             let label_x = (bar_center - inline_label_w * 0.5).clamp(min_x, max_x);
                             slot_el = slot_el.child(
                                 text(format_compact(v, fmt))
-                                    .font(metric_style(10.5, 400., t))
+                                    .font(inline_val_style)
                                     .color(t.muted)
                                     .align(Align::Center)
                                     .w(inline_label_w)
@@ -414,8 +425,9 @@ pub(crate) fn render(
                     }
                 }
 
-                let tip = format!("{}: {}", point_label(p), format_value(p.value, fmt));
-                let hit = point_hit(slot_el, point_index, point_label(p), interactive, t)
+                let label = point_label(p);
+                let tip = format!("{label}: {}", format_value(p.value, fmt));
+                let hit = point_hit(slot_el, point_index, label, interactive, t)
                     .help(tip)
                     .absolute(hx, 0.);
                 plot = plot.child(hit);
@@ -425,12 +437,13 @@ pub(crate) fn render(
 
     // Left Y-axis tick gutter aligned with the plot area.
     let y_lh = (11.0 * 1.25_f32).round() * t.text_scale;
+    let y_axis_style = metric_style(11., 400., t);
     let mut y_axis = el().w(Y_AXIS_W).h(plot_h);
     for &tick in &y_scale.ticks {
         let ty = (val_to_y(tick) - y_lh * 0.5).clamp(0., (plot_h - y_lh).max(0.));
         y_axis = y_axis.child(
             text(format_compact(tick, fmt))
-                .font(metric_style(11., 400., t))
+                .font(y_axis_style)
                 .color(t.muted)
                 .align(Align::End)
                 .w(Y_AXIS_W)
@@ -446,6 +459,7 @@ pub(crate) fn render(
     } else {
         (min_label_pitch / cat_w).ceil().max(1.) as usize
     };
+    let x_axis_style = metric_style(11.5, 400., t);
     let mut x_axis = el().w(content_w).h(x_axis_h);
     for (c_idx, cat) in categories.iter().enumerate() {
         if c_idx % stride != 0 {
@@ -479,13 +493,13 @@ pub(crate) fn render(
         let band_w = (band_r - band_l).max(0.);
         if band_w >= 8. {
             x_axis = x_axis.child(
-                text(label.as_str())
-                    .font(metric_style(11.5, 400., t))
+                text(label.as_ref())
+                    .font(x_axis_style)
                     .color(t.muted)
                     .align(align)
                     .w(band_w)
                     .truncate()
-                    .help_when_truncated(label)
+                    .help_when_truncated(label.into_owned())
                     .absolute(band_l, 0.),
             );
         }

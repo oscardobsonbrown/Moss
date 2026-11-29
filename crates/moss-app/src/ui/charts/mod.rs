@@ -8,6 +8,9 @@ use super::theme::Theme;
 use crate::state::State;
 use moss_core::{NumberFormat, NumberFormatSpec, chart::ChartPoint};
 use rune::*;
+use std::borrow::Cow;
+use std::fmt::Write as _;
+use std::sync::OnceLock;
 
 fn srgb(rgb: u32) -> Color {
     Color {
@@ -18,39 +21,53 @@ fn srgb(rgb: u32) -> Color {
     }
 }
 
+struct ChartPalette {
+    dark: [Color; 8],
+    light: [Color; 8],
+}
+
+static PALETTE: OnceLock<ChartPalette> = OnceLock::new();
+
+#[inline]
+fn palette() -> &'static ChartPalette {
+    PALETTE.get_or_init(|| ChartPalette {
+        dark: [
+            srgb(0x3b82f6), // crisp blue
+            srgb(0x34d399), // emerald
+            srgb(0xf59e0b), // warm amber
+            srgb(0xa78bfa), // soft violet
+            srgb(0xf87171), // coral red
+            srgb(0x22d3ee), // cyan
+            srgb(0xf472b6), // rose
+            srgb(0x94a3b8), // slate
+        ],
+        light: [
+            srgb(0x2563eb), // crisp blue
+            srgb(0x059669), // emerald
+            srgb(0xd97706), // warm amber
+            srgb(0x7c3aed), // violet
+            srgb(0xdc2626), // coral red
+            srgb(0x0891b2), // cyan
+            srgb(0xdb2777), // rose
+            srgb(0x475569), // slate
+        ],
+    })
+}
+
 /// Refined, high-contrast chart palette tuned for both dark and light surfaces.
+#[inline]
 pub(crate) fn palette_color(index: usize, t: Theme) -> Color {
-    let dark = [
-        0x3b82f6, // crisp blue
-        0x34d399, // emerald
-        0xf59e0b, // warm amber
-        0xa78bfa, // soft violet
-        0xf87171, // coral red
-        0x22d3ee, // cyan
-        0xf472b6, // rose
-        0x94a3b8, // slate
-    ];
-    let light = [
-        0x2563eb, // crisp blue
-        0x059669, // emerald
-        0xd97706, // warm amber
-        0x7c3aed, // violet
-        0xdc2626, // coral red
-        0x0891b2, // cyan
-        0xdb2777, // rose
-        0x475569, // slate
-    ];
-    let table = if t.dark { &dark } else { &light };
-    srgb(table[index % table.len()])
+    let p = palette();
+    let table = if t.dark { &p.dark } else { &p.light };
+    table[index % table.len()]
 }
 
 /// Semantic color for positive vs negative diverging values.
+#[inline]
 pub(crate) fn semantic_bar_color(value: f64, t: Theme) -> Color {
-    if value < 0. {
-        srgb(if t.dark { 0xf87171 } else { 0xdc2626 })
-    } else {
-        srgb(if t.dark { 0x34d399 } else { 0x059669 })
-    }
+    let p = palette();
+    let table = if t.dark { &p.dark } else { &p.light };
+    if value < 0. { table[4] } else { table[1] }
 }
 
 /// Full formatted number honoring `NumberFormatSpec`.
@@ -82,86 +99,116 @@ pub(crate) fn format_compact(value: f64, fmt: Option<&NumberFormatSpec>) -> Stri
                 let sign = if value < 0.0 { "-" } else { "" };
                 let abs = value.abs();
                 let sym = &fmt.currency_symbol;
-                return if abs >= 1_000_000_000.0 {
-                    format!("{sign}{sym}{:.1}B", abs / 1_000_000_000.0)
+                let mut out = String::with_capacity(sym.len() + 12);
+                if abs >= 1_000_000_000.0 {
+                    let _ = write!(out, "{sign}{sym}{:.1}B", abs / 1_000_000_000.0);
                 } else if abs >= 1_000_000.0 {
-                    format!("{sign}{sym}{:.1}M", abs / 1_000_000.0)
+                    let _ = write!(out, "{sign}{sym}{:.1}M", abs / 1_000_000.0);
                 } else if abs >= 10_000.0 {
-                    format!("{sign}{sym}{:.0}k", abs / 1_000.0)
+                    let _ = write!(out, "{sign}{sym}{:.0}k", abs / 1_000.0);
                 } else if abs >= 1_000.0 {
-                    format!("{sign}{sym}{:.1}k", abs / 1_000.0)
+                    let _ = write!(out, "{sign}{sym}{:.1}k", abs / 1_000.0);
                 } else if abs.fract().abs() < 0.005 {
-                    format!("{sign}{sym}{:.0}", abs)
+                    let _ = write!(out, "{sign}{sym}{:.0}", abs);
                 } else {
-                    format!("{sign}{sym}{:.2}", abs)
-                };
+                    let _ = write!(out, "{sign}{sym}{:.2}", abs);
+                }
+                return out;
             }
             NumberFormat::Plain => {}
         }
     }
     let sign = if value < 0.0 { "-" } else { "" };
     let abs = value.abs();
+    let mut out = String::with_capacity(12);
     if abs >= 1_000_000_000.0 {
-        format!("{sign}{:.1}B", abs / 1_000_000_000.0)
+        let _ = write!(out, "{sign}{:.1}B", abs / 1_000_000_000.0);
     } else if abs >= 1_000_000.0 {
-        format!("{sign}{:.1}M", abs / 1_000_000.0)
+        let _ = write!(out, "{sign}{:.1}M", abs / 1_000_000.0);
     } else if abs >= 10_000.0 {
-        format!("{sign}{:.0}k", abs / 1_000.0)
+        let _ = write!(out, "{sign}{:.0}k", abs / 1_000.0);
     } else if abs >= 1_000.0 {
-        format!("{sign}{:.1}k", abs / 1_000.0)
+        let _ = write!(out, "{sign}{:.1}k", abs / 1_000.0);
     } else if abs.fract().abs() < 0.005 {
-        format!("{sign}{:.0}", abs)
+        let _ = write!(out, "{sign}{:.0}", abs);
     } else {
-        format!("{sign}{:.1}", abs)
-    }
-}
-
-fn format_grouped_int(v: i64) -> String {
-    let neg = v < 0;
-    let digits = v.unsigned_abs().to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3 + 1);
-    if neg {
-        out.push('-');
-    }
-    for (i, ch) in digits.chars().enumerate() {
-        let rem = digits.len() - i;
-        if i > 0 && rem % 3 == 0 {
-            out.push(',');
-        }
-        out.push(ch);
+        let _ = write!(out, "{sign}{:.1}", abs);
     }
     out
 }
 
+fn format_grouped_int(v: i64) -> String {
+    let neg = v < 0;
+    let mut n = v.unsigned_abs();
+    let mut buf = [0u8; 27];
+    let mut pos = buf.len();
+    let mut group = 0usize;
+    loop {
+        if group == 3 {
+            pos -= 1;
+            buf[pos] = b',';
+            group = 0;
+        }
+        pos -= 1;
+        buf[pos] = b'0' + (n % 10) as u8;
+        n /= 10;
+        group += 1;
+        if n == 0 {
+            break;
+        }
+    }
+    if neg {
+        pos -= 1;
+        buf[pos] = b'-';
+    }
+    std::str::from_utf8(&buf[pos..]).unwrap_or_default().to_owned()
+}
+
+#[inline]
+fn parse_2_ascii(a: u8, b: u8) -> Option<usize> {
+    if a.is_ascii_digit() && b.is_ascii_digit() {
+        Some(((a - b'0') as usize) * 10 + (b - b'0') as usize)
+    } else {
+        None
+    }
+}
+
 /// Prettify ISO date/month bucket labels (`"2026-10"` -> `"Oct 26"`, `"2026-11-15"` -> `"Nov 15"`),
 /// leaving arbitrary category strings untouched.
-pub(crate) fn format_category_label(raw: &str) -> String {
+pub(crate) fn format_category_label(raw: &str) -> Cow<'_, str> {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
     let bytes = raw.as_bytes();
     if bytes.len() == 7 && bytes[4] == b'-' {
-        if let (Ok(year), Ok(month)) = (raw[0..4].parse::<u32>(), raw[5..7].parse::<usize>()) {
+        if let (Some(_), Some(yy), Some(month)) = (
+            parse_2_ascii(bytes[0], bytes[1]),
+            parse_2_ascii(bytes[2], bytes[3]),
+            parse_2_ascii(bytes[5], bytes[6]),
+        ) {
             if (1..=12).contains(&month) {
-                return format!("{} '{:02}", MONTHS[month - 1], year % 100);
+                return Cow::Owned(format!("{} '{:02}", MONTHS[month - 1], yy));
             }
         }
     }
     if bytes.len() == 10 && bytes[4] == b'-' && bytes[7] == b'-' {
-        if let (Ok(month), Ok(day)) = (raw[5..7].parse::<usize>(), raw[8..10].parse::<u32>()) {
+        if let (Some(month), Some(day)) = (
+            parse_2_ascii(bytes[5], bytes[6]),
+            parse_2_ascii(bytes[8], bytes[9]),
+        ) {
             if (1..=12).contains(&month) && (1..=31).contains(&day) {
-                return format!("{} {}", MONTHS[month - 1], day);
+                return Cow::Owned(format!("{} {}", MONTHS[month - 1], day));
             }
         }
     }
-    raw.to_owned()
+    Cow::Borrowed(raw)
 }
 
 pub(crate) fn point_label(p: &ChartPoint) -> String {
     let cat = format_category_label(&p.category);
     match &p.series {
         Some(series) => format!("{cat} · {series}"),
-        None => cat,
+        None => cat.into_owned(),
     }
 }
 

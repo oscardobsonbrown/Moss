@@ -9,6 +9,270 @@ use moss_core::{
     dashboard::{DashboardConfig, DashboardWidget},
 };
 use rune::*;
+use std::cell::RefCell;
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
+
+struct CachedDashboardConfig {
+    db_id: String,
+    view_id: String,
+    raw_dashboard: serde_json::Value,
+    parsed: Rc<DashboardConfig>,
+    filter_count: usize,
+}
+
+thread_local! {
+    static DASHBOARD_CONFIG_CACHE: RefCell<Option<CachedDashboardConfig>> =
+        const { RefCell::new(None) };
+}
+
+fn cached_dashboard_entry(
+    db_id: &str,
+    view_id: &str,
+    config: &serde_json::Value,
+) -> Result<(Rc<DashboardConfig>, usize), String> {
+    let raw = config.get("dashboard").unwrap_or(&serde_json::Value::Null);
+    DASHBOARD_CONFIG_CACHE.with(|cell| {
+        if let Some(entry) = cell.borrow().as_ref()
+            && entry.db_id == db_id
+            && entry.view_id == view_id
+            && entry.raw_dashboard == *raw
+        {
+            return Ok((Rc::clone(&entry.parsed), entry.filter_count));
+        }
+        let parsed = DashboardConfig::read(config)?;
+        let filter_count = parsed.global_filter_count();
+        let rc = Rc::new(parsed);
+        *cell.borrow_mut() = Some(CachedDashboardConfig {
+            db_id: db_id.to_owned(),
+            view_id: view_id.to_owned(),
+            raw_dashboard: raw.clone(),
+            parsed: Rc::clone(&rc),
+            filter_count,
+        });
+        Ok((rc, filter_count))
+    })
+}
+
+fn hash_json(v: &serde_json::Value, h: &mut impl Hasher) {
+    match v {
+        serde_json::Value::Null => 0u8.hash(h),
+        serde_json::Value::Bool(b) => {
+            1u8.hash(h);
+            b.hash(h);
+        }
+        serde_json::Value::Number(n) => {
+            2u8.hash(h);
+            if let Some(i) = n.as_i64() {
+                0u8.hash(h);
+                i.hash(h);
+            } else if let Some(u) = n.as_u64() {
+                1u8.hash(h);
+                u.hash(h);
+            } else if let Some(f) = n.as_f64() {
+                2u8.hash(h);
+                f.to_bits().hash(h);
+            }
+        }
+        serde_json::Value::String(s) => {
+            3u8.hash(h);
+            s.hash(h);
+        }
+        serde_json::Value::Array(arr) => {
+            4u8.hash(h);
+            arr.len().hash(h);
+            for item in arr {
+                hash_json(item, h);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            5u8.hash(h);
+            map.len().hash(h);
+            for (k, val) in map {
+                k.hash(h);
+                hash_json(val, h);
+            }
+        }
+    }
+}
+
+fn hash_filter_expr(expr: &moss_core::FilterExpr, h: &mut impl Hasher) {
+    match expr {
+        moss_core::FilterExpr::Rule(r) => {
+            0u8.hash(h);
+            r.property_id.hash(h);
+            std::mem::discriminant(&r.op).hash(h);
+            hash_json(&r.value, h);
+        }
+        moss_core::FilterExpr::All(items) => {
+            1u8.hash(h);
+            items.len().hash(h);
+            for item in items {
+                hash_filter_expr(item, h);
+            }
+        }
+        moss_core::FilterExpr::Any(items) => {
+            2u8.hash(h);
+            items.len().hash(h);
+            for item in items {
+                hash_filter_expr(item, h);
+            }
+        }
+    }
+}
+
+fn hash_widget_data(
+    data: Option<&Result<WidgetData, String>>,
+    week_start: u8,
+    h: &mut impl Hasher,
+) {
+    match data {
+        None => 0u8.hash(h),
+        Some(Err(err)) => {
+            1u8.hash(h);
+            err.hash(h);
+        }
+        Some(Ok(d)) => {
+            2u8.hash(h);
+            d.database.id.hash(h);
+            d.database.page_id.hash(h);
+            d.database.name.hash(h);
+            d.database.properties.len().hash(h);
+            for p in &d.database.properties {
+                p.id.hash(h);
+                p.name.hash(h);
+                std::mem::discriminant(&p.kind).hash(h);
+            }
+            d.view.id.hash(h);
+            d.view.name.hash(h);
+            std::mem::discriminant(&d.view.kind).hash(h);
+            d.has_more.hash(h);
+            if let Some(chart) = &d.chart {
+                1u8.hash(h);
+                std::mem::discriminant(&chart.config.kind).hash(h);
+                std::mem::discriminant(&chart.config.aggregation).hash(h);
+                std::mem::discriminant(&chart.config.date_bucket).hash(h);
+                chart.config.category_property_id.hash(h);
+                chart.config.value_property_id.hash(h);
+                chart.config.series_property_id.hash(h);
+                chart.total.hash(h);
+                if let Some(fmt) = &chart.value_format {
+                    true.hash(h);
+                    std::mem::discriminant(&fmt.format).hash(h);
+                    fmt.currency_symbol.hash(h);
+                    fmt.decimals.hash(h);
+                } else {
+                    false.hash(h);
+                }
+                chart.points.len().hash(h);
+                for p in &chart.points {
+                    p.category.hash(h);
+                    p.series.hash(h);
+                    p.value.map(f64::to_bits).hash(h);
+                    p.count.hash(h);
+                }
+            } else {
+                0u8.hash(h);
+                week_start.hash(h);
+                for p in &d.database.properties {
+                    hash_json(&p.config, h);
+                }
+                hash_json(&d.view.config, h);
+                d.view.query.group_by.hash(h);
+                if let Some(v) = d.database.views.iter().find(|v| v.id == d.view.id) {
+                    hash_json(&v.config, h);
+                }
+                d.records.len().hash(h);
+                for r in &d.records {
+                    r.id.hash(h);
+                    r.title.hash(h);
+                    r.updated_at.hash(h);
+                    r.values.len().hash(h);
+                    for (k, val) in &r.values {
+                        k.hash(h);
+                        hash_json(val, h);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn widget_card_version(
+    s: &State,
+    widget: &DashboardWidget,
+    widgets: &[DashboardWidget],
+    t: Theme,
+    container_width: f32,
+) -> u64 {
+    let cols = if container_width < 620. { 2u8 } else { 4u8 };
+    let gap = 12.;
+    let span = widget.width.clamp(1, cols);
+    let col_w = ((container_width - gap * f32::from(cols - 1)) / f32::from(cols)).max(150.);
+    let card_w = (col_w * f32::from(span) + gap * f32::from(span.saturating_sub(1))).floor();
+    let id = &widget.id;
+    let dstate = &s.database_views.dashboard;
+    let display_height = dstate
+        .height_drag
+        .as_ref()
+        .filter(|h| h.widget_id == *id)
+        .map(|h| h.preview)
+        .unwrap_or(widget.height);
+    let resizing = dstate
+        .height_drag
+        .as_ref()
+        .is_some_and(|h| h.widget_id == *id);
+    let editing = dstate.editing;
+    let menu_open = dstate.widget_menu.as_deref() == Some(id.as_str());
+    let settings_open = dstate.chart_settings.as_deref() == Some(id.as_str());
+    let lifted = dstate
+        .widget_drag
+        .as_ref()
+        .is_some_and(|drag| drag.widget_id == *id && drag.moved);
+    let drop_indicator = dstate
+        .widget_drag
+        .as_ref()
+        .filter(|drag| drag.moved)
+        .and_then(|drag| drag.indicator.as_ref())
+        .filter(|(anchor, _)| anchor == id)
+        .map(|(_, trailing)| *trailing);
+
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    id.hash(&mut h);
+    card_w.to_bits().hash(&mut h);
+    display_height.hash(&mut h);
+    widget.height.hash(&mut h);
+    resizing.hash(&mut h);
+    editing.hash(&mut h);
+    menu_open.hash(&mut h);
+    settings_open.hash(&mut h);
+    lifted.hash(&mut h);
+    drop_indicator.hash(&mut h);
+    if editing {
+        widgets.len().hash(&mut h);
+        for w in widgets {
+            w.id.hash(&mut h);
+        }
+    }
+    t.dark.hash(&mut h);
+    t.family.hash(&mut h);
+    t.text_scale.to_bits().hash(&mut h);
+    t.scale.to_bits().hash(&mut h);
+    t.bg.r.to_bits().hash(&mut h);
+    widget
+        .layout
+        .get("title")
+        .and_then(serde_json::Value::as_str)
+        .hash(&mut h);
+    if let Some(filter) = widget.query.as_ref().and_then(|q| q.filter.as_ref()) {
+        true.hash(&mut h);
+        hash_filter_expr(filter, &mut h);
+    } else {
+        false.hash(&mut h);
+    }
+    hash_widget_data(dstate.widgets.get(id), s.prefs.week_start(), &mut h);
+    h.finish()
+}
 
 #[cfg(test)]
 pub fn view(s: &State, tab: &Tab, db: &Database, t: Theme) -> El {
@@ -25,10 +289,83 @@ pub fn view_with_width(
     let Some(view) = db.views.get(tab.view) else {
         return col();
     };
-    let Ok(config) = DashboardConfig::read(&view.config) else {
-        return col().child(t.label("Dashboard settings could not be read.", t.error));
-    };
     let state = &s.database_views.dashboard;
+    let change_count = s.store.local_change_count();
+    let owned_config;
+    let config: &DashboardConfig = match &state.cached_config {
+        Some((cdb, cview, cc, cfg))
+            if cdb == &db.id && cview == &view.id && *cc == change_count =>
+        {
+            cfg
+        }
+        _ => match cached_dashboard_entry(&db.id, &view.id, &view.config) {
+            Ok((rc, _)) => {
+                owned_config = rc;
+                &owned_config
+            }
+            Err(_) => return col().child(t.label("Dashboard settings could not be read.", t.error)),
+        },
+    };
+    let fast_readonly = !state.editing
+        && !state.adding
+        && !state.filtering
+        && state.error.is_none()
+        && config.global_filters.is_empty()
+        && state.widget_drag.is_none()
+        && state.height_drag.is_none()
+        && state.widget_menu.is_none()
+        && state.chart_settings.is_none()
+        && state.data_generation > 0
+        && !config.widgets.is_empty()
+        && !config.widgets.iter().any(|w| {
+            state
+                .widgets
+                .get(&w.id)
+                .and_then(|r| r.as_ref().ok())
+                .is_some_and(|d| d.map.is_some())
+        });
+    if fast_readonly {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        db.id.hash(&mut h);
+        view.id.hash(&mut h);
+        change_count.hash(&mut h);
+        state.data_generation.hash(&mut h);
+        state.widgets.len().hash(&mut h);
+        config.widgets.len().hash(&mut h);
+        container_width.to_bits().hash(&mut h);
+        t.dark.hash(&mut h);
+        t.family.hash(&mut h);
+        t.text_scale.to_bits().hash(&mut h);
+        t.scale.to_bits().hash(&mut h);
+        t.bg.r.to_bits().hash(&mut h);
+        s.prefs.week_start().hash(&mut h);
+        for w in &config.widgets {
+            w.width.hash(&mut h);
+            w.height.hash(&mut h);
+        }
+        let fast_ver = h.finish();
+        return rune::memo("dashboard", fast_ver, || {
+            let mut grid = row()
+                .key("dashboard-widgets")
+                .w_full()
+                .min_w(0.)
+                .flex_wrap()
+                .items_start()
+                .gap(12.);
+            for widget in &config.widgets {
+                grid = grid.child(widget_card(
+                    s,
+                    widget,
+                    &config.widgets,
+                    t,
+                    container_width,
+                    false,
+                    true,
+                ));
+            }
+            col().w_full().pb(32.).gap(12.).child(grid)
+        });
+    }
     let mut body = col()
         .key("dashboard")
         .w_full()
@@ -335,29 +672,96 @@ pub fn view_with_width(
                 )),
         );
     }
-    let mut grid = row()
-        .key("dashboard-widgets")
-        .w_full()
-        .min_w(0.)
-        .flex_wrap()
-        .items_start()
-        .gap(12.)
-        .on_drawn_layout_tx(|s: &mut State, r, tx| {
-            if r[2] > 100. {
-                s.database_views.dashboard.container_width = r[2];
+    let has_map_widget = config.widgets.iter().any(|w| {
+        state
+            .widgets
+            .get(&w.id)
+            .and_then(|r| r.as_ref().ok())
+            .is_some_and(|d| d.map.is_some())
+    });
+    let grid = if !has_map_widget {
+        let mut grid_hasher = std::collections::hash_map::DefaultHasher::new();
+        container_width.to_bits().hash(&mut grid_hasher);
+        state.editing.hash(&mut grid_hasher);
+        t.dark.hash(&mut grid_hasher);
+        t.family.hash(&mut grid_hasher);
+        t.text_scale.to_bits().hash(&mut grid_hasher);
+        t.scale.to_bits().hash(&mut grid_hasher);
+        t.bg.r.to_bits().hash(&mut grid_hasher);
+        config.widgets.len().hash(&mut grid_hasher);
+        let card_versions: Vec<u64> = config
+            .widgets
+            .iter()
+            .map(|w| {
+                let v = widget_card_version(s, w, &config.widgets, t, container_width);
+                v.hash(&mut grid_hasher);
+                v
+            })
+            .collect();
+        let grid_version = grid_hasher.finish();
+        rune::memo("dashboard-widgets", grid_version, || {
+            let mut grid = row()
+                .w_full()
+                .min_w(0.)
+                .flex_wrap()
+                .items_start()
+                .gap(12.)
+                .on_drawn_layout_tx(|s: &mut State, r, tx| {
+                    if r[2] > 100. {
+                        s.database_views.dashboard.container_width = r[2];
+                    }
+                    tx.live_only();
+                });
+            for (widget, card_ver) in config.widgets.iter().zip(card_versions) {
+                grid = grid.child(rune::memo(
+                    format!("dashboard-widget-slot-{}", widget.id),
+                    card_ver,
+                    || widget_card(s, widget, &config.widgets, t, container_width, false, false),
+                ));
             }
-            tx.live_only();
-        });
-    for widget in &config.widgets {
-        grid = grid.child(widget_card(
-            s,
-            widget,
-            &config.widgets,
-            t,
-            container_width,
-            false,
-        ));
-    }
+            grid
+        })
+    } else {
+        let mut grid = row()
+            .key("dashboard-widgets")
+            .w_full()
+            .min_w(0.)
+            .flex_wrap()
+            .items_start()
+            .gap(12.)
+            .on_drawn_layout_tx(|s: &mut State, r, tx| {
+                if r[2] > 100. {
+                    s.database_views.dashboard.container_width = r[2];
+                }
+                tx.live_only();
+            });
+        for widget in &config.widgets {
+            let is_map = state
+                .widgets
+                .get(&widget.id)
+                .and_then(|r| r.as_ref().ok())
+                .is_some_and(|d| d.map.is_some());
+            if is_map {
+                grid = grid.child(widget_card(
+                    s,
+                    widget,
+                    &config.widgets,
+                    t,
+                    container_width,
+                    false,
+                    true,
+                ));
+            } else {
+                let card_ver = widget_card_version(s, widget, &config.widgets, t, container_width);
+                grid = grid.child(rune::memo(
+                    format!("dashboard-widget-slot-{}", widget.id),
+                    card_ver,
+                    || widget_card(s, widget, &config.widgets, t, container_width, false, false),
+                ));
+            }
+        }
+        grid
+    };
     body.child(grid)
 }
 
@@ -374,7 +778,7 @@ pub fn drag_preview(s: &State, t: Theme) -> Option<El> {
     if view.kind != ViewKind::Dashboard {
         return None;
     }
-    let config = DashboardConfig::read(&view.config).ok()?;
+    let (config, _) = cached_dashboard_entry(&db.id, &view.id, &view.config).ok()?;
     let widget = config.widgets.iter().find(|w| w.id == drag.widget_id)?;
     let t = Theme {
         family: crate::fonts::family(tab.page.settings.font),
@@ -383,7 +787,7 @@ pub fn drag_preview(s: &State, t: Theme) -> Option<El> {
     };
     let width = s.database_views.dashboard.container_width.max(320.);
     Some(
-        widget_card(s, widget, &config.widgets, t, width, true)
+        widget_card(s, widget, &config.widgets, t, width, true, false)
             .key("dashboard-drag-preview")
             .absolute(
                 drag.origin[0] + drag.delta[0],
@@ -402,6 +806,7 @@ fn widget_card(
     t: Theme,
     container_width: f32,
     floating: bool,
+    with_slot_key: bool,
 ) -> El {
     let cols = if container_width < 620. { 2u8 } else { 4u8 };
     let gap = 12.;
@@ -910,7 +1315,6 @@ fn widget_card(
     }
     let drawn_id = id.clone();
     let mut slot = row()
-        .key(format!("dashboard-widget-slot-{id}"))
         .w(card_w)
         .min_w(0.)
         .h(display_height as f32)
@@ -922,6 +1326,9 @@ fn widget_card(
             tx.live_only();
         })
         .child(card);
+    if with_slot_key {
+        slot = slot.key(format!("dashboard-widget-slot-{id}"));
+    }
     if let Some(trailing) = drop_indicator {
         let bar = el()
             .key(format!("dashboard-drop-{id}"))
@@ -1765,7 +2172,7 @@ pub fn widget_menu_popup(s: &State, t: Theme) -> Option<El> {
     if view.kind != ViewKind::Dashboard {
         return None;
     }
-    let config = DashboardConfig::read(&view.config).ok()?;
+    let (config, _) = cached_dashboard_entry(&db.id, &view.id, &view.config).ok()?;
     let widget = config.widgets.iter().find(|w| w.id == id)?.clone();
 
     let anchor = format!("dashboard-widget-menu-{id}");

@@ -17,6 +17,8 @@ mod editor_commands;
 mod editor_drag;
 mod editor_selection;
 mod emoji_catalog;
+#[cfg(test)]
+mod feature_perf_bench;
 mod filter_builder;
 mod fonts;
 mod history;

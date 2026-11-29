@@ -24,42 +24,109 @@ pub(crate) fn render(
 ) -> El {
     let fmt = data.value_format.as_ref();
 
-    let mut categories: Vec<&str> = data.points.iter().map(|p| p.category.as_str()).collect();
-    categories.sort();
-    categories.dedup();
-
     let mut raw_min = f64::INFINITY;
     let mut raw_max = f64::NEG_INFINITY;
-    let mut series_map: BTreeMap<Option<&str>, Vec<PlottedPoint<'_>>> = BTreeMap::new();
-
-    for (point_idx, p) in data.points.iter().enumerate() {
-        let Some(value) = p.value.filter(|v| v.is_finite()) else {
-            continue;
-        };
-        raw_min = raw_min.min(value);
-        raw_max = raw_max.max(value);
-        let cat_idx = categories.binary_search(&p.category.as_str()).unwrap_or(0);
-        series_map
-            .entry(p.series.as_deref())
-            .or_default()
-            .push(PlottedPoint {
-                point_idx,
-                cat_idx,
-                point: p,
-                value,
-            });
+    let mut all_unseries = true;
+    let mut strictly_sorted = true;
+    let mut prev_cat: Option<&str> = None;
+    for p in &data.points {
+        if p.series.is_some() {
+            all_unseries = false;
+        }
+        let cat = p.category.as_str();
+        if let Some(prev) = prev_cat
+            && cat <= prev
+        {
+            strictly_sorted = false;
+        }
+        prev_cat = Some(cat);
     }
 
-    if series_map.is_empty() || !raw_min.is_finite() || !raw_max.is_finite() {
+    let (categories, series_entries): (Vec<&str>, Vec<(Option<&str>, Vec<PlottedPoint<'_>>)>) =
+        if all_unseries && strictly_sorted {
+            let mut categories = Vec::with_capacity(data.points.len());
+            let mut pts = Vec::with_capacity(data.points.len());
+            for (point_idx, p) in data.points.iter().enumerate() {
+                categories.push(p.category.as_str());
+                if let Some(value) = p.value.filter(|v| v.is_finite()) {
+                    raw_min = raw_min.min(value);
+                    raw_max = raw_max.max(value);
+                    pts.push(PlottedPoint {
+                        point_idx,
+                        cat_idx: point_idx,
+                        point: p,
+                        value,
+                    });
+                }
+            }
+            let entries = if pts.is_empty() {
+                Vec::new()
+            } else {
+                vec![(None, pts)]
+            };
+            (categories, entries)
+        } else if all_unseries {
+            let mut categories: Vec<&str> =
+                data.points.iter().map(|p| p.category.as_str()).collect();
+            categories.sort_unstable();
+            categories.dedup();
+            let mut pts = Vec::with_capacity(data.points.len());
+            for (point_idx, p) in data.points.iter().enumerate() {
+                let Some(value) = p.value.filter(|v| v.is_finite()) else {
+                    continue;
+                };
+                raw_min = raw_min.min(value);
+                raw_max = raw_max.max(value);
+                let cat_idx = categories.binary_search(&p.category.as_str()).unwrap_or(0);
+                pts.push(PlottedPoint {
+                    point_idx,
+                    cat_idx,
+                    point: p,
+                    value,
+                });
+            }
+            pts.sort_by_key(|pt| pt.cat_idx);
+            let entries = if pts.is_empty() {
+                Vec::new()
+            } else {
+                vec![(None, pts)]
+            };
+            (categories, entries)
+        } else {
+            let mut categories: Vec<&str> =
+                data.points.iter().map(|p| p.category.as_str()).collect();
+            categories.sort_unstable();
+            categories.dedup();
+            let mut series_map: BTreeMap<Option<&str>, Vec<PlottedPoint<'_>>> = BTreeMap::new();
+            for (point_idx, p) in data.points.iter().enumerate() {
+                let Some(value) = p.value.filter(|v| v.is_finite()) else {
+                    continue;
+                };
+                raw_min = raw_min.min(value);
+                raw_max = raw_max.max(value);
+                let cat_idx = categories.binary_search(&p.category.as_str()).unwrap_or(0);
+                series_map
+                    .entry(p.series.as_deref())
+                    .or_default()
+                    .push(PlottedPoint {
+                        point_idx,
+                        cat_idx,
+                        point: p,
+                        value,
+                    });
+            }
+            let mut series_entries: Vec<(Option<&str>, Vec<PlottedPoint<'_>>)> =
+                series_map.into_iter().collect();
+            for (_, pts) in &mut series_entries {
+                pts.sort_by_key(|pt| pt.cat_idx);
+            }
+            (categories, series_entries)
+        };
+
+    if series_entries.is_empty() || !raw_min.is_finite() || !raw_max.is_finite() {
         return col()
             .w_full()
             .child(t.label("No numeric values to plot.", t.muted));
-    }
-
-    let mut series_entries: Vec<(Option<&str>, Vec<PlottedPoint<'_>>)> =
-        series_map.into_iter().collect();
-    for (_, pts) in &mut series_entries {
-        pts.sort_by_key(|pt| pt.cat_idx);
     }
 
     let total_w = width.max(120.);
@@ -123,6 +190,9 @@ pub(crate) fn render(
     let mut y_axis = el().size(y_axis_w, plot_h);
     let mut last_label_bottom = f32::NEG_INFINITY;
 
+    let axis_style = metric_style(11., 400., t);
+    let zero_label_color = t.text.alpha(0.75);
+
     for &tick in &ticks {
         let y = map_y(tick);
         let is_zero = crosses_zero && tick.abs() <= y_span * 1e-6;
@@ -133,8 +203,8 @@ pub(crate) fn render(
         if top >= last_label_bottom + 2. {
             y_axis = y_axis.child(
                 text(format_compact(tick, fmt))
-                    .font(metric_style(11., 400., t))
-                    .color(if is_zero { t.text.alpha(0.75) } else { t.muted })
+                    .font(axis_style)
+                    .color(if is_zero { zero_label_color } else { t.muted })
                     .align(Align::End)
                     .w(y_axis_w)
                     .truncate()
@@ -287,8 +357,8 @@ pub(crate) fn render(
             ((x - w * 0.5).clamp(0., (plot_w - w).max(0.)), w, Align::Center)
         };
         x_axis = x_axis.child(
-            text(label)
-                .font(metric_style(11., 400., t))
+            text(label.into_owned())
+                .font(axis_style)
                 .color(t.muted)
                 .align(align)
                 .w(slot_w)
@@ -473,7 +543,7 @@ fn nice_ticks(y_min: f64, y_max: f64, target_count: usize) -> Vec<f64> {
     let target = target_count.max(2);
     let rough = span / (target.saturating_sub(1).max(1) as f64);
     let base_exp = rough.log10().floor() as i32;
-    let mut best: Option<(usize, usize, Vec<f64>)> = None;
+    let mut best: Option<(usize, usize, f64, f64, usize)> = None;
 
     for exp in (base_exp - 1)..=(base_exp + 1) {
         let mag = 10f64.powi(exp);
@@ -499,24 +569,23 @@ fn nice_ticks(y_min: f64, y_max: f64, target_count: usize) -> Vec<f64> {
             let count_usize = count as usize;
             let dist = count_usize.abs_diff(target);
             let tie_break = usize::from(count_usize > target);
-            let better = match &best {
+            let better = match best {
                 None => true,
-                Some((best_dist, best_tie, _)) => (dist, tie_break) < (*best_dist, *best_tie),
+                Some((best_dist, best_tie, _, _, _)) => (dist, tie_break) < (best_dist, best_tie),
             };
             if better {
-                let ticks = (0..count_usize)
-                    .map(|i| {
-                        let v = (first + i as f64) * step;
-                        if v.abs() < step * 1e-9 { 0.0 } else { v }
-                    })
-                    .collect();
-                best = Some((dist, tie_break, ticks));
+                best = Some((dist, tie_break, first, step, count_usize));
             }
         }
     }
 
-    if let Some((_, _, ticks)) = best {
-        return ticks;
+    if let Some((_, _, first, step, count_usize)) = best {
+        return (0..count_usize)
+            .map(|i| {
+                let v = (first + i as f64) * step;
+                if v.abs() < step * 1e-9 { 0.0 } else { v }
+            })
+            .collect();
     }
 
     (0..target)

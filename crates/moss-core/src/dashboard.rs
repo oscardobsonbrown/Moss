@@ -47,6 +47,88 @@ pub enum DashboardFilterExpr {
     All(Vec<DashboardFilterExpr>),
     Any(Vec<DashboardFilterExpr>),
 }
+#[inline]
+fn resolve_rule(filter: &DashboardFilter, props: &[crate::Property]) -> Option<FilterExpr> {
+    let kind = filter.property_kind;
+    let name = filter.property_name.as_str();
+    let mut iter = props.iter();
+    while let Some(p) = iter.next() {
+        if p.kind == kind && p.name == name {
+            for other in iter {
+                if other.kind == kind && other.name == name {
+                    return None;
+                }
+            }
+            return Some(FilterExpr::Rule(crate::FilterRule {
+                property_id: p.id.clone(),
+                op: filter.op,
+                value: filter.value.clone(),
+            }));
+        }
+    }
+    None
+}
+
+fn resolve_expr_slice(
+    items: &[DashboardFilterExpr],
+    props: &[crate::Property],
+    is_all: bool,
+) -> Option<FilterExpr> {
+    match items {
+        [] => None,
+        [only] => resolve_expr(only, props),
+        [a, b] => match (resolve_expr(a, props), resolve_expr(b, props)) {
+            (Some(x), Some(y)) => {
+                let v = vec![x, y];
+                Some(if is_all {
+                    FilterExpr::All(v)
+                } else {
+                    FilterExpr::Any(v)
+                })
+            }
+            (Some(x), None) | (None, Some(x)) => Some(x),
+            (None, None) => None,
+        },
+        _ => {
+            let mut first: Option<FilterExpr> = None;
+            let mut parts: Option<Vec<FilterExpr>> = None;
+            for item in items {
+                let Some(resolved) = resolve_expr(item, props) else {
+                    continue;
+                };
+                if let Some(vec) = &mut parts {
+                    vec.push(resolved);
+                } else if let Some(prev) = first.take() {
+                    let mut vec = Vec::with_capacity(items.len());
+                    vec.push(prev);
+                    vec.push(resolved);
+                    parts = Some(vec);
+                } else {
+                    first = Some(resolved);
+                }
+            }
+            if let Some(vec) = parts {
+                Some(if is_all {
+                    FilterExpr::All(vec)
+                } else {
+                    FilterExpr::Any(vec)
+                })
+            } else {
+                first
+            }
+        }
+    }
+}
+
+#[inline]
+fn resolve_expr(expr: &DashboardFilterExpr, props: &[crate::Property]) -> Option<FilterExpr> {
+    match expr {
+        DashboardFilterExpr::Rule(filter) => resolve_rule(filter, props),
+        DashboardFilterExpr::All(items) => resolve_expr_slice(items, props, true),
+        DashboardFilterExpr::Any(items) => resolve_expr_slice(items, props, false),
+    }
+}
+
 impl DashboardFilterExpr {
     pub fn rule_count(&self) -> usize {
         match self {
@@ -54,39 +136,9 @@ impl DashboardFilterExpr {
             Self::All(items) | Self::Any(items) => items.iter().map(Self::rule_count).sum(),
         }
     }
+    #[inline]
     fn resolve_for(&self, db: &Database) -> Option<FilterExpr> {
-        match self {
-            Self::Rule(filter) => {
-                let mut matches = db.properties.iter().filter(|p| {
-                    p.name == filter.property_name && p.kind == filter.property_kind
-                });
-                let p = matches.next()?;
-                if matches.next().is_some() {
-                    return None;
-                }
-                Some(FilterExpr::Rule(crate::FilterRule {
-                    property_id: p.id.clone(),
-                    op: filter.op,
-                    value: filter.value.clone(),
-                }))
-            }
-            Self::All(items) => {
-                let mut parts: Vec<_> = items.iter().filter_map(|x| x.resolve_for(db)).collect();
-                match parts.len() {
-                    0 => None,
-                    1 => parts.pop(),
-                    _ => Some(FilterExpr::All(parts)),
-                }
-            }
-            Self::Any(items) => {
-                let mut parts: Vec<_> = items.iter().filter_map(|x| x.resolve_for(db)).collect();
-                match parts.len() {
-                    0 => None,
-                    1 => parts.pop(),
-                    _ => Some(FilterExpr::Any(parts)),
-                }
-            }
-        }
+        resolve_expr(self, &db.properties)
     }
 }
 impl DashboardConfig {
@@ -115,11 +167,46 @@ impl DashboardConfig {
         ))
     }
     pub fn global_filter_count(&self) -> usize {
-        self.effective_global_filter()
-            .map_or(0, |expr| expr.rule_count())
+        if let Some(expr) = &self.global_filter_expr {
+            expr.rule_count()
+        } else {
+            self.global_filters.len()
+        }
     }
+    #[inline]
     pub fn filter_for(&self, db: &Database) -> Option<FilterExpr> {
-        self.effective_global_filter()?.resolve_for(db)
+        if let Some(expr) = &self.global_filter_expr {
+            return expr.resolve_for(db);
+        }
+        let props = db.properties.as_slice();
+        match self.global_filters.as_slice() {
+            [] => None,
+            [only] => resolve_rule(only, props),
+            many => {
+                let mut first: Option<FilterExpr> = None;
+                let mut parts: Option<Vec<FilterExpr>> = None;
+                for filter in many {
+                    let Some(resolved) = resolve_rule(filter, props) else {
+                        continue;
+                    };
+                    if let Some(vec) = &mut parts {
+                        vec.push(resolved);
+                    } else if let Some(prev) = first.take() {
+                        let mut vec = Vec::with_capacity(many.len());
+                        vec.push(prev);
+                        vec.push(resolved);
+                        parts = Some(vec);
+                    } else {
+                        first = Some(resolved);
+                    }
+                }
+                if let Some(vec) = parts {
+                    Some(FilterExpr::All(vec))
+                } else {
+                    first
+                }
+            }
+        }
     }
 }
 impl Store {

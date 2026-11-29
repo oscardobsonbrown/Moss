@@ -64,6 +64,8 @@ pub use rusqlite::InterruptHandle;
 pub use store::Store;
 
 #[cfg(test)]
+mod perf_bench;
+#[cfg(test)]
 mod store_tests;
 
 #[cfg(test)]

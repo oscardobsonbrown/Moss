@@ -19,23 +19,20 @@ pub(crate) fn render(
     interactive: bool,
 ) -> El {
     let fmt = data.value_format.as_ref();
-    let has_neg = data
-        .points
-        .iter()
-        .any(|p| p.value.is_some_and(|v| v.is_finite() && v < 0.));
-    let has_pos = data
-        .points
-        .iter()
-        .any(|p| p.value.is_some_and(|v| v.is_finite() && v > 0.));
-
-    let max_abs = data
-        .points
-        .iter()
-        .filter_map(|p| p.value)
-        .filter(|v| v.is_finite())
-        .map(f64::abs)
-        .fold(0f64, f64::max)
-        .max(1e-9);
+    let mut has_neg = false;
+    let mut has_pos = false;
+    let mut max_abs = 0f64;
+    for p in &data.points {
+        if let Some(v) = p.value.filter(|v| v.is_finite()) {
+            if v < 0. {
+                has_neg = true;
+            } else if v > 0. {
+                has_pos = true;
+            }
+            max_abs = max_abs.max(v.abs());
+        }
+    }
+    let max_abs = max_abs.max(1e-9);
 
     let w = width.max(180.);
     let n = data.points.len().max(1) as f32;
@@ -82,12 +79,17 @@ pub(crate) fn render(
             full_val.clone()
         };
 
-        let label_el = text(label.clone())
+        let (help_label, hit_label) = if interactive {
+            (label.clone(), label)
+        } else {
+            (label, String::new())
+        };
+        let label_el = text(&help_label)
             .font(label_style)
             .color(t.text)
             .w(label_w)
             .truncate()
-            .help(label.clone());
+            .help(help_label);
 
         let track_el = if has_neg && has_pos {
             // Diverging mode: balanced split track around a crisp 1px center zero line.
@@ -210,7 +212,7 @@ pub(crate) fn render(
             .child(track_el)
             .child(val_el);
 
-        items = items.child(point_hit(bar_row, i, label, interactive, t));
+        items = items.child(point_hit(bar_row, i, hit_label, interactive, t));
     }
 
     items

@@ -261,14 +261,479 @@ fn fetch_yahoo_price(symbol: &str) -> Option<f64> {
     None
 }
 
-fn parse_yahoo_chart_price(bytes: &[u8]) -> Option<f64> {
-    let v: Value = serde_json::from_slice(bytes).ok()?;
-    let meta = v.pointer("/chart/result/0/meta")?;
-    meta.get("regularMarketPrice")
-        .and_then(Value::as_f64)
-        .or_else(|| meta.get("previousClose").and_then(Value::as_f64))
-        .or_else(|| meta.get("chartPreviousClose").and_then(Value::as_f64))
-        .filter(|p| p.is_finite() && *p > 0.0)
+struct YahooJsonScanner<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> YahooJsonScanner<'a> {
+    #[inline(always)]
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    #[inline(always)]
+    fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len() {
+            match self.bytes[self.pos] {
+                b' ' | b'\t' | b'\n' | b'\r' => self.pos += 1,
+                _ => break,
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn expect_byte(&mut self, expected: u8) -> Option<()> {
+        if self.peek() == Some(expected) {
+            self.pos += 1;
+            Some(())
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    fn scan_string(&mut self) -> Option<(&'a [u8], bool)> {
+        if self.peek() != Some(b'"') {
+            return None;
+        }
+        self.pos += 1;
+        let start = self.pos;
+        let mut escaped = false;
+        let bytes = self.bytes;
+        while self.pos < bytes.len() {
+            let b = bytes[self.pos];
+            if b == b'"' {
+                let slice = &bytes[start..self.pos];
+                self.pos += 1;
+                return Some((slice, escaped));
+            }
+            if b == b'\\' {
+                escaped = true;
+                self.pos += 1;
+                let esc = *bytes.get(self.pos)?;
+                match esc {
+                    b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => {
+                        self.pos += 1;
+                    }
+                    b'u' => {
+                        self.pos += 1;
+                        for _ in 0..4 {
+                            let h = *bytes.get(self.pos)?;
+                            if !h.is_ascii_hexdigit() {
+                                return None;
+                            }
+                            self.pos += 1;
+                        }
+                    }
+                    _ => return None,
+                }
+            } else if b < 0x20 {
+                return None;
+            } else {
+                self.pos += 1;
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn skip_number(&mut self) -> Option<()> {
+        let bytes = self.bytes;
+        if self.pos < bytes.len() && bytes[self.pos] == b'-' {
+            self.pos += 1;
+        }
+        let first = *bytes.get(self.pos)?;
+        if first == b'0' {
+            self.pos += 1;
+            if self.pos < bytes.len() && bytes[self.pos].is_ascii_digit() {
+                return None;
+            }
+        } else if first.is_ascii_digit() {
+            while self.pos < bytes.len() && bytes[self.pos].is_ascii_digit() {
+                self.pos += 1;
+            }
+        } else {
+            return None;
+        }
+        if self.pos < bytes.len() && bytes[self.pos] == b'.' {
+            self.pos += 1;
+            let frac_start = self.pos;
+            while self.pos < bytes.len() && bytes[self.pos].is_ascii_digit() {
+                self.pos += 1;
+            }
+            if self.pos == frac_start {
+                return None;
+            }
+        }
+        if self.pos < bytes.len() && matches!(bytes[self.pos], b'e' | b'E') {
+            self.pos += 1;
+            if self.pos < bytes.len() && matches!(bytes[self.pos], b'+' | b'-') {
+                self.pos += 1;
+            }
+            let exp_start = self.pos;
+            while self.pos < bytes.len() && bytes[self.pos].is_ascii_digit() {
+                self.pos += 1;
+            }
+            if self.pos == exp_start {
+                return None;
+            }
+        }
+        Some(())
+    }
+
+    #[inline]
+    fn parse_number(&mut self) -> Option<f64> {
+        const POW10: [f64; 16] = [
+            1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+        ];
+        let bytes = self.bytes;
+        let start = self.pos;
+        let mut neg = false;
+        if self.pos < bytes.len() && bytes[self.pos] == b'-' {
+            neg = true;
+            self.pos += 1;
+        }
+        let first = *bytes.get(self.pos)?;
+        let mut mantissa: u64 = 0;
+        let mut digits: usize = 0;
+        if first == b'0' {
+            self.pos += 1;
+            if self.pos < bytes.len() && bytes[self.pos].is_ascii_digit() {
+                return None;
+            }
+        } else if first.is_ascii_digit() {
+            while self.pos < bytes.len() {
+                let b = bytes[self.pos];
+                if !b.is_ascii_digit() {
+                    break;
+                }
+                if digits < 15 {
+                    mantissa = mantissa * 10 + u64::from(b - b'0');
+                }
+                digits += 1;
+                self.pos += 1;
+            }
+        } else {
+            return None;
+        }
+        let mut frac_digits: usize = 0;
+        if self.pos < bytes.len() && bytes[self.pos] == b'.' {
+            self.pos += 1;
+            let frac_start = self.pos;
+            while self.pos < bytes.len() {
+                let b = bytes[self.pos];
+                if !b.is_ascii_digit() {
+                    break;
+                }
+                if digits < 15 {
+                    mantissa = mantissa * 10 + u64::from(b - b'0');
+                }
+                digits += 1;
+                frac_digits += 1;
+                self.pos += 1;
+            }
+            if self.pos == frac_start {
+                return None;
+            }
+        }
+        let mut has_exp = false;
+        if self.pos < bytes.len() && matches!(bytes[self.pos], b'e' | b'E') {
+            has_exp = true;
+            self.pos += 1;
+            if self.pos < bytes.len() && matches!(bytes[self.pos], b'+' | b'-') {
+                self.pos += 1;
+            }
+            let exp_start = self.pos;
+            while self.pos < bytes.len() && bytes[self.pos].is_ascii_digit() {
+                self.pos += 1;
+            }
+            if self.pos == exp_start {
+                return None;
+            }
+        }
+        if !has_exp && digits <= 15 && frac_digits < POW10.len() {
+            let val = (mantissa as f64) / POW10[frac_digits];
+            Some(if neg { -val } else { val })
+        } else {
+            let s = std::str::from_utf8(&bytes[start..self.pos]).ok()?;
+            s.parse::<f64>().ok()
+        }
+    }
+
+    fn skip_literal(&mut self, lit: &[u8]) -> Option<()> {
+        if self.bytes.get(self.pos..self.pos + lit.len()) == Some(lit) {
+            self.pos += lit.len();
+            Some(())
+        } else {
+            None
+        }
+    }
+
+    fn skip_value(&mut self, depth: u8) -> Option<()> {
+        if depth > 128 {
+            return None;
+        }
+        self.skip_ws();
+        match self.peek()? {
+            b'"' => {
+                self.scan_string()?;
+                Some(())
+            }
+            b'{' => {
+                self.pos += 1;
+                self.skip_ws();
+                if self.peek() == Some(b'}') {
+                    self.pos += 1;
+                    return Some(());
+                }
+                loop {
+                    self.skip_ws();
+                    self.scan_string()?;
+                    self.skip_ws();
+                    self.expect_byte(b':')?;
+                    self.skip_value(depth + 1)?;
+                    self.skip_ws();
+                    match self.peek()? {
+                        b',' => self.pos += 1,
+                        b'}' => {
+                            self.pos += 1;
+                            return Some(());
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+            b'[' => {
+                self.pos += 1;
+                self.skip_ws();
+                if self.peek() == Some(b']') {
+                    self.pos += 1;
+                    return Some(());
+                }
+                loop {
+                    self.skip_value(depth + 1)?;
+                    self.skip_ws();
+                    match self.peek()? {
+                        b',' => self.pos += 1,
+                        b']' => {
+                            self.pos += 1;
+                            return Some(());
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+            b't' => self.skip_literal(b"true"),
+            b'f' => self.skip_literal(b"false"),
+            b'n' => self.skip_literal(b"null"),
+            b'-' | b'0'..=b'9' => self.skip_number(),
+            _ => None,
+        }
+    }
+
+    fn parse_meta(&mut self) -> Option<Option<f64>> {
+        self.skip_ws();
+        if self.peek() != Some(b'{') {
+            self.skip_value(0)?;
+            return Some(None);
+        }
+        self.pos += 1;
+        let mut regular: Option<f64> = None;
+        let mut prev_close: Option<f64> = None;
+        let mut chart_prev: Option<f64> = None;
+        self.skip_ws();
+        if self.peek() == Some(b'}') {
+            self.pos += 1;
+            return Some(None);
+        }
+        loop {
+            self.skip_ws();
+            let (key, escaped) = self.scan_string()?;
+            self.skip_ws();
+            self.expect_byte(b':')?;
+            self.skip_ws();
+            if !escaped
+                && matches!(
+                    key,
+                    b"regularMarketPrice" | b"previousClose" | b"chartPreviousClose"
+                )
+            {
+                let val = match self.peek()? {
+                    b'-' | b'0'..=b'9' => Some(self.parse_number()?),
+                    _ => {
+                        self.skip_value(0)?;
+                        None
+                    }
+                };
+                match key {
+                    b"regularMarketPrice" => regular = val,
+                    b"previousClose" => prev_close = val,
+                    b"chartPreviousClose" => chart_prev = val,
+                    _ => {}
+                }
+            } else {
+                self.skip_value(0)?;
+            }
+            self.skip_ws();
+            match self.peek()? {
+                b',' => self.pos += 1,
+                b'}' => {
+                    self.pos += 1;
+                    break;
+                }
+                _ => return None,
+            }
+        }
+        Some(
+            regular
+                .or(prev_close)
+                .or(chart_prev)
+                .filter(|p| p.is_finite() && *p > 0.0),
+        )
+    }
+
+    fn parse_result_item(&mut self) -> Option<Option<f64>> {
+        self.skip_ws();
+        if self.peek() != Some(b'{') {
+            self.skip_value(0)?;
+            return Some(None);
+        }
+        self.pos += 1;
+        let mut price = None;
+        self.skip_ws();
+        if self.peek() == Some(b'}') {
+            self.pos += 1;
+            return Some(None);
+        }
+        loop {
+            self.skip_ws();
+            let (key, escaped) = self.scan_string()?;
+            self.skip_ws();
+            self.expect_byte(b':')?;
+            if !escaped && key == b"meta" {
+                price = self.parse_meta()?;
+            } else {
+                self.skip_value(0)?;
+            }
+            self.skip_ws();
+            match self.peek()? {
+                b',' => self.pos += 1,
+                b'}' => {
+                    self.pos += 1;
+                    break;
+                }
+                _ => return None,
+            }
+        }
+        Some(price)
+    }
+
+    fn parse_result_array(&mut self) -> Option<Option<f64>> {
+        self.skip_ws();
+        if self.peek() != Some(b'[') {
+            self.skip_value(0)?;
+            return Some(None);
+        }
+        self.pos += 1;
+        self.skip_ws();
+        if self.peek() == Some(b']') {
+            self.pos += 1;
+            return Some(None);
+        }
+        let price = self.parse_result_item()?;
+        loop {
+            self.skip_ws();
+            match self.peek()? {
+                b',' => {
+                    self.pos += 1;
+                    self.skip_value(0)?;
+                }
+                b']' => {
+                    self.pos += 1;
+                    break;
+                }
+                _ => return None,
+            }
+        }
+        Some(price)
+    }
+
+    fn parse_chart_obj(&mut self) -> Option<Option<f64>> {
+        self.skip_ws();
+        if self.peek() != Some(b'{') {
+            self.skip_value(0)?;
+            return Some(None);
+        }
+        self.pos += 1;
+        let mut price = None;
+        self.skip_ws();
+        if self.peek() == Some(b'}') {
+            self.pos += 1;
+            return Some(None);
+        }
+        loop {
+            self.skip_ws();
+            let (key, escaped) = self.scan_string()?;
+            self.skip_ws();
+            self.expect_byte(b':')?;
+            if !escaped && key == b"result" {
+                price = self.parse_result_array()?;
+            } else {
+                self.skip_value(0)?;
+            }
+            self.skip_ws();
+            match self.peek()? {
+                b',' => self.pos += 1,
+                b'}' => {
+                    self.pos += 1;
+                    break;
+                }
+                _ => return None,
+            }
+        }
+        Some(price)
+    }
+}
+
+pub(crate) fn parse_yahoo_chart_price(bytes: &[u8]) -> Option<f64> {
+    let mut scanner = YahooJsonScanner { bytes, pos: 0 };
+    scanner.skip_ws();
+    if scanner.peek() != Some(b'{') {
+        return None;
+    }
+    scanner.pos += 1;
+    let mut price = None;
+    scanner.skip_ws();
+    if scanner.peek() == Some(b'}') {
+        scanner.pos += 1;
+    } else {
+        loop {
+            scanner.skip_ws();
+            let (key, escaped) = scanner.scan_string()?;
+            scanner.skip_ws();
+            scanner.expect_byte(b':')?;
+            if !escaped && key == b"chart" {
+                price = scanner.parse_chart_obj()?;
+            } else {
+                scanner.skip_value(0)?;
+            }
+            scanner.skip_ws();
+            match scanner.peek()? {
+                b',' => scanner.pos += 1,
+                b'}' => {
+                    scanner.pos += 1;
+                    break;
+                }
+                _ => return None,
+            }
+        }
+    }
+    scanner.skip_ws();
+    if scanner.pos != bytes.len() {
+        return None;
+    }
+    price
 }
 
 #[cfg(test)]
@@ -279,6 +744,36 @@ mod tests {
     fn parses_yahoo_regular_market_price() {
         let body = br#"{"chart":{"result":[{"meta":{"regularMarketPrice":359.42,"previousClose":355.10}}]}}"#;
         assert_eq!(parse_yahoo_chart_price(body), Some(359.42));
+    }
+
+    #[test]
+    fn parses_yahoo_fallbacks_and_rejects_malformed_json() {
+        let prev_close = br#"{"chart":{"result":[{"meta":{"previousClose":120.5,"chartPreviousClose":118.0}}],"error":null}}"#;
+        assert_eq!(parse_yahoo_chart_price(prev_close), Some(120.5));
+
+        let chart_prev = br#"{"chart":{"result":[{"meta":{"regularMarketPrice":null,"chartPreviousClose":99.25}}],"error":null}}"#;
+        assert_eq!(parse_yahoo_chart_price(chart_prev), Some(99.25));
+
+        let sci = br#"{"chart":{"result":[{"meta":{"regularMarketPrice":1.25e2}}]}}"#;
+        assert_eq!(parse_yahoo_chart_price(sci), Some(125.0));
+
+        assert_eq!(parse_yahoo_chart_price(b"{not json}"), None);
+        assert_eq!(
+            parse_yahoo_chart_price(br#"{"chart":{"result":[{"meta":{"regularMarketPrice":0.0}}]}}"#),
+            None
+        );
+        assert_eq!(
+            parse_yahoo_chart_price(br#"{"chart":{"result":[{"meta":{"regularMarketPrice":-5.0,"previousClose":10.0}}]}}"#),
+            None
+        );
+        assert_eq!(
+            parse_yahoo_chart_price(br#"{"chart":{"result":null,"error":{"code":"Not Found"}}}"#),
+            None
+        );
+        assert_eq!(
+            parse_yahoo_chart_price(br#"{"chart":{"result":[{"meta":{"regularMarketPrice":10.0}}]}} trailing"#),
+            None
+        );
     }
 
     #[test]
