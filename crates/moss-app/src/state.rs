@@ -929,12 +929,7 @@ impl State {
             }
         }
     }
-    pub fn execute_record_button(
-        &mut self,
-        database_id: &str,
-        record_id: &str,
-        property_id: &str,
-    ) {
+    pub fn execute_record_button(&mut self, database_id: &str, record_id: &str, property_id: &str) {
         match self
             .store
             .execute_button(database_id, record_id, property_id)

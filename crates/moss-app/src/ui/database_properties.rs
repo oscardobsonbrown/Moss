@@ -449,11 +449,9 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                     let mut chips = row().w_full().flex_wrap().gap(5.).py(4.);
                     for (idx, (opt_name, color_name)) in options.into_iter().enumerate() {
                         let is_active = active_rules.iter().any(|r| {
-                            r.op == editor.filter_op
-                                && r.value.as_str() == Some(opt_name.as_str())
+                            r.op == editor.filter_op && r.value.as_str() == Some(opt_name.as_str())
                         });
-                        let dot_color =
-                            super::property_value::option_tag_dot(&color_name, t.dark);
+                        let dot_color = super::property_value::option_tag_dot(&color_name, t.dark);
                         let pick = opt_name.clone();
                         chips = chips.child(
                             row()
@@ -486,9 +484,7 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                                 }),
                         );
                     }
-                    body = body
-                        .child(el().h(1.).w_full().fill(t.line))
-                        .child(chips);
+                    body = body.child(el().h(1.).w_full().fill(t.line)).child(chips);
                 } else {
                     body = body
                         .child(
@@ -529,12 +525,12 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                         );
                 }
             } else if prop_kind == Some(PropertyKind::Checkbox) {
-                let checked_on = active_rules.iter().any(|r| {
-                    r.op == editor.filter_op && r.value == serde_json::Value::Bool(true)
-                });
-                let unchecked_on = active_rules.iter().any(|r| {
-                    r.op == editor.filter_op && r.value == serde_json::Value::Bool(false)
-                });
+                let checked_on = active_rules
+                    .iter()
+                    .any(|r| r.op == editor.filter_op && r.value == serde_json::Value::Bool(true));
+                let unchecked_on = active_rules
+                    .iter()
+                    .any(|r| r.op == editor.filter_op && r.value == serde_json::Value::Bool(false));
                 body = body.child(el().h(1.).w_full().fill(t.line)).child(
                     row()
                         .w_full()
@@ -758,15 +754,11 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                 t,
             )
         } else {
-            super::inputs::line(
-                &editor.name_input,
-                TextStyle::new(14., 400.).lh(20.),
-                t,
-            )
-            .key("property-name-input")
-            .grow(1.)
-            .min_w(0.)
-            .placeholder("Property name", t.input_hint)
+            super::inputs::line(&editor.name_input, TextStyle::new(14., 400.).lh(20.), t)
+                .key("property-name-input")
+                .grow(1.)
+                .min_w(0.)
+                .placeholder("Property name", t.input_hint)
         }
         .label("Property name")
         .on_edit(|s: &mut State| &mut s.database_property_editor.as_mut().unwrap().name_input)
@@ -812,8 +804,9 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
         };
         body = body.child(name);
         if is_new {
-            body = body.child(label("Property type", t.muted).px(10.)).child(
-                type_list(
+            body = body
+                .child(label("Property type", t.muted).px(10.))
+                .child(type_list(
                     editor.kind,
                     Some(
                         if matches!(
@@ -826,9 +819,11 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                         },
                     ),
                     t,
-                ),
-            );
-            if matches!(editor.kind, PropertyKind::Select | PropertyKind::MultiSelect) {
+                ));
+            if matches!(
+                editor.kind,
+                PropertyKind::Select | PropertyKind::MultiSelect
+            ) {
                 body = body.child(
                     super::inputs::field(
                         &editor.options_input,
@@ -888,9 +883,9 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
             );
         }
         if !is_new && !editor.rename_only {
-            if let Some(prop) = property.filter(|p| {
-                p.kind == PropertyKind::Date && editor.kind == PropertyKind::Date
-            }) {
+            if let Some(prop) = property
+                .filter(|p| p.kind == PropertyKind::Date && editor.kind == PropertyKind::Date)
+            {
                 let current_format = prop
                     .config
                     .get("date_format")
@@ -911,11 +906,9 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                         .role("button")
                         .label(format!("Date format: {format_label}"))
                         .focusable(true)
-                        .child(
-                            el().size(20., 20.)
-                                .center()
-                                .child(rune::icon(&super::phosphor::CALENDAR_BLANK, 16.).color(t.muted)),
-                        )
+                        .child(el().size(20., 20.).center().child(
+                            rune::icon(&super::phosphor::CALENDAR_BLANK, 16.).color(t.muted),
+                        ))
                         .child(label("Date format", t.text).grow(1.).truncate())
                         .child(label(format_label, t.muted).shrink())
                         .child(
@@ -940,53 +933,52 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
             }) {
                 let options = moss_core::property_options(prop);
                 if !options.is_empty() {
-                    let list = col()
-                        .w_full()
-                        .gap(2.)
-                        .children(options.into_iter().enumerate().map(|(i, opt)| {
-                            let bg = super::property_value::option_tag_fill(&opt.color, t.dark);
-                            let opt_click = opt.name.clone();
-                            row()
-                                .key(format!("editor-option-color-{i}"))
-                                .w_full()
-                                .h(28.)
-                                .px(8.)
-                                .gap(6.)
-                                .center_y()
-                                .radius(4.)
-                                .hover(t.hover)
-                                .role("button")
-                                .label(format!("Change color for {}", opt.name))
-                                .focusable(true)
-                                .child(
-                                    row()
-                                        .h(20.)
-                                        .max_w(190.)
-                                        .min_w(0.)
-                                        .px(6.)
-                                        .center_y()
-                                        .radius(4.)
-                                        .fill(bg)
-                                        .child(t.label(&opt.name, t.text).min_w(0.).truncate()),
-                                )
-                                .child(el().grow(1.))
-                                .child(
-                                    el().size(16., 20.)
-                                        .center()
-                                        .child(rune::icon(&CHEVRON, 14.).color(t.muted)),
-                                )
-                                .on_press_tx(move |s: &mut State, tx| {
-                                    if let Some(e) = &mut s.database_property_editor {
-                                        e.color_option = Some(opt_click.clone());
-                                        e.pane = PropertyPane::OptionColor;
-                                        e.error = None;
-                                    }
-                                    tx.instant();
-                                })
-                        }));
-                    body = body
-                        .child(label("Options", t.muted).px(8.))
-                        .child(list);
+                    let list =
+                        col()
+                            .w_full()
+                            .gap(2.)
+                            .children(options.into_iter().enumerate().map(|(i, opt)| {
+                                let bg = super::property_value::option_tag_fill(&opt.color, t.dark);
+                                let opt_click = opt.name.clone();
+                                row()
+                                    .key(format!("editor-option-color-{i}"))
+                                    .w_full()
+                                    .h(28.)
+                                    .px(8.)
+                                    .gap(6.)
+                                    .center_y()
+                                    .radius(4.)
+                                    .hover(t.hover)
+                                    .role("button")
+                                    .label(format!("Change color for {}", opt.name))
+                                    .focusable(true)
+                                    .child(
+                                        row()
+                                            .h(20.)
+                                            .max_w(190.)
+                                            .min_w(0.)
+                                            .px(6.)
+                                            .center_y()
+                                            .radius(4.)
+                                            .fill(bg)
+                                            .child(t.label(&opt.name, t.text).min_w(0.).truncate()),
+                                    )
+                                    .child(el().grow(1.))
+                                    .child(
+                                        el().size(16., 20.)
+                                            .center()
+                                            .child(rune::icon(&CHEVRON, 14.).color(t.muted)),
+                                    )
+                                    .on_press_tx(move |s: &mut State, tx| {
+                                        if let Some(e) = &mut s.database_property_editor {
+                                            e.color_option = Some(opt_click.clone());
+                                            e.pane = PropertyPane::OptionColor;
+                                            e.error = None;
+                                        }
+                                        tx.instant();
+                                    })
+                            }));
+                    body = body.child(label("Options", t.muted).px(8.)).child(list);
                 }
             }
         }
@@ -1256,7 +1248,9 @@ fn type_change_warning(from: PropertyKind, to: PropertyKind) -> &'static str {
             PropertyKind::Date | PropertyKind::Number | PropertyKind::Checkbox => {
                 "This removes the existing relation links and clears incompatible values."
             }
-            _ => "This removes the existing relation links and keeps the related item names as text.",
+            _ => {
+                "This removes the existing relation links and keeps the related item names as text."
+            }
         };
     }
     match to {

@@ -217,7 +217,13 @@ pub(crate) fn render(
     if crosses_zero {
         let zero_y = map_y(0.0);
         let zero_color = t.muted.alpha(if t.dark { 0.45 } else { 0.40 });
-        shape = shape.line([0., zero_y], [plot_w, zero_y], 1.25, LineCap::Butt, zero_color);
+        shape = shape.line(
+            [0., zero_y],
+            [plot_w, zero_y],
+            1.25,
+            LineCap::Butt,
+            zero_color,
+        );
     }
 
     // Translucent area fill for a single-series line with >= 2 distinct points.
@@ -298,8 +304,7 @@ pub(crate) fn render(
                 .fill(color)
                 .border(border_w, t.bg);
             let marker = point_hit(
-                el()
-                    .key(format!("{prefix}-point-{}", pt.point_idx))
+                el().key(format!("{prefix}-point-{}", pt.point_idx))
                     .size(hit_size, hit_size)
                     .center()
                     .radius(hit_half)
@@ -323,7 +328,11 @@ pub(crate) fn render(
         let label = format_category_label(categories[cat_idx]);
         let (left, slot_w, align) = if x_indices.len() == 1 {
             let w = plot_w.min(96.);
-            ((x - w * 0.5).clamp(0., (plot_w - w).max(0.)), w, Align::Center)
+            (
+                (x - w * 0.5).clamp(0., (plot_w - w).max(0.)),
+                w,
+                Align::Center,
+            )
         } else if pos == 0 && cat_idx == 0 {
             let next_x = map_x(x_indices[1]);
             let right_bound = if x_indices.len() == 2 {
@@ -354,7 +363,11 @@ pub(crate) fn render(
                 plot_w - x
             };
             let w = (left_gap.min(right_gap) * 0.9).clamp(32., 80.);
-            ((x - w * 0.5).clamp(0., (plot_w - w).max(0.)), w, Align::Center)
+            (
+                (x - w * 0.5).clamp(0., (plot_w - w).max(0.)),
+                w,
+                Align::Center,
+            )
         };
         x_axis = x_axis.child(
             text(label.into_owned())
@@ -410,16 +423,12 @@ fn render_header(
         } else {
             format_value(Some(last.value), fmt)
         };
-        let mut left = row()
-            .gap(8.)
-            .center_y()
-            .shrink()
-            .child(
-                text(value_text)
-                    .font(metric_style(14., 600., t))
-                    .color(t.text)
-                    .truncate(),
-            );
+        let mut left = row().gap(8.).center_y().shrink().child(
+            text(value_text)
+                .font(metric_style(14., 600., t))
+                .color(t.text)
+                .truncate(),
+        );
         if pts.len() >= 2 {
             let first = &pts[0];
             let delta = last.value - first.value;
@@ -480,12 +489,7 @@ fn render_header(
     }
 
     let max_items = if total_w < 260. { 3 } else { 5 };
-    let mut legend = row()
-        .w(total_w)
-        .h(header_h)
-        .gap(10.)
-        .center_y()
-        .min_w(0.);
+    let mut legend = row().w(total_w).h(header_h).gap(10.).center_y().min_w(0.);
     for (idx, (name, _)) in series_entries.iter().take(max_items).enumerate() {
         let color = palette_color(idx, t);
         let label = name.unwrap_or("Series");

@@ -161,7 +161,9 @@ fn format_grouped_int(v: i64) -> String {
         pos -= 1;
         buf[pos] = b'-';
     }
-    std::str::from_utf8(&buf[pos..]).unwrap_or_default().to_owned()
+    std::str::from_utf8(&buf[pos..])
+        .unwrap_or_default()
+        .to_owned()
 }
 
 #[inline]

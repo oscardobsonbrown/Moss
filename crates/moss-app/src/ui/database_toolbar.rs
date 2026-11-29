@@ -179,7 +179,11 @@ pub fn view(s: &State, t: Theme) -> El {
     let tabs_version = tabs_hasher.finish();
     let tabs = rune::memo("db-view-tabs", tabs_version, || {
         let mut tabs = row().gap(4.).center_y().min_w(0.);
-        tabs = if stacked { tabs.w_full() } else { tabs.grow(1.) };
+        tabs = if stacked {
+            tabs.w_full()
+        } else {
+            tabs.grow(1.)
+        };
         for index in indices {
             let item = &db.views[index];
             let active = index == tab.view;

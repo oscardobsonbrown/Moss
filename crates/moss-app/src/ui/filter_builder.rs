@@ -59,12 +59,7 @@ fn hash_json(v: &serde_json::Value, h: &mut impl Hasher) {
     }
 }
 
-fn hash_condition(
-    cond: &FilterConditionDraft,
-    fields_fp: u64,
-    t: Theme,
-    h: &mut impl Hasher,
-) {
+fn hash_condition(cond: &FilterConditionDraft, fields_fp: u64, t: Theme, h: &mut impl Hasher) {
     cond.id.hash(h);
     cond.field_key.hash(h);
     cond.field_name.hash(h);
@@ -208,7 +203,10 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
     let fields_fp = builder.draft_rev;
 
     let (heading_str, widget_scope): (std::borrow::Cow<'_, str>, bool) = match &builder.target {
-        FilterTarget::View { .. } => (std::borrow::Cow::Borrowed("In this view, show records"), false),
+        FilterTarget::View { .. } => (
+            std::borrow::Cow::Borrowed("In this view, show records"),
+            false,
+        ),
         FilterTarget::DashboardGlobal { .. } => (
             std::borrow::Cow::Borrowed("In this dashboard, show records"),
             false,
@@ -222,7 +220,10 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                 .and_then(|v| v.as_ref().ok())
                 .map(|d| d.view.name.as_str())
                 .unwrap_or("Widget");
-            (std::borrow::Cow::Owned(format!("In \"{title}\", show records")), true)
+            (
+                std::borrow::Cow::Owned(format!("In \"{title}\", show records")),
+                true,
+            )
         }
     };
 
@@ -249,16 +250,12 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
         let mut content = col().w_full().gap(10.);
 
         // Subtle header row
-        let mut header = row()
-            .w_full()
-            .center_y()
-            .gap(8.)
-            .child(
-                rune::text(heading_str.as_ref())
-                    .font(TextStyle::new(13., 500.).family(Family::Sans))
-                    .color(t.muted)
-                    .grow(1.),
-            );
+        let mut header = row().w_full().center_y().gap(8.).child(
+            rune::text(heading_str.as_ref())
+                .font(TextStyle::new(13., 500.).family(Family::Sans))
+                .color(t.muted)
+                .grow(1.),
+        );
         if widget_scope {
             header = header.child(
                 row()
@@ -288,15 +285,11 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
         // Conditions list or calm empty state
         if builder.root.items.is_empty() {
             content = content.child(
-                row()
-                    .key("filter-empty-state")
-                    .w_full()
-                    .py(6.)
-                    .child(
-                        rune::text("No filter conditions are applied.")
-                            .font(TextStyle::new(13., 400.).family(Family::Sans))
-                            .color(t.muted),
-                    ),
+                row().key("filter-empty-state").w_full().py(6.).child(
+                    rune::text("No filter conditions are applied.")
+                        .font(TextStyle::new(13., 400.).family(Family::Sans))
+                        .color(t.muted),
+                ),
             );
         } else {
             content = content.child(
@@ -412,7 +405,11 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
         .fill(t.menu)
         .radius(10.)
         .border(1., t.line)
-        .shadow(4., 18., Color::BLACK.alpha(if t.dark { 0.36 } else { 0.14 }))
+        .shadow(
+            4.,
+            18.,
+            Color::BLACK.alpha(if t.dark { 0.36 } else { 0.14 }),
+        )
         .role("dialog")
         .label("Filter conditions")
         .focus_group()
@@ -448,13 +445,7 @@ fn render_group(
                 render_nested_group(sub, depth + 1, fields, fields_fp, t)
             }
         };
-        list = list.child(
-            row()
-                .w_full()
-                .gap(8.)
-                .child(conj_slot)
-                .child(body),
-        );
+        list = list.child(row().w_full().gap(8.).child(conj_slot).child(body));
     }
     list
 }
@@ -567,17 +558,11 @@ fn render_nested_group(
 fn conjunction_cell(group_id: &str, conjunction: Conjunction, index: usize, t: Theme) -> El {
     let surface = if t.dark { t.bg } else { Color::WHITE };
     match index {
-        0 => row()
-            .w(60.)
-            .min_w(60.)
-            .h(32.)
-            .px(4.)
-            .center_y()
-            .child(
-                rune::text("Where")
-                    .font(TextStyle::new(13., 400.).family(Family::Sans))
-                    .color(t.text),
-            ),
+        0 => row().w(60.).min_w(60.).h(32.).px(4.).center_y().child(
+            rune::text("Where")
+                .font(TextStyle::new(13., 400.).family(Family::Sans))
+                .color(t.text),
+        ),
         1 => {
             let gid = group_id.to_owned();
             row()
@@ -614,17 +599,11 @@ fn conjunction_cell(group_id: &str, conjunction: Conjunction, index: usize, t: T
                     tx.instant();
                 })
         }
-        _ => row()
-            .w(60.)
-            .min_w(60.)
-            .h(32.)
-            .px(8.)
-            .center_y()
-            .child(
-                rune::text(conjunction.label())
-                    .font(TextStyle::new(13., 400.).family(Family::Sans))
-                    .color(t.muted),
-            ),
+        _ => row().w(60.).min_w(60.).h(32.).px(8.).center_y().child(
+            rune::text(conjunction.label())
+                .font(TextStyle::new(13., 400.).family(Family::Sans))
+                .color(t.muted),
+        ),
     }
 }
 
@@ -876,38 +855,32 @@ fn render_value_segment(cond: &FilterConditionDraft, fields: &[FilterField], t: 
             let cid_edit = cid.clone();
             let cid_change = cid.clone();
             let cid_submit = cid;
-            row()
-                .grow(1.)
-                .min_w(100.)
-                .h(30.)
-                .px(8.)
-                .center_y()
-                .child(
-                    super::inputs::text(
-                        &cond.text_input,
-                        TextStyle::new(13., 400.).family(Family::Sans),
-                        t,
-                    )
-                    .key(format!("filter-val-{}", cond.id))
-                    .w_full()
-                    .placeholder(placeholder, t.input_hint)
-                    .on_edit(move |s: &mut State| {
-                        s.filter_builder
-                            .as_mut()
-                            .unwrap()
-                            .find_condition_mut(&cid_edit)
-                            .map(|c| &mut c.text_input)
-                            .unwrap()
-                    })
-                    .on_input_change(move |s: &mut State, tx| {
-                        s.filter_builder_commit_text(&cid_change, false);
-                        tx.instant();
-                    })
-                    .on_submit(move |s: &mut State, tx| {
-                        s.filter_builder_commit_text(&cid_submit, true);
-                        tx.instant();
-                    }),
+            row().grow(1.).min_w(100.).h(30.).px(8.).center_y().child(
+                super::inputs::text(
+                    &cond.text_input,
+                    TextStyle::new(13., 400.).family(Family::Sans),
+                    t,
                 )
+                .key(format!("filter-val-{}", cond.id))
+                .w_full()
+                .placeholder(placeholder, t.input_hint)
+                .on_edit(move |s: &mut State| {
+                    s.filter_builder
+                        .as_mut()
+                        .unwrap()
+                        .find_condition_mut(&cid_edit)
+                        .map(|c| &mut c.text_input)
+                        .unwrap()
+                })
+                .on_input_change(move |s: &mut State, tx| {
+                    s.filter_builder_commit_text(&cid_change, false);
+                    tx.instant();
+                })
+                .on_submit(move |s: &mut State, tx| {
+                    s.filter_builder_commit_text(&cid_submit, true);
+                    tx.instant();
+                }),
+            )
         }
     }
 }
@@ -971,205 +944,219 @@ pub fn picker_popup(s: &State, t: Theme) -> Option<El> {
         }
     };
 
-    let body = rune::memo("filter-builder-picker-body", picker_ver, || {
-        match picker {
-            OpenPicker::Conjunction(gid) => {
-                let current = find_group_ref(&builder.root, gid)
-                    .map(|g| g.conjunction)
-                    .unwrap_or(Conjunction::All);
-                let mut list = col().w_full().gap(2.);
-                for (conj, title, desc) in [
-                    (Conjunction::All, "And", "All conditions match"),
-                    (Conjunction::Any, "Or", "Any condition matches"),
-                ] {
-                    let active = current == conj;
-                    let g = gid.clone();
-                    list = list.child(
-                        row()
-                            .key(format!("filter-pick-conj-{gid}-{}", conj.label()))
-                            .w_full()
-                            .px(8.)
-                            .py(6.)
-                            .gap(6.)
-                            .center_y()
-                            .radius(5.)
-                            .fill(if active { t.selected } else { Color::TRANSPARENT })
-                            .hover(t.hover)
-                            .role("menuitemradio")
-                            .checked(active)
-                            .label(title)
-                            .focusable(true)
-                            .child(
-                                col()
-                                    .grow(1.)
-                                    .gap(1.)
-                                    .child(
-                                        rune::text(title)
-                                            .font(TextStyle::new(13., 500.).family(Family::Sans))
-                                            .color(t.text),
-                                    )
-                                    .child(
-                                        rune::text(desc)
-                                            .font(TextStyle::new(11.5, 400.).family(Family::Sans))
-                                            .color(t.muted),
-                                    ),
-                            )
-                            .children(active.then(|| rune::icon(&CHECK, 13.).color(t.blue)))
-                            .on_press_tx(move |s: &mut State, tx| {
-                                s.filter_builder_set_conjunction(&g, conj);
-                                tx.instant();
-                            }),
-                    );
-                }
-                list
+    let body = rune::memo("filter-builder-picker-body", picker_ver, || match picker {
+        OpenPicker::Conjunction(gid) => {
+            let current = find_group_ref(&builder.root, gid)
+                .map(|g| g.conjunction)
+                .unwrap_or(Conjunction::All);
+            let mut list = col().w_full().gap(2.);
+            for (conj, title, desc) in [
+                (Conjunction::All, "And", "All conditions match"),
+                (Conjunction::Any, "Or", "Any condition matches"),
+            ] {
+                let active = current == conj;
+                let g = gid.clone();
+                list = list.child(
+                    row()
+                        .key(format!("filter-pick-conj-{gid}-{}", conj.label()))
+                        .w_full()
+                        .px(8.)
+                        .py(6.)
+                        .gap(6.)
+                        .center_y()
+                        .radius(5.)
+                        .fill(if active {
+                            t.selected
+                        } else {
+                            Color::TRANSPARENT
+                        })
+                        .hover(t.hover)
+                        .role("menuitemradio")
+                        .checked(active)
+                        .label(title)
+                        .focusable(true)
+                        .child(
+                            col()
+                                .grow(1.)
+                                .gap(1.)
+                                .child(
+                                    rune::text(title)
+                                        .font(TextStyle::new(13., 500.).family(Family::Sans))
+                                        .color(t.text),
+                                )
+                                .child(
+                                    rune::text(desc)
+                                        .font(TextStyle::new(11.5, 400.).family(Family::Sans))
+                                        .color(t.muted),
+                                ),
+                        )
+                        .children(active.then(|| rune::icon(&CHECK, 13.).color(t.blue)))
+                        .on_press_tx(move |s: &mut State, tx| {
+                            s.filter_builder_set_conjunction(&g, conj);
+                            tx.instant();
+                        }),
+                );
             }
-            OpenPicker::Field(cid) => {
-                let fields = &builder.fields;
-                let current_key = find_condition_ref(&builder.root, cid)
-                    .map(|c| c.field_key.as_str())
-                    .unwrap_or("");
-                let mut list = col().w_full().gap(2.);
-                for field in fields.iter() {
-                    let active = field.key == current_key;
+            list
+        }
+        OpenPicker::Field(cid) => {
+            let fields = &builder.fields;
+            let current_key = find_condition_ref(&builder.root, cid)
+                .map(|c| c.field_key.as_str())
+                .unwrap_or("");
+            let mut list = col().w_full().gap(2.);
+            for field in fields.iter() {
+                let active = field.key == current_key;
+                let c_id = cid.clone();
+                let f_key = field.key.clone();
+                list = list.child(
+                    row()
+                        .key(format!("filter-pick-field-{cid}-{}", field.key))
+                        .w_full()
+                        .h(30.)
+                        .px(8.)
+                        .gap(7.)
+                        .center_y()
+                        .radius(5.)
+                        .fill(if active {
+                            t.selected
+                        } else {
+                            Color::TRANSPARENT
+                        })
+                        .hover(t.hover)
+                        .role("menuitemradio")
+                        .checked(active)
+                        .label(&field.name)
+                        .focusable(true)
+                        .child(super::property_icons::view(field.kind, t.muted))
+                        .child(
+                            rune::text(&field.name)
+                                .font(TextStyle::new(13., 400.).family(Family::Sans))
+                                .color(t.text)
+                                .truncate()
+                                .min_w(0.)
+                                .grow(1.),
+                        )
+                        .children(field.coverage.map(|n| {
+                            rune::text(format!("{n}"))
+                                .font(TextStyle::new(11., 500.).family(Family::Sans))
+                                .color(t.muted)
+                        }))
+                        .children(active.then(|| rune::icon(&CHECK, 13.).color(t.blue)))
+                        .on_press_tx(move |s: &mut State, tx| {
+                            s.filter_builder_set_field(&c_id, &f_key);
+                            tx.instant();
+                        }),
+                );
+            }
+            list
+        }
+        OpenPicker::Operator(cid) => {
+            let cond = find_condition_ref(&builder.root, cid).expect("checked above");
+            let mut list = col().w_full().gap(2.);
+            for (op, label_str) in operators_for_kind(cond.field_kind) {
+                let active = cond.op == op;
+                let c_id = cid.clone();
+                list = list.child(
+                    row()
+                        .key(format!("filter-pick-op-{cid}-{op:?}"))
+                        .w_full()
+                        .h(28.)
+                        .px(8.)
+                        .gap(6.)
+                        .center_y()
+                        .radius(5.)
+                        .fill(if active {
+                            t.selected
+                        } else {
+                            Color::TRANSPARENT
+                        })
+                        .hover(t.hover)
+                        .role("menuitemradio")
+                        .checked(active)
+                        .label(label_str)
+                        .focusable(true)
+                        .child(
+                            rune::text(label_str)
+                                .font(TextStyle::new(13., 400.).family(Family::Sans))
+                                .color(t.text)
+                                .grow(1.),
+                        )
+                        .children(active.then(|| rune::icon(&CHECK, 13.).color(t.blue)))
+                        .on_press_tx(move |s: &mut State, tx| {
+                            s.filter_builder_set_op(&c_id, op);
+                            tx.instant();
+                        }),
+                );
+            }
+            list
+        }
+        OpenPicker::Value(cid) => {
+            let fields = &builder.fields;
+            let cond = find_condition_ref(&builder.root, cid).expect("checked above");
+            let selected = selected_option_values(&cond.value);
+            let options = fields
+                .iter()
+                .find(|f| f.key == cond.field_key)
+                .map(|f| f.options.as_slice())
+                .unwrap_or(&[]);
+            let mut list = col().w_full().gap(2.);
+            if options.is_empty() {
+                list = list.child(
+                    row().px(8.).py(6.).child(
+                        rune::text("No options defined")
+                            .font(TextStyle::new(12.5, 400.).family(Family::Sans))
+                            .color(t.muted),
+                    ),
+                );
+            } else {
+                for (idx, (opt_name, color_name)) in options.iter().enumerate() {
+                    let active = selected.iter().any(|s| s == opt_name);
+                    let pill_fill = super::property_value::option_tag_fill(color_name, t.dark);
                     let c_id = cid.clone();
-                    let f_key = field.key.clone();
+                    let pick = opt_name.clone();
                     list = list.child(
                         row()
-                            .key(format!("filter-pick-field-{cid}-{}", field.key))
+                            .key(format!("filter-pick-val-{cid}-{idx}"))
                             .w_full()
                             .h(30.)
                             .px(8.)
-                            .gap(7.)
+                            .gap(8.)
                             .center_y()
                             .radius(5.)
-                            .fill(if active { t.selected } else { Color::TRANSPARENT })
+                            .fill(if active {
+                                t.selected
+                            } else {
+                                Color::TRANSPARENT
+                            })
                             .hover(t.hover)
-                            .role("menuitemradio")
+                            .role("menuitemcheckbox")
                             .checked(active)
-                            .label(&field.name)
+                            .label(opt_name)
                             .focusable(true)
-                            .child(super::property_icons::view(field.kind, t.muted))
                             .child(
-                                rune::text(&field.name)
-                                    .font(TextStyle::new(13., 400.).family(Family::Sans))
-                                    .color(t.text)
-                                    .truncate()
-                                    .min_w(0.)
-                                    .grow(1.),
+                                row()
+                                    .h(22.)
+                                    .px(8.)
+                                    .center_y()
+                                    .radius(999.)
+                                    .fill(pill_fill)
+                                    .child(
+                                        rune::text(opt_name)
+                                            .font(TextStyle::new(12., 500.).family(Family::Sans))
+                                            .color(t.text),
+                                    ),
                             )
-                            .children(field.coverage.map(|n| {
-                                rune::text(format!("{n}"))
-                                    .font(TextStyle::new(11., 500.).family(Family::Sans))
-                                    .color(t.muted)
-                            }))
+                            .child(el().grow(1.))
                             .children(active.then(|| rune::icon(&CHECK, 13.).color(t.blue)))
                             .on_press_tx(move |s: &mut State, tx| {
-                                s.filter_builder_set_field(&c_id, &f_key);
+                                s.filter_builder_toggle_option(&c_id, &pick);
                                 tx.instant();
                             }),
                     );
                 }
-                list
             }
-            OpenPicker::Operator(cid) => {
-                let cond = find_condition_ref(&builder.root, cid).expect("checked above");
-                let mut list = col().w_full().gap(2.);
-                for (op, label_str) in operators_for_kind(cond.field_kind) {
-                    let active = cond.op == op;
-                    let c_id = cid.clone();
-                    list = list.child(
-                        row()
-                            .key(format!("filter-pick-op-{cid}-{op:?}"))
-                            .w_full()
-                            .h(28.)
-                            .px(8.)
-                            .gap(6.)
-                            .center_y()
-                            .radius(5.)
-                            .fill(if active { t.selected } else { Color::TRANSPARENT })
-                            .hover(t.hover)
-                            .role("menuitemradio")
-                            .checked(active)
-                            .label(label_str)
-                            .focusable(true)
-                            .child(
-                                rune::text(label_str)
-                                    .font(TextStyle::new(13., 400.).family(Family::Sans))
-                                    .color(t.text)
-                                    .grow(1.),
-                            )
-                            .children(active.then(|| rune::icon(&CHECK, 13.).color(t.blue)))
-                            .on_press_tx(move |s: &mut State, tx| {
-                                s.filter_builder_set_op(&c_id, op);
-                                tx.instant();
-                            }),
-                    );
-                }
-                list
-            }
-            OpenPicker::Value(cid) => {
-                let fields = &builder.fields;
-                let cond = find_condition_ref(&builder.root, cid).expect("checked above");
-                let selected = selected_option_values(&cond.value);
-                let options = fields
-                    .iter()
-                    .find(|f| f.key == cond.field_key)
-                    .map(|f| f.options.as_slice())
-                    .unwrap_or(&[]);
-                let mut list = col().w_full().gap(2.);
-                if options.is_empty() {
-                    list = list.child(
-                        row().px(8.).py(6.).child(
-                            rune::text("No options defined")
-                                .font(TextStyle::new(12.5, 400.).family(Family::Sans))
-                                .color(t.muted),
-                        ),
-                    );
-                } else {
-                    for (idx, (opt_name, color_name)) in options.iter().enumerate() {
-                        let active = selected.iter().any(|s| s == opt_name);
-                        let pill_fill = super::property_value::option_tag_fill(color_name, t.dark);
-                        let c_id = cid.clone();
-                        let pick = opt_name.clone();
-                        list = list.child(
-                            row()
-                                .key(format!("filter-pick-val-{cid}-{idx}"))
-                                .w_full()
-                                .h(30.)
-                                .px(8.)
-                                .gap(8.)
-                                .center_y()
-                                .radius(5.)
-                                .fill(if active { t.selected } else { Color::TRANSPARENT })
-                                .hover(t.hover)
-                                .role("menuitemcheckbox")
-                                .checked(active)
-                                .label(opt_name)
-                                .focusable(true)
-                                .child(
-                                    row()
-                                        .h(22.)
-                                        .px(8.)
-                                        .center_y()
-                                        .radius(999.)
-                                        .fill(pill_fill)
-                                        .child(
-                                            rune::text(opt_name)
-                                                .font(TextStyle::new(12., 500.).family(Family::Sans))
-                                                .color(t.text),
-                                        ),
-                                )
-                                .child(el().grow(1.))
-                                .children(active.then(|| rune::icon(&CHECK, 13.).color(t.blue)))
-                                .on_press_tx(move |s: &mut State, tx| {
-                                    s.filter_builder_toggle_option(&c_id, &pick);
-                                    tx.instant();
-                                }),
-                        );
-                    }
-                }
-                list
-            }
+            list
         }
     });
 
@@ -1181,7 +1168,11 @@ pub fn picker_popup(s: &State, t: Theme) -> Option<El> {
         .fill(t.menu)
         .radius(8.)
         .border(1., t.line)
-        .shadow(4., 14., Color::BLACK.alpha(if t.dark { 0.42 } else { 0.16 }))
+        .shadow(
+            4.,
+            14.,
+            Color::BLACK.alpha(if t.dark { 0.42 } else { 0.16 }),
+        )
         .scroll(ScrollSpec {
             stick_bottom: false,
         })

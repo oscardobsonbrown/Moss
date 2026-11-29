@@ -142,17 +142,13 @@ pub(crate) fn render(
     };
     let hole_max_w = (r_in * 1.75).max(36.);
 
-    let mut center_col = col()
-        .items_center()
-        .gap(1.)
-        .max_w(hole_max_w)
-        .child(
-            text(total_compact)
-                .font(metric_style(total_font_size, 600., t).features("'tnum' 1"))
-                .color(t.text)
-                .max_w(hole_max_w)
-                .truncate(),
-        );
+    let mut center_col = col().items_center().gap(1.).max_w(hole_max_w).child(
+        text(total_compact)
+            .font(metric_style(total_font_size, 600., t).features("'tnum' 1"))
+            .color(t.text)
+            .max_w(hole_max_w)
+            .truncate(),
+    );
     if ring_size >= 84. {
         center_col = center_col.child(
             text("Total")

@@ -166,7 +166,12 @@ impl Store {
                     && c.data_version == dv
                 {
                     let func = f.take().unwrap();
-                    return Some(func(&c.db, c.page_exists, c.page_deleted, c.page_is_database));
+                    return Some(func(
+                        &c.db,
+                        c.page_exists,
+                        c.page_deleted,
+                        c.page_is_database,
+                    ));
                 }
             }
             None
@@ -747,7 +752,11 @@ impl Store {
                 if unchanged {
                     continue;
                 }
-                crate::properties::validate_relation_target(&tx, &page.workspace_id, &property.config)?;
+                crate::properties::validate_relation_target(
+                    &tx,
+                    &page.workspace_id,
+                    &property.config,
+                )?;
             }
             crate::advanced_properties::graph(&tx, &page.workspace_id, &updated, None)?;
             let mut after = String::new();

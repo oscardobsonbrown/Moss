@@ -3,15 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt::Write as _;
 
-const POW10_F64: [f64; 7] = [
-    1.0,
-    10.0,
-    100.0,
-    1_000.0,
-    10_000.0,
-    100_000.0,
-    1_000_000.0,
-];
+const POW10_F64: [f64; 7] = [1.0, 10.0, 100.0, 1_000.0, 10_000.0, 100_000.0, 1_000_000.0];
 const POW10_U64: [u64; 7] = [1, 10, 100, 1_000, 10_000, 100_000, 1_000_000];
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -245,7 +237,15 @@ fn format_fixed(
             }
         }
     }
-    format_fixed_fallback(abs, decimals, neg, prefix, suffix, commas, trim_trailing_zeros)
+    format_fixed_fallback(
+        abs,
+        decimals,
+        neg,
+        prefix,
+        suffix,
+        commas,
+        trim_trailing_zeros,
+    )
 }
 
 struct StackFmt {

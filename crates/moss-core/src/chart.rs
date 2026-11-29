@@ -205,8 +205,7 @@ impl GroupMap {
                         "(Empty)".into()
                     }
                 }),
-                series: if config.kind != ChartType::Number && config.series_property_id.is_some()
-                {
+                series: if config.kind != ChartType::Number && config.series_property_id.is_some() {
                     Some(series.unwrap_or_else(|| "(Empty)".into()))
                 } else {
                     series
@@ -433,9 +432,7 @@ fn visit_json_categories(
         return emit(None);
     }
     if prop.kind == PropertyKind::MultiSelect {
-        if let Some(had_any) =
-            try_scan_simple_json_string_array(bytes, |item| emit(Some(item)))?
-        {
+        if let Some(had_any) = try_scan_simple_json_string_array(bytes, |item| emit(Some(item)))? {
             if !had_any {
                 emit(None)?;
             }
@@ -900,16 +897,26 @@ impl Store {
                     })?;
                 }
                 (None, Some(series_prop)) => {
-                    visit_json_categories(row, series_raw, series_prop, config.date_bucket, |sk| {
-                        groups.add(None, sk, row, numeric_val)
-                    })?;
+                    visit_json_categories(
+                        row,
+                        series_raw,
+                        series_prop,
+                        config.date_bucket,
+                        |sk| groups.add(None, sk, row, numeric_val),
+                    )?;
                 }
                 (Some(axis_prop), Some(series_prop)) => {
                     series_buf.clear();
-                    visit_json_categories(row, series_raw, series_prop, config.date_bucket, |sk| {
-                        series_buf.push(sk.map(str::to_owned));
-                        Ok(())
-                    })?;
+                    visit_json_categories(
+                        row,
+                        series_raw,
+                        series_prop,
+                        config.date_bucket,
+                        |sk| {
+                            series_buf.push(sk.map(str::to_owned));
+                            Ok(())
+                        },
+                    )?;
                     visit_json_categories(row, axis_raw, axis_prop, config.date_bucket, |ak| {
                         for sk in &series_buf {
                             groups.add(ak, sk.as_deref(), row, numeric_val)?;

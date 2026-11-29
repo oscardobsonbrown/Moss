@@ -381,8 +381,10 @@ where
     F: Fn(&mut State, &'static str) + Clone + 'static,
 {
     let sample = chrono::NaiveDate::from_ymd_opt(2026, 11, 12).unwrap();
-    col().w_full().gap(2.).children(
-        moss_core::DATE_FORMATS.into_iter().map(move |(id, name)| {
+    col()
+        .w_full()
+        .gap(2.)
+        .children(moss_core::DATE_FORMATS.into_iter().map(move |(id, name)| {
             let selected = active_format == id;
             let preview = if id == "relative" {
                 "Today".to_owned()
@@ -415,8 +417,7 @@ where
                     on_pick(s, id);
                     tx.instant();
                 })
-        }),
-    )
+        }))
 }
 fn relation_items(s: &State, prop: &Property, value: &Value) -> Vec<(Option<String>, String)> {
     let values: Vec<&Value> = match value {

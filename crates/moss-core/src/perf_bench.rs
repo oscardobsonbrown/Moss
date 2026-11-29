@@ -24,7 +24,15 @@ fn bench_median(iters: usize, mut f: impl FnMut()) -> Duration {
 
 fn seed_large_finance_db(
     rows: usize,
-) -> (Store, crate::Database, String, String, String, String, String) {
+) -> (
+    Store,
+    crate::Database,
+    String,
+    String,
+    String,
+    String,
+    String,
+) {
     let mut store = Store::in_memory().unwrap();
     let ws = store.create_workspace("Bench", "").unwrap();
     let def = crate::Database {
@@ -49,17 +57,57 @@ fn seed_large_finance_db(
         .create_database_page(&ws.id, None, "Accounts", "", def)
         .unwrap();
     let db = store.get_database_by_page(&page.id).unwrap().unwrap();
-    let db = store.add_property(&db.id, "Class", PropertyKind::Select).unwrap();
-    let db = store.add_property(&db.id, "Tags", PropertyKind::MultiSelect).unwrap();
-    let db = store.add_property(&db.id, "Balance", PropertyKind::Number).unwrap();
-    let db = store.add_property(&db.id, "Date", PropertyKind::Date).unwrap();
-    let db = store.add_property(&db.id, "Active", PropertyKind::Checkbox).unwrap();
+    let db = store
+        .add_property(&db.id, "Class", PropertyKind::Select)
+        .unwrap();
+    let db = store
+        .add_property(&db.id, "Tags", PropertyKind::MultiSelect)
+        .unwrap();
+    let db = store
+        .add_property(&db.id, "Balance", PropertyKind::Number)
+        .unwrap();
+    let db = store
+        .add_property(&db.id, "Date", PropertyKind::Date)
+        .unwrap();
+    let db = store
+        .add_property(&db.id, "Active", PropertyKind::Checkbox)
+        .unwrap();
 
-    let class_id = db.properties.iter().find(|p| p.name == "Class").unwrap().id.clone();
-    let tags_id = db.properties.iter().find(|p| p.name == "Tags").unwrap().id.clone();
-    let bal_id = db.properties.iter().find(|p| p.name == "Balance").unwrap().id.clone();
-    let date_id = db.properties.iter().find(|p| p.name == "Date").unwrap().id.clone();
-    let active_id = db.properties.iter().find(|p| p.name == "Active").unwrap().id.clone();
+    let class_id = db
+        .properties
+        .iter()
+        .find(|p| p.name == "Class")
+        .unwrap()
+        .id
+        .clone();
+    let tags_id = db
+        .properties
+        .iter()
+        .find(|p| p.name == "Tags")
+        .unwrap()
+        .id
+        .clone();
+    let bal_id = db
+        .properties
+        .iter()
+        .find(|p| p.name == "Balance")
+        .unwrap()
+        .id
+        .clone();
+    let date_id = db
+        .properties
+        .iter()
+        .find(|p| p.name == "Date")
+        .unwrap()
+        .id
+        .clone();
+    let active_id = db
+        .properties
+        .iter()
+        .find(|p| p.name == "Active")
+        .unwrap()
+        .id
+        .clone();
 
     let classes = ["Asset", "Liability", "Cash", "Property", "Investment"];
     let tag_sets: [&[&str]; 6] = [
@@ -223,7 +271,12 @@ fn bench_moss_core_features() {
     });
 
     // 6. Number formatting batch (10,000 values across Currency/Percent/Plain)
-    let mut prop_cur = db.properties.iter().find(|p| p.id == bal_id).unwrap().clone();
+    let mut prop_cur = db
+        .properties
+        .iter()
+        .find(|p| p.id == bal_id)
+        .unwrap()
+        .clone();
     prop_cur.config = json!({ "number_format": NumberFormat::Currency, "currency_symbol": "$" });
     let mut prop_pct = prop_cur.clone();
     prop_pct.config = json!({ "number_format": NumberFormat::Percent });
@@ -251,11 +304,32 @@ fn bench_moss_core_features() {
     });
 
     println!("=== MOSS-CORE BENCHMARKS (median) ===");
-    println!("core_multiselect_nested_filter : {:>8.2} us", d_nested.as_secs_f64() * 1e6);
-    println!("core_select_date_num_filter    : {:>8.2} us", d_select.as_secs_f64() * 1e6);
-    println!("core_chart_multiselect_sum     : {:>8.2} us", d_chart_tags.as_secs_f64() * 1e6);
-    println!("core_chart_date_line_sum       : {:>8.2} us", d_chart_date.as_secs_f64() * 1e6);
-    println!("core_dashboard_filter_resolve  : {:>8.2} us (1000x)", d_dash_resolve.as_secs_f64() * 1e6);
-    println!("core_number_format_10k         : {:>8.2} us (10000x)", d_num_fmt.as_secs_f64() * 1e6);
-    println!("core_finance_suite_creation    : {:>8.2} ms", d_finance_seed.as_secs_f64() * 1e3);
+    println!(
+        "core_multiselect_nested_filter : {:>8.2} us",
+        d_nested.as_secs_f64() * 1e6
+    );
+    println!(
+        "core_select_date_num_filter    : {:>8.2} us",
+        d_select.as_secs_f64() * 1e6
+    );
+    println!(
+        "core_chart_multiselect_sum     : {:>8.2} us",
+        d_chart_tags.as_secs_f64() * 1e6
+    );
+    println!(
+        "core_chart_date_line_sum       : {:>8.2} us",
+        d_chart_date.as_secs_f64() * 1e6
+    );
+    println!(
+        "core_dashboard_filter_resolve  : {:>8.2} us (1000x)",
+        d_dash_resolve.as_secs_f64() * 1e6
+    );
+    println!(
+        "core_number_format_10k         : {:>8.2} us (10000x)",
+        d_num_fmt.as_secs_f64() * 1e6
+    );
+    println!(
+        "core_finance_suite_creation    : {:>8.2} ms",
+        d_finance_seed.as_secs_f64() * 1e3
+    );
 }

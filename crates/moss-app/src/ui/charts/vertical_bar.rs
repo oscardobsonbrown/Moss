@@ -132,19 +132,8 @@ fn is_negative_series_name(name: &str) -> bool {
 
 fn is_positive_series_name(name: &str) -> bool {
     const NAMES: &[&str] = &[
-        "income",
-        "incomes",
-        "asset",
-        "assets",
-        "inflow",
-        "inflows",
-        "revenue",
-        "revenues",
-        "profit",
-        "profits",
-        "savings",
-        "gain",
-        "gains",
+        "income", "incomes", "asset", "assets", "inflow", "inflows", "revenue", "revenues",
+        "profit", "profits", "savings", "gain", "gains",
     ];
     let trimmed = name.trim();
     NAMES.iter().any(|n| trimmed.eq_ignore_ascii_case(n))
@@ -156,9 +145,10 @@ fn resolve_series_colors(
     has_pos: &[bool],
     t: Theme,
 ) -> Vec<Color> {
-    let any_neg_series = series.iter().enumerate().any(|(i, s)| {
-        s.is_some_and(is_negative_series_name) || (has_neg[i] && !has_pos[i])
-    });
+    let any_neg_series = series
+        .iter()
+        .enumerate()
+        .any(|(i, s)| s.is_some_and(is_negative_series_name) || (has_neg[i] && !has_pos[i]));
 
     series
         .iter()
@@ -200,8 +190,9 @@ pub(crate) fn render(
 
     // Collect distinct categories and series in stable first-appearance order, recording indices.
     let mut categories: Vec<&str> = Vec::new();
-    let mut cat_index_map: Option<std::collections::HashMap<&str, usize>> =
-        (data.points.len() > 16).then(|| std::collections::HashMap::with_capacity(data.points.len()));
+    let mut cat_index_map: Option<std::collections::HashMap<&str, usize>> = (data.points.len()
+        > 16)
+        .then(|| std::collections::HashMap::with_capacity(data.points.len()));
     let mut series: Vec<Option<&str>> = Vec::new();
     let mut series_has_neg: Vec<bool> = Vec::new();
     let mut series_has_pos: Vec<bool> = Vec::new();
@@ -259,17 +250,15 @@ pub(crate) fn render(
 
     let y_scale = compute_y_scale(data_min, data_max, has_finite, plot_h);
     let y_span = (y_scale.max - y_scale.min).max(1e-9);
-    let val_to_y = |v: f64| -> f32 {
-        (((y_scale.max - v) / y_span) as f32 * plot_h).clamp(0., plot_h)
-    };
+    let val_to_y =
+        |v: f64| -> f32 { (((y_scale.max - v) / y_span) as f32 * plot_h).clamp(0., plot_h) };
     let zero_y = val_to_y(0.0);
 
     let n_cats = categories.len().max(1);
     let n_series = series.len().max(1);
 
     let min_bar_gap = if n_series > 1 { 3. } else { 0. };
-    let min_cat_w =
-        n_series as f32 * 10. + (n_series.saturating_sub(1) as f32) * min_bar_gap + 10.;
+    let min_cat_w = n_series as f32 * 10. + (n_series.saturating_sub(1) as f32) * min_bar_gap + 10.;
     let content_w = plot_w.max(n_cats as f32 * min_cat_w);
     let cat_w = content_w / n_cats as f32;
     let slot_w = content_w / (n_cats * n_series) as f32;
@@ -283,11 +272,7 @@ pub(crate) fn render(
         0.
     };
     let cluster_w = n_series as f32 * bar_w + (n_series.saturating_sub(1) as f32) * bar_gap;
-    let bar_pitch = if n_series > 1 {
-        bar_w + bar_gap
-    } else {
-        cat_w
-    };
+    let bar_pitch = if n_series > 1 { bar_w + bar_gap } else { cat_w };
     let show_inline_labels = slot_w >= 54. && bar_pitch >= 44.;
     let hit_w = if n_series > 1 {
         (bar_w + 4.).min((bar_pitch - 1.).max(bar_w))
@@ -359,8 +344,8 @@ pub(crate) fn render(
 
             for (sub_i, &(point_index, p)) in cell_points.iter().enumerate() {
                 let bx = slot_x + sub_i as f32 * (sub_bar_w + 2.);
-                let hx = (bx - (sub_hit_w - sub_bar_w) * 0.5)
-                    .clamp(0., (content_w - sub_hit_w).max(0.));
+                let hx =
+                    (bx - (sub_hit_w - sub_bar_w) * 0.5).clamp(0., (content_w - sub_hit_w).max(0.));
                 let bar_offset_x = bx - hx;
 
                 let mut slot_el = el()
@@ -514,12 +499,7 @@ pub(crate) fn render(
 
     let mut root = col().key(root_key).w_full().grow(1.);
     if show_legend {
-        let mut legend = row()
-            .w_full()
-            .flex_wrap()
-            .gaps(4., 14.)
-            .center_y()
-            .mb(8.);
+        let mut legend = row().w_full().flex_wrap().gaps(4., 14.).center_y().mb(8.);
         for (s_idx, s_name) in series.iter().enumerate() {
             let label = s_name.unwrap_or("Other");
             legend = legend.child(
@@ -527,11 +507,7 @@ pub(crate) fn render(
                     .gap(6.)
                     .center_y()
                     .child(el().size(8., 8.).fill(series_colors[s_idx]).radius(2.5))
-                    .child(
-                        text(label)
-                            .font(metric_style(11.5, 500., t))
-                            .color(t.muted),
-                    ),
+                    .child(text(label).font(metric_style(11.5, 500., t)).color(t.muted)),
             );
         }
         root = root.child(legend);

@@ -126,8 +126,8 @@ impl Store {
             .find(|p| p.id == property_id && p.kind == PropertyKind::Button)
             .ok_or_else(|| invalid("Button property missing."))?
             .clone();
-        let cfg = ButtonConfig::read(&prop)
-            .ok_or_else(|| invalid("Button action is not configured."))?;
+        let cfg =
+            ButtonConfig::read(&prop).ok_or_else(|| invalid("Button action is not configured."))?;
         let record = self
             .get_record(record_id)?
             .filter(|r| r.database_id == database_id && r.deleted_at.is_none())
@@ -335,16 +335,25 @@ mod tests {
         s.create_database_page(&w.id, None, "Accounts", "", acct_db)
             .unwrap();
         let rec = s
-            .create_record(&acct_db_id, "Checking", &BTreeMap::from([(bal_id, json!(14250.0))]))
+            .create_record(
+                &acct_db_id,
+                "Checking",
+                &BTreeMap::from([(bal_id, json!(14250.0))]),
+            )
             .unwrap();
 
-        let out = s.execute_button(&acct_db_id, &rec.id, &snap_btn_id).unwrap();
+        let out = s
+            .execute_button(&acct_db_id, &rec.id, &snap_btn_id)
+            .unwrap();
         assert!(matches!(out, ButtonOutcome::CreatedRecord { .. }));
-        let snaps = s.query_records(&snap_db_id, &RecordQuery::default()).unwrap();
+        let snaps = s
+            .query_records(&snap_db_id, &RecordQuery::default())
+            .unwrap();
         assert_eq!(snaps.len(), 1);
         assert_eq!(snaps[0].values.get(&snap_bal_id), Some(&json!(14250.0)));
 
-        s.execute_button(&acct_db_id, &rec.id, &toggle_btn_id).unwrap();
+        s.execute_button(&acct_db_id, &rec.id, &toggle_btn_id)
+            .unwrap();
         let refreshed = s.get_record(&rec.id).unwrap().unwrap();
         assert_eq!(refreshed.values.get(&cleared_id), Some(&json!(true)));
     }

@@ -18,10 +18,10 @@ mod caret;
 mod chart_view;
 #[path = "../src/child_pages.rs"]
 mod child_pages;
-#[path = "../src/computed_refresh.rs"]
-mod computed_refresh;
 #[path = "../src/comments.rs"]
 mod comments;
+#[path = "../src/computed_refresh.rs"]
+mod computed_refresh;
 #[path = "../src/dashboard_view.rs"]
 mod dashboard_view;
 #[path = "../src/database_properties.rs"]
@@ -82,6 +82,8 @@ mod relation_titles;
 mod rich_text;
 #[path = "../src/settings.rs"]
 mod settings;
+#[path = "../src/shared_refresh.rs"]
+mod shared_refresh;
 #[path = "../src/sidebar_favorites.rs"]
 mod sidebar_favorites;
 #[path = "../src/sidebar_page_menu.rs"]
@@ -94,8 +96,6 @@ mod sidebar_section_menu;
 mod sidebar_sections;
 #[path = "../src/sidebar_tree.rs"]
 mod sidebar_tree;
-#[path = "../src/shared_refresh.rs"]
-mod shared_refresh;
 #[path = "../src/simple_table.rs"]
 mod simple_table;
 #[path = "../src/state.rs"]

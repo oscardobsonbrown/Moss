@@ -363,12 +363,8 @@ impl State {
                 self.tabs[self.active].database = Some(db);
                 let state = &mut self.database_views.dashboard;
                 state.error = None;
-                state.cached_config = Some((
-                    db_id.to_owned(),
-                    view_id.to_owned(),
-                    new_change_count,
-                    next,
-                ));
+                state.cached_config =
+                    Some((db_id.to_owned(), view_id.to_owned(), new_change_count, next));
                 if layout_only {
                     if let Some(snap) = &mut state.last_poll {
                         snap.change_count = new_change_count;
@@ -1323,8 +1319,7 @@ fn load_inner(
                 });
             }
             let map_base = (view.kind == ViewKind::Map).then(|| {
-                crate::map_view::MapViewport::from_config(&view.config)
-                    .with_config(&widget.layout)
+                crate::map_view::MapViewport::from_config(&view.config).with_config(&widget.layout)
             });
             let map = if view.kind == ViewKind::Map {
                 let place = widget
@@ -1388,8 +1383,11 @@ pub fn poll(s: &mut State, _time: f64, tx: &mut Tx) -> bool {
     let active_target = s.tabs.get(s.active).and_then(|tab| {
         let db = tab.database.as_ref()?;
         let view = db.views.get(tab.view)?;
-        (view.kind == ViewKind::Dashboard)
-            .then_some((db.id.as_str(), view.id.as_str(), &view.config))
+        (view.kind == ViewKind::Dashboard).then_some((
+            db.id.as_str(),
+            view.id.as_str(),
+            &view.config,
+        ))
     });
     let Some((db_id, view_id, view_config)) = active_target else {
         let state = &mut s.database_views.dashboard;
@@ -1521,12 +1519,14 @@ pub fn poll(s: &mut State, _time: f64, tx: &mut Tx) -> bool {
         }
     }
 
-    let cached_hit = state.cached_config.as_ref().and_then(
-        |(cached_db, cached_view, cached_cc, cached_cfg)| {
-            (*cached_cc == change_count && cached_db == db_id && cached_view == view_id)
-                .then(|| cached_cfg.clone())
-        },
-    );
+    let cached_hit =
+        state
+            .cached_config
+            .as_ref()
+            .and_then(|(cached_db, cached_view, cached_cc, cached_cfg)| {
+                (*cached_cc == change_count && cached_db == db_id && cached_view == view_id)
+                    .then(|| cached_cfg.clone())
+            });
     let config = if let Some(cfg) = cached_hit {
         cfg
     } else {
@@ -1596,10 +1596,7 @@ pub fn poll(s: &mut State, _time: f64, tx: &mut Tx) -> bool {
 
     let config_json = serde_json::to_string(&config).unwrap_or_default();
     let candidates_up_to_date = state.candidates_loaded_for.as_ref().is_some_and(|cf| {
-        cf.2 == change_count
-            && cf.0 == db_id
-            && cf.1 == view_id
-            && cf.3 == state.source_search
+        cf.2 == change_count && cf.0 == db_id && cf.1 == view_id && cf.3 == state.source_search
     });
     let needs_candidates = state.adding && !candidates_up_to_date;
     let base_key = format!(

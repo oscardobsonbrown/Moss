@@ -90,11 +90,5 @@ pub(crate) fn render(
         card = card.py(4.);
     }
 
-    point_hit(
-        card.child(value_el),
-        0,
-        "Total".into(),
-        interactive,
-        t,
-    )
+    point_hit(card.child(value_el), 0, "Total".into(), interactive, t)
 }

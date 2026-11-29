@@ -476,7 +476,11 @@ fn intuitive_dashboard_filter_auto_selects_toggles_and_shows_widget_badge() {
     s.dashboard_open_filter(None);
     assert!(s.database_views.dashboard.filtering);
     assert_eq!(
-        s.database_views.dashboard.filter_property.as_ref().map(|(n, _)| n.as_str()),
+        s.database_views
+            .dashboard
+            .filter_property
+            .as_ref()
+            .map(|(n, _)| n.as_str()),
         Some("Tags")
     );
 
@@ -531,7 +535,8 @@ fn intuitive_dashboard_filter_auto_selects_toggles_and_shows_widget_badge() {
     );
     rt.frame(0.);
     assert!(
-        rt.find(&format!("dashboard-widget-filter-badge-{widget_id}")).is_some(),
+        rt.find(&format!("dashboard-widget-filter-badge-{widget_id}"))
+            .is_some(),
         "expected per-widget active filter badge on card header"
     );
     click(
@@ -549,8 +554,7 @@ fn intuitive_dashboard_filter_auto_selects_toggles_and_shows_widget_badge() {
 
 #[test]
 fn dashboard_expands_past_viewport_and_scrolls_inside_db_body() {
-    let path =
-        std::env::temp_dir().join(format!("moss-dashboard-scroll-{}", moss_core::new_id()));
+    let path = std::env::temp_dir().join(format!("moss-dashboard-scroll-{}", moss_core::new_id()));
     let mut s = State::open(path.clone(), None).unwrap();
     s.new_page(true, None);
     let db = s.tab().unwrap().database.clone().unwrap();

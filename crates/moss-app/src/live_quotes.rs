@@ -759,7 +759,9 @@ mod tests {
 
         assert_eq!(parse_yahoo_chart_price(b"{not json}"), None);
         assert_eq!(
-            parse_yahoo_chart_price(br#"{"chart":{"result":[{"meta":{"regularMarketPrice":0.0}}]}}"#),
+            parse_yahoo_chart_price(
+                br#"{"chart":{"result":[{"meta":{"regularMarketPrice":0.0}}]}}"#
+            ),
             None
         );
         assert_eq!(
@@ -771,7 +773,9 @@ mod tests {
             None
         );
         assert_eq!(
-            parse_yahoo_chart_price(br#"{"chart":{"result":[{"meta":{"regularMarketPrice":10.0}}]}} trailing"#),
+            parse_yahoo_chart_price(
+                br#"{"chart":{"result":[{"meta":{"regularMarketPrice":10.0}}]}} trailing"#
+            ),
             None
         );
     }
@@ -797,23 +801,41 @@ mod tests {
         assert!(s.store.list_trash(&s.workspace.id).unwrap().is_empty());
 
         let pages = s.store.list_pages(&s.workspace.id).unwrap();
-        let accounts_page = pages.iter().find(|p| p.title == "Accounts").unwrap().clone();
+        let accounts_page = pages
+            .iter()
+            .find(|p| p.title == "Accounts")
+            .unwrap()
+            .clone();
         let reports_page = pages.iter().find(|p| p.title == "Reports").unwrap().clone();
-        let tx_page = pages.iter().find(|p| p.title == "Transactions").unwrap().clone();
+        let tx_page = pages
+            .iter()
+            .find(|p| p.title == "Transactions")
+            .unwrap()
+            .clone();
 
         // 1. Poll Finance Overview Dashboard until all 8 widgets load, then verify formatted currency KPIs & MultiSelect tag filter
         for step in 0..80 {
             let mut tx = rune::Tx::default();
             crate::dashboard_view::poll(&mut s, step as f64 * 0.05, &mut tx);
             if s.database_views.dashboard.widgets.len() == 8
-                && s.database_views.dashboard.widgets.values().all(|r| r.is_ok())
+                && s.database_views
+                    .dashboard
+                    .widgets
+                    .values()
+                    .all(|r| r.is_ok())
             {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert_eq!(s.database_views.dashboard.widgets.len(), 8);
-        assert!(s.database_views.dashboard.widgets.values().all(|r| r.is_ok()));
+        assert!(
+            s.database_views
+                .dashboard
+                .widgets
+                .values()
+                .all(|r| r.is_ok())
+        );
 
         let mut rt = Runtime::new(
             s,
@@ -825,17 +847,15 @@ mod tests {
             },
         );
         rt.frame(0.);
-        let dash_texts: Vec<String> = rt
-            .elements()
-            .into_iter()
-            .filter_map(|e| e.text)
-            .collect();
+        let dash_texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
         assert!(
             dash_texts.iter().any(|t| t == "Net Worth"),
             "expected Net Worth widget title in dashboard"
         );
         assert!(
-            dash_texts.iter().any(|t| t.starts_with('$') && t.contains(',')),
+            dash_texts
+                .iter()
+                .any(|t| t.starts_with('$') && t.contains(',')),
             "expected formatted currency value in dashboard KPIs, got: {dash_texts:?}"
         );
 
@@ -887,7 +907,11 @@ mod tests {
             .get_database_by_page(&tx_page.id)
             .unwrap()
             .unwrap();
-        let donut_view = tx_db.views.iter().find(|v| v.name == "By Category").unwrap();
+        let donut_view = tx_db
+            .views
+            .iter()
+            .find(|v| v.name == "By Category")
+            .unwrap();
         let cfg: moss_core::chart::ChartConfig =
             serde_json::from_value(donut_view.config["chart"].clone()).unwrap();
         let proj = rt

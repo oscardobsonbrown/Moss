@@ -571,9 +571,7 @@ impl State {
                         {
                             Some("Enter a formula expression.")
                         }
-                        PropertyKind::Relation
-                            if editor.advanced.target_database_id.is_none() =>
-                        {
+                        PropertyKind::Relation if editor.advanced.target_database_id.is_none() => {
                             Some("Choose a related database.")
                         }
                         PropertyKind::Rollup
@@ -634,17 +632,19 @@ impl State {
                 .store
                 .rename_property(&editor.database_id, property, name),
             None if editor.insert_relative.is_some() => {
-                let options: Vec<String> =
-                    if matches!(editor.kind, PropertyKind::Select | PropertyKind::MultiSelect) {
-                        editor
-                            .options_input
-                            .text
-                            .split(',')
-                            .map(|s| s.trim().to_owned())
-                            .collect()
-                    } else {
-                        Vec::new()
-                    };
+                let options: Vec<String> = if matches!(
+                    editor.kind,
+                    PropertyKind::Select | PropertyKind::MultiSelect
+                ) {
+                    editor
+                        .options_input
+                        .text
+                        .split(',')
+                        .map(|s| s.trim().to_owned())
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 let (anchor, after) = editor.insert_relative.as_ref().unwrap();
                 self.store.insert_property_relative(
                     &editor.database_id,
@@ -655,7 +655,11 @@ impl State {
                     *after,
                 )
             }
-            None if matches!(editor.kind, PropertyKind::Select | PropertyKind::MultiSelect) => {
+            None if matches!(
+                editor.kind,
+                PropertyKind::Select | PropertyKind::MultiSelect
+            ) =>
+            {
                 let options: Vec<String> = editor
                     .options_input
                     .text
@@ -920,7 +924,10 @@ impl State {
                     } else {
                         Some(FilterExpr::Rule(existing))
                     }
-                } else if single_choice && existing.property_id == rule.property_id && existing.op == rule.op {
+                } else if single_choice
+                    && existing.property_id == rule.property_id
+                    && existing.op == rule.op
+                {
                     Some(FilterExpr::Rule(rule))
                 } else {
                     Some(FilterExpr::All(vec![

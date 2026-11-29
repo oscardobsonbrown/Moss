@@ -171,7 +171,10 @@ fn focused(s: &State) -> Option<(u64, bool)> {
             }
             crate::property_controls::CellPicker::Place(_) => {
                 if s.database_views.map.place_query.focused {
-                    return Some(fingerprint("place-search", &s.database_views.map.place_query));
+                    return Some(fingerprint(
+                        "place-search",
+                        &s.database_views.map.place_query,
+                    ));
                 }
             }
         }

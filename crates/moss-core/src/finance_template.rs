@@ -201,7 +201,13 @@ impl Store {
                 finance_page.title
             ],
         )?;
-        populate_finance_suite_tx(&tx, workspace_id, &finance_page, &stamp, actor_json.as_deref())?;
+        populate_finance_suite_tx(
+            &tx,
+            workspace_id,
+            &finance_page,
+            &stamp,
+            actor_json.as_deref(),
+        )?;
         tx.commit()?;
         Ok(finance_page)
     }
@@ -410,10 +416,34 @@ fn populate_finance_suite_tx(
             widget(&accounts_db_id, &acct_nw_kpi_id, 1, 128, "Net Worth"),
             widget(&accounts_db_id, &acct_assets_kpi_id, 1, 128, "Total Assets"),
             widget(&accounts_db_id, &acct_debts_kpi_id, 1, 128, "Total Debts"),
-            widget(&holdings_db_id, &hold_total_kpi_id, 1, 128, "Tracked Holdings"),
-            widget(&reports_db_id, &rep_nw_line_view_id, 2, 320, "Net Worth Trend"),
-            widget(&accounts_db_id, &acct_group_chart_id, 2, 320, "Allocation by Group"),
-            widget(&accounts_db_id, &acct_tag_chart_id, 2, 320, "Accounts by Tag"),
+            widget(
+                &holdings_db_id,
+                &hold_total_kpi_id,
+                1,
+                128,
+                "Tracked Holdings",
+            ),
+            widget(
+                &reports_db_id,
+                &rep_nw_line_view_id,
+                2,
+                320,
+                "Net Worth Trend",
+            ),
+            widget(
+                &accounts_db_id,
+                &acct_group_chart_id,
+                2,
+                320,
+                "Allocation by Group",
+            ),
+            widget(
+                &accounts_db_id,
+                &acct_tag_chart_id,
+                2,
+                320,
+                "Accounts by Tag",
+            ),
             widget(&tx_db_id, &tx_flow_chart_id, 2, 320, "Monthly Cash Flow"),
         ],
         global_filters: Vec::new(),
@@ -422,12 +452,36 @@ fn populate_finance_suite_tx(
     };
     let reports_dashboard = DashboardConfig {
         widgets: vec![
-            widget(&reports_db_id, &rep_nw_line_view_id, 2, 320, "Net Worth Over Time"),
+            widget(
+                &reports_db_id,
+                &rep_nw_line_view_id,
+                2,
+                320,
+                "Net Worth Over Time",
+            ),
             widget(&tx_db_id, &tx_flow_chart_id, 2, 320, "Cash Flow by Month"),
             widget(&tx_db_id, &tx_cat_chart_id, 2, 320, "Spending by Category"),
-            widget(&budgets_db_id, &bud_chart_view_id, 2, 320, "Budget Utilization"),
-            widget(&accounts_db_id, &acct_tag_chart_id, 2, 320, "Balances by Tag"),
-            widget(&holdings_db_id, &hold_tag_chart_id, 2, 320, "Holdings by Sector Tag"),
+            widget(
+                &budgets_db_id,
+                &bud_chart_view_id,
+                2,
+                320,
+                "Budget Utilization",
+            ),
+            widget(
+                &accounts_db_id,
+                &acct_tag_chart_id,
+                2,
+                320,
+                "Balances by Tag",
+            ),
+            widget(
+                &holdings_db_id,
+                &hold_tag_chart_id,
+                2,
+                320,
+                "Holdings by Sector Tag",
+            ),
         ],
         global_filters: Vec::new(),
         global_filter_expr: None,
@@ -1393,14 +1447,70 @@ fn populate_finance_suite_tx(
 
     // Pre-allocate Account IDs so Holdings & Accounts can reference each other cleanly
     let seed_accounts = [
-        ("Chase Checking", "Asset", "Cash", &["Liquid", "Core"][..], "Chase", 14_250.0),
-        ("Marcus Savings", "Asset", "Cash", &["Liquid", "Emergency"][..], "Goldman Sachs", 28_600.0),
-        ("Vanguard Brokerage", "Asset", "Investments", &["Taxable", "Core"][..], "Vanguard", 112_300.0),
-        ("Fidelity 401(k)", "Asset", "Investments", &["Retirement", "Core"][..], "Fidelity", 74_120.0),
-        ("Primary Residence", "Asset", "Property", &["Real Estate"][..], "Valuation", 465_000.0),
-        ("Amex Gold", "Liability", "Credit Cards", &["Debt"][..], "American Express", 2_180.0),
-        ("Chase Sapphire", "Liability", "Credit Cards", &["Debt"][..], "Chase", 1_240.0),
-        ("Home Mortgage", "Liability", "Loans", &["Debt", "Real Estate"][..], "Wells Fargo", 284_500.0),
+        (
+            "Chase Checking",
+            "Asset",
+            "Cash",
+            &["Liquid", "Core"][..],
+            "Chase",
+            14_250.0,
+        ),
+        (
+            "Marcus Savings",
+            "Asset",
+            "Cash",
+            &["Liquid", "Emergency"][..],
+            "Goldman Sachs",
+            28_600.0,
+        ),
+        (
+            "Vanguard Brokerage",
+            "Asset",
+            "Investments",
+            &["Taxable", "Core"][..],
+            "Vanguard",
+            112_300.0,
+        ),
+        (
+            "Fidelity 401(k)",
+            "Asset",
+            "Investments",
+            &["Retirement", "Core"][..],
+            "Fidelity",
+            74_120.0,
+        ),
+        (
+            "Primary Residence",
+            "Asset",
+            "Property",
+            &["Real Estate"][..],
+            "Valuation",
+            465_000.0,
+        ),
+        (
+            "Amex Gold",
+            "Liability",
+            "Credit Cards",
+            &["Debt"][..],
+            "American Express",
+            2_180.0,
+        ),
+        (
+            "Chase Sapphire",
+            "Liability",
+            "Credit Cards",
+            &["Debt"][..],
+            "Chase",
+            1_240.0,
+        ),
+        (
+            "Home Mortgage",
+            "Liability",
+            "Loans",
+            &["Debt", "Real Estate"][..],
+            "Wells Fargo",
+            284_500.0,
+        ),
     ];
     let acct_id_list: Vec<String> = (0..seed_accounts.len()).map(|_| new_id()).collect();
     let chase_id = acct_id_list[0].clone();
@@ -1410,11 +1520,46 @@ fn populate_finance_suite_tx(
 
     // Holdings linked to Vanguard Brokerage
     let seed_holdings = [
-        ("VTI", "Vanguard Total Stock Market ETF", &["US Equity", "ETF"][..], 195.0, 245.0, 298.40),
-        ("VXUS", "Vanguard Total Intl Stock ETF", &["Intl Equity", "ETF"][..], 360.0, 57.70, 64.20),
-        ("MSFT", "Microsoft Corporation", &["US Equity", "Tech"][..], 30.0, 348.13, 442.80),
-        ("BND", "Vanguard Total Bond Market ETF", &["Bonds", "ETF"][..], 130.0, 70.17, 73.34),
-        ("AAPL", "Apple Inc.", &["US Equity", "Tech"][..], 35.0, 195.48, 233.77),
+        (
+            "VTI",
+            "Vanguard Total Stock Market ETF",
+            &["US Equity", "ETF"][..],
+            195.0,
+            245.0,
+            298.40,
+        ),
+        (
+            "VXUS",
+            "Vanguard Total Intl Stock ETF",
+            &["Intl Equity", "ETF"][..],
+            360.0,
+            57.70,
+            64.20,
+        ),
+        (
+            "MSFT",
+            "Microsoft Corporation",
+            &["US Equity", "Tech"][..],
+            30.0,
+            348.13,
+            442.80,
+        ),
+        (
+            "BND",
+            "Vanguard Total Bond Market ETF",
+            &["Bonds", "ETF"][..],
+            130.0,
+            70.17,
+            73.34,
+        ),
+        (
+            "AAPL",
+            "Apple Inc.",
+            &["US Equity", "Tech"][..],
+            35.0,
+            195.48,
+            233.77,
+        ),
     ];
     let mut vanguard_holding_ids = Vec::with_capacity(seed_holdings.len());
     let mut vanguard_holdings_sum = 0.0f64;
@@ -1501,21 +1646,141 @@ fn populate_finance_suite_tx(
 
     // Transactions linked to Accounts
     let seed_txs = [
-        ("Direct Deposit · Payroll", "2026-11-15", &chase_id, "Income", "Salary", &["Recurring", "Essential"][..], 5_725.00f64),
-        ("Direct Deposit · Payroll", "2026-11-01", &chase_id, "Income", "Salary", &["Recurring", "Essential"][..], 5_725.00),
-        ("Wells Fargo Mortgage", "2026-11-02", &chase_id, "Expense", "Housing", &["Recurring", "Essential"][..], -2_450.00),
-        ("Whole Foods Market", "2026-11-24", &amex_id, "Expense", "Groceries", &["Essential"][..], -184.60),
-        ("Trader Joe's", "2026-11-18", &amex_id, "Expense", "Groceries", &["Essential"][..], -142.30),
-        ("Blue Bottle Coffee", "2026-11-22", &amex_id, "Expense", "Dining", &["Discretionary"][..], -18.50),
-        ("Sushi Nakazawa", "2026-11-14", &amex_id, "Expense", "Dining", &["Discretionary"][..], -215.00),
-        ("Uber & Metro Transit", "2026-11-19", &sapph_id, "Expense", "Transport", &["Essential"][..], -96.40),
-        ("Cloudflare & Linear", "2026-11-10", &sapph_id, "Expense", "Software", &["Recurring", "Work"][..], -124.00),
-        ("Equinox Membership", "2026-11-05", &sapph_id, "Expense", "Health", &["Recurring"][..], -290.00),
-        ("Direct Deposit · Payroll", "2026-10-15", &chase_id, "Income", "Salary", &["Recurring", "Essential"][..], 5_725.00),
-        ("Direct Deposit · Payroll", "2026-10-01", &chase_id, "Income", "Salary", &["Recurring", "Essential"][..], 5_725.00),
-        ("Wells Fargo Mortgage", "2026-10-02", &chase_id, "Expense", "Housing", &["Recurring", "Essential"][..], -2_450.00),
-        ("Whole Foods Market", "2026-10-20", &amex_id, "Expense", "Groceries", &["Essential"][..], -410.00),
-        ("Dining & Coffee", "2026-10-16", &amex_id, "Expense", "Dining", &["Discretionary"][..], -360.00),
+        (
+            "Direct Deposit · Payroll",
+            "2026-11-15",
+            &chase_id,
+            "Income",
+            "Salary",
+            &["Recurring", "Essential"][..],
+            5_725.00f64,
+        ),
+        (
+            "Direct Deposit · Payroll",
+            "2026-11-01",
+            &chase_id,
+            "Income",
+            "Salary",
+            &["Recurring", "Essential"][..],
+            5_725.00,
+        ),
+        (
+            "Wells Fargo Mortgage",
+            "2026-11-02",
+            &chase_id,
+            "Expense",
+            "Housing",
+            &["Recurring", "Essential"][..],
+            -2_450.00,
+        ),
+        (
+            "Whole Foods Market",
+            "2026-11-24",
+            &amex_id,
+            "Expense",
+            "Groceries",
+            &["Essential"][..],
+            -184.60,
+        ),
+        (
+            "Trader Joe's",
+            "2026-11-18",
+            &amex_id,
+            "Expense",
+            "Groceries",
+            &["Essential"][..],
+            -142.30,
+        ),
+        (
+            "Blue Bottle Coffee",
+            "2026-11-22",
+            &amex_id,
+            "Expense",
+            "Dining",
+            &["Discretionary"][..],
+            -18.50,
+        ),
+        (
+            "Sushi Nakazawa",
+            "2026-11-14",
+            &amex_id,
+            "Expense",
+            "Dining",
+            &["Discretionary"][..],
+            -215.00,
+        ),
+        (
+            "Uber & Metro Transit",
+            "2026-11-19",
+            &sapph_id,
+            "Expense",
+            "Transport",
+            &["Essential"][..],
+            -96.40,
+        ),
+        (
+            "Cloudflare & Linear",
+            "2026-11-10",
+            &sapph_id,
+            "Expense",
+            "Software",
+            &["Recurring", "Work"][..],
+            -124.00,
+        ),
+        (
+            "Equinox Membership",
+            "2026-11-05",
+            &sapph_id,
+            "Expense",
+            "Health",
+            &["Recurring"][..],
+            -290.00,
+        ),
+        (
+            "Direct Deposit · Payroll",
+            "2026-10-15",
+            &chase_id,
+            "Income",
+            "Salary",
+            &["Recurring", "Essential"][..],
+            5_725.00,
+        ),
+        (
+            "Direct Deposit · Payroll",
+            "2026-10-01",
+            &chase_id,
+            "Income",
+            "Salary",
+            &["Recurring", "Essential"][..],
+            5_725.00,
+        ),
+        (
+            "Wells Fargo Mortgage",
+            "2026-10-02",
+            &chase_id,
+            "Expense",
+            "Housing",
+            &["Recurring", "Essential"][..],
+            -2_450.00,
+        ),
+        (
+            "Whole Foods Market",
+            "2026-10-20",
+            &amex_id,
+            "Expense",
+            "Groceries",
+            &["Essential"][..],
+            -410.00,
+        ),
+        (
+            "Dining & Coffee",
+            "2026-10-16",
+            &amex_id,
+            "Expense",
+            "Dining",
+            &["Discretionary"][..],
+            -360.00,
+        ),
     ];
     let mut nov_tx_by_cat: BTreeMap<&str, Vec<(String, f64)>> = BTreeMap::new();
     for (merch, date, aid, kind, cat, tags, amt) in seed_txs {
@@ -1575,11 +1840,7 @@ fn populate_finance_suite_tx(
             0.0
         };
         let rem = round2(alloc - spent_abs);
-        let util = if alloc == 0.0 {
-            0.0
-        } else {
-            spent_abs / alloc
-        };
+        let util = if alloc == 0.0 { 0.0 } else { spent_abs / alloc };
         let health = if spent_abs > alloc {
             "Over budget"
         } else {
@@ -1688,7 +1949,11 @@ mod tests {
         );
 
         // Verify exact MultiSelect tag filter works (filtering "Taxable" returns only Vanguard Brokerage)
-        let tags_prop = acct_db.properties.iter().find(|p| p.name == "Tags").unwrap();
+        let tags_prop = acct_db
+            .properties
+            .iter()
+            .find(|p| p.name == "Tags")
+            .unwrap();
         let filter = FilterExpr::Rule(FilterRule {
             property_id: tags_prop.id.clone(),
             op: FilterOp::Contains,
@@ -1722,7 +1987,11 @@ mod tests {
                 json!(359.40),
             )
             .unwrap();
-        let bal_prop = acct_db.properties.iter().find(|p| p.name == "Balance").unwrap();
+        let bal_prop = acct_db
+            .properties
+            .iter()
+            .find(|p| p.name == "Balance")
+            .unwrap();
         let updated_vanguard = store
             .query_records(&acct_db.id, &RecordQuery::default())
             .unwrap()
@@ -1735,7 +2004,10 @@ mod tests {
             .and_then(Value::as_f64)
             .unwrap();
         // 195 * 359.40 + 360 * 64.20 + 30 * 442.80 + 130 * 73.34 + 35 * 233.77 = 124,195.15
-        assert!((new_bal - 124_195.15).abs() < 0.05, "expected ~124195.15, got {new_bal}");
+        assert!(
+            (new_bal - 124_195.15).abs() < 0.05,
+            "expected ~124195.15, got {new_bal}"
+        );
     }
 
     #[test]

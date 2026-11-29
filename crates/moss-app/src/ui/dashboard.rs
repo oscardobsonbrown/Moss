@@ -279,13 +279,7 @@ pub fn view(s: &State, tab: &Tab, db: &Database, t: Theme) -> El {
     view_with_width(s, tab, db, t, 1080.)
 }
 
-pub fn view_with_width(
-    s: &State,
-    tab: &Tab,
-    db: &Database,
-    t: Theme,
-    container_width: f32,
-) -> El {
+pub fn view_with_width(s: &State, tab: &Tab, db: &Database, t: Theme, container_width: f32) -> El {
     let Some(view) = db.views.get(tab.view) else {
         return col();
     };
@@ -303,7 +297,9 @@ pub fn view_with_width(
                 owned_config = rc;
                 &owned_config
             }
-            Err(_) => return col().child(t.label("Dashboard settings could not be read.", t.error)),
+            Err(_) => {
+                return col().child(t.label("Dashboard settings could not be read.", t.error));
+            }
         },
     };
     let fast_readonly = !state.editing
@@ -366,11 +362,7 @@ pub fn view_with_width(
             col().w_full().pb(32.).gap(12.).child(grid)
         });
     }
-    let mut body = col()
-        .key("dashboard")
-        .w_full()
-        .pb(32.)
-        .gap(12.);
+    let mut body = col().key("dashboard").w_full().pb(32.).gap(12.);
     if state.editing {
         let edit_bar = row()
             .key("dashboard-edit-bar")
@@ -512,9 +504,7 @@ pub fn view_with_width(
                             ))
                             .child(
                                 rune::text(val_text)
-                                    .font(
-                                        TextStyle::new(12. * t.text_scale, 500.).family(t.family),
-                                    )
+                                    .font(TextStyle::new(12. * t.text_scale, 500.).family(t.family))
                                     .color(t.text),
                             )
                             .on_press(move |s: &mut State| {
@@ -870,7 +860,10 @@ fn widget_card(
                         .find(|p| Some(&p.id) == chart.config.category_property_id.as_ref());
                     if chart.config.kind != ChartType::Number {
                         if let Some(category) = category {
-                            return format!("{} · {} by {}", d.database.name, measure, category.name);
+                            return format!(
+                                "{} · {} by {}",
+                                d.database.name, measure, category.name
+                            );
                         }
                     }
                     format!("{} · {}", d.database.name, measure)
@@ -1025,11 +1018,13 @@ fn widget_card(
                 .label("Widget options")
                 .help("Widget options")
                 .focusable(true)
-                .child(rune::icon(&super::phosphor::DOTS_THREE, 15.).color(if menu_open {
-                    t.text
-                } else {
-                    t.muted
-                }))
+                .child(
+                    rune::icon(&super::phosphor::DOTS_THREE, 15.).color(if menu_open {
+                        t.text
+                    } else {
+                        t.muted
+                    }),
+                )
                 .on_press_tx(move |s: &mut State, tx| {
                     let d = &mut s.database_views.dashboard;
                     d.widget_menu = if d.widget_menu.as_deref() == Some(menu_id.as_str()) {
@@ -1117,23 +1112,19 @@ fn widget_card(
             if let Some(chart) = &data.chart {
                 let chart_w = (card_w - 28.).max(100.);
                 let chart_h = (display_height as f32 - 56.).max(72.);
-                card.child(
-                    col()
-                        .w_full()
-                        .grow(1.)
-                        .min_h(0.)
-                        .child(super::chart::projection_scoped_sized(
-                            chart,
-                            t,
-                            chart_w,
-                            chart_h,
-                            &format!(
-                                "dashboard-chart-{}{}",
-                                if floating { "float-" } else { "" },
-                                id
-                            ),
-                        )),
-                )
+                card.child(col().w_full().grow(1.).min_h(0.).child(
+                    super::chart::projection_scoped_sized(
+                        chart,
+                        t,
+                        chart_w,
+                        chart_h,
+                        &format!(
+                            "dashboard-chart-{}{}",
+                            if floating { "float-" } else { "" },
+                            id
+                        ),
+                    ),
+                ))
             } else if let Some(map) = &data.map {
                 let viewport = crate::map_view::MapViewport {
                     width: (card_w - 28.).max(100.) as f64,
@@ -1489,22 +1480,22 @@ fn filter_panel(s: &State, config: &DashboardConfig, t: Theme) -> El {
         }
     };
 
-    let value_is_active = |fname: &str, fkind: moss_core::PropertyKind, val: &serde_json::Value| -> bool {
-        if let Some(db) = scoped_db {
-            scoped_rules.iter().any(|r| {
-                r.value == *val
-                    && db
-                        .properties
-                        .iter()
-                        .any(|p| p.id == r.property_id && p.name == fname && p.kind == fkind)
-            })
-        } else {
-            config
-                .global_filters
-                .iter()
-                .any(|f| f.property_name == fname && f.property_kind == fkind && f.value == *val)
-        }
-    };
+    let value_is_active =
+        |fname: &str, fkind: moss_core::PropertyKind, val: &serde_json::Value| -> bool {
+            if let Some(db) = scoped_db {
+                scoped_rules.iter().any(|r| {
+                    r.value == *val
+                        && db
+                            .properties
+                            .iter()
+                            .any(|p| p.id == r.property_id && p.name == fname && p.kind == fkind)
+                })
+            } else {
+                config.global_filters.iter().any(|f| {
+                    f.property_name == fname && f.property_kind == fkind && f.value == *val
+                })
+            }
+        };
 
     // Header row
     let mut header = row()
@@ -1647,7 +1638,11 @@ fn filter_panel(s: &State, config: &DashboardConfig, t: Theme) -> El {
                 .radius(6.)
                 .hover(t.hover)
                 .role("button")
-                .label(if showing_all { "Fewer fields" } else { "More fields" })
+                .label(if showing_all {
+                    "Fewer fields"
+                } else {
+                    "More fields"
+                })
                 .focusable(true)
                 .child(t.sized_label(
                     if showing_all {
@@ -1725,12 +1720,10 @@ fn filter_panel(s: &State, config: &DashboardConfig, t: Theme) -> El {
                 if !options.is_empty() {
                     let mut chips = row().w_full().flex_wrap().center_y().gap(6.);
                     for (idx, (opt_name, color_name)) in options.into_iter().enumerate() {
-                        let is_active =
-                            value_is_active(&name, kind, &serde_json::json!(&opt_name));
+                        let is_active = value_is_active(&name, kind, &serde_json::json!(&opt_name));
                         let pick = opt_name.clone();
                         let prop_name = name.clone();
-                        let dot_color =
-                            super::property_value::option_tag_dot(&color_name, t.dark);
+                        let dot_color = super::property_value::option_tag_dot(&color_name, t.dark);
                         let chip_bg = if is_active {
                             t.blue.alpha(if t.dark { 0.20 } else { 0.12 })
                         } else {
@@ -1781,7 +1774,11 @@ fn filter_panel(s: &State, config: &DashboardConfig, t: Theme) -> El {
                     }
                     pane = pane.child(chips);
                 } else {
-                    pane = pane.child(t.sized_label("No options defined for this property.", 12., t.muted));
+                    pane = pane.child(t.sized_label(
+                        "No options defined for this property.",
+                        12.,
+                        t.muted,
+                    ));
                 }
             }
             moss_core::PropertyKind::Checkbox => {
@@ -1789,70 +1786,70 @@ fn filter_panel(s: &State, config: &DashboardConfig, t: Theme) -> El {
                 let unchecked_on = value_is_active(&name, kind, &serde_json::json!(false));
                 let n1 = name.clone();
                 let n2 = name.clone();
-                pane = pane.child(
-                    row()
-                        .gap(6.)
-                        .center_y()
-                        .child(
-                            row()
-                                .key("dashboard-filter-checkbox-true")
-                                .h(28.)
-                                .px(10.)
-                                .gap(6.)
-                                .center_y()
-                                .radius(999.)
-                                .fill(if checked_on {
-                                    t.blue.alpha(if t.dark { 0.20 } else { 0.12 })
-                                } else {
-                                    t.bg
-                                })
-                                .border(1., if checked_on { t.blue } else { t.line })
-                                .hover(t.hover)
-                                .role("checkbox")
-                                .checked(checked_on)
-                                .label("Checked")
-                                .focusable(true)
-                                .child(rune::icon(&super::phosphor::CHECK, 12.).color(if checked_on {
-                                    t.blue
-                                } else {
-                                    t.muted
-                                }))
-                                .child(t.sized_label("Checked", 12.5, t.text))
-                                .on_press_tx(move |s: &mut State, tx| {
-                                    s.database_views.dashboard.filter_property =
-                                        Some((n1.clone(), kind));
-                                    s.dashboard_toggle_filter_value("true");
-                                    tx.instant();
-                                }),
-                        )
-                        .child(
-                            row()
-                                .key("dashboard-filter-checkbox-false")
-                                .h(28.)
-                                .px(10.)
-                                .gap(6.)
-                                .center_y()
-                                .radius(999.)
-                                .fill(if unchecked_on {
-                                    t.blue.alpha(if t.dark { 0.20 } else { 0.12 })
-                                } else {
-                                    t.bg
-                                })
-                                .border(1., if unchecked_on { t.blue } else { t.line })
-                                .hover(t.hover)
-                                .role("checkbox")
-                                .checked(unchecked_on)
-                                .label("Unchecked")
-                                .focusable(true)
-                                .child(t.sized_label("Unchecked", 12.5, t.text))
-                                .on_press_tx(move |s: &mut State, tx| {
-                                    s.database_views.dashboard.filter_property =
-                                        Some((n2.clone(), kind));
-                                    s.dashboard_toggle_filter_value("false");
-                                    tx.instant();
-                                }),
-                        ),
-                );
+                pane =
+                    pane.child(
+                        row()
+                            .gap(6.)
+                            .center_y()
+                            .child(
+                                row()
+                                    .key("dashboard-filter-checkbox-true")
+                                    .h(28.)
+                                    .px(10.)
+                                    .gap(6.)
+                                    .center_y()
+                                    .radius(999.)
+                                    .fill(if checked_on {
+                                        t.blue.alpha(if t.dark { 0.20 } else { 0.12 })
+                                    } else {
+                                        t.bg
+                                    })
+                                    .border(1., if checked_on { t.blue } else { t.line })
+                                    .hover(t.hover)
+                                    .role("checkbox")
+                                    .checked(checked_on)
+                                    .label("Checked")
+                                    .focusable(true)
+                                    .child(
+                                        rune::icon(&super::phosphor::CHECK, 12.)
+                                            .color(if checked_on { t.blue } else { t.muted }),
+                                    )
+                                    .child(t.sized_label("Checked", 12.5, t.text))
+                                    .on_press_tx(move |s: &mut State, tx| {
+                                        s.database_views.dashboard.filter_property =
+                                            Some((n1.clone(), kind));
+                                        s.dashboard_toggle_filter_value("true");
+                                        tx.instant();
+                                    }),
+                            )
+                            .child(
+                                row()
+                                    .key("dashboard-filter-checkbox-false")
+                                    .h(28.)
+                                    .px(10.)
+                                    .gap(6.)
+                                    .center_y()
+                                    .radius(999.)
+                                    .fill(if unchecked_on {
+                                        t.blue.alpha(if t.dark { 0.20 } else { 0.12 })
+                                    } else {
+                                        t.bg
+                                    })
+                                    .border(1., if unchecked_on { t.blue } else { t.line })
+                                    .hover(t.hover)
+                                    .role("checkbox")
+                                    .checked(unchecked_on)
+                                    .label("Unchecked")
+                                    .focusable(true)
+                                    .child(t.sized_label("Unchecked", 12.5, t.text))
+                                    .on_press_tx(move |s: &mut State, tx| {
+                                        s.database_views.dashboard.filter_property =
+                                            Some((n2.clone(), kind));
+                                        s.dashboard_toggle_filter_value("false");
+                                        tx.instant();
+                                    }),
+                            ),
+                    );
             }
             _ => {
                 let placeholder = match kind {

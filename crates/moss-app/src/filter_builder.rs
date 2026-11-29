@@ -137,7 +137,10 @@ impl FilterBuilderState {
     }
 
     pub fn find_condition_mut(&mut self, id: &str) -> Option<&mut FilterConditionDraft> {
-        fn walk<'a>(group: &'a mut FilterGroupDraft, id: &str) -> Option<&'a mut FilterConditionDraft> {
+        fn walk<'a>(
+            group: &'a mut FilterGroupDraft,
+            id: &str,
+        ) -> Option<&'a mut FilterConditionDraft> {
             for item in &mut group.items {
                 match item {
                     FilterNodeDraft::Condition(c) if c.id == id => return Some(c),
@@ -401,14 +404,12 @@ fn field_priority(kind: PropertyKind) -> u8 {
 }
 
 fn pick_default_field(fields: &[FilterField]) -> Option<&FilterField> {
-    fields
-        .iter()
-        .min_by(|a, b| {
-            field_priority(a.kind)
-                .cmp(&field_priority(b.kind))
-                .then_with(|| b.coverage.unwrap_or(0).cmp(&a.coverage.unwrap_or(0)))
-                .then_with(|| a.name.cmp(&b.name))
-        })
+    fields.iter().min_by(|a, b| {
+        field_priority(a.kind)
+            .cmp(&field_priority(b.kind))
+            .then_with(|| b.coverage.unwrap_or(0).cmp(&a.coverage.unwrap_or(0)))
+            .then_with(|| a.name.cmp(&b.name))
+    })
 }
 
 fn value_to_text(value: &Value) -> String {
@@ -946,15 +947,13 @@ impl State {
             widget_id: widget_id.clone(),
         };
         let fields = self.filter_builder_fields(&target);
-        let expr = DashboardConfig::read(&view.config)
-            .ok()
-            .and_then(|c| {
-                c.widgets
-                    .into_iter()
-                    .find(|w| w.id == widget_id)
-                    .and_then(|w| w.query)
-                    .and_then(|q| q.filter)
-            });
+        let expr = DashboardConfig::read(&view.config).ok().and_then(|c| {
+            c.widgets
+                .into_iter()
+                .find(|w| w.id == widget_id)
+                .and_then(|w| w.query)
+                .and_then(|q| q.filter)
+        });
         let mut next_id = 0_u64;
         let root = view_expr_to_draft(expr.as_ref(), &fields, &mut next_id);
         self.database_views.dashboard.filtering = false;
@@ -1020,15 +1019,17 @@ impl State {
         if let Some(builder) = &mut self.filter_builder {
             let cid = builder.alloc_id("c");
             if let Some(group) = builder.find_group_mut(group_id) {
-                group.items.push(FilterNodeDraft::Condition(FilterConditionDraft {
-                    id: cid.clone(),
-                    field_key: field.key,
-                    field_name: field.name,
-                    field_kind: field.kind,
-                    op,
-                    value,
-                    text_input: TextEdit::new(text),
-                }));
+                group
+                    .items
+                    .push(FilterNodeDraft::Condition(FilterConditionDraft {
+                        id: cid.clone(),
+                        field_key: field.key,
+                        field_name: field.name,
+                        field_kind: field.kind,
+                        op,
+                        value,
+                        text_input: TextEdit::new(text),
+                    }));
                 new_cond_id = Some(cid);
             }
             builder.error = None;
@@ -1351,12 +1352,22 @@ mod tests {
             .store
             .add_property(&db.id, "Tags", PropertyKind::MultiSelect)
             .unwrap();
-        let tags_prop = db.properties.iter().find(|p| p.name == "Tags").unwrap().clone();
+        let tags_prop = db
+            .properties
+            .iter()
+            .find(|p| p.name == "Tags")
+            .unwrap()
+            .clone();
         let db = s
             .store
             .add_property_option(&db.id, &tags_prop, "Liquid", None)
             .unwrap();
-        let tags_prop = db.properties.iter().find(|p| p.name == "Tags").unwrap().clone();
+        let tags_prop = db
+            .properties
+            .iter()
+            .find(|p| p.name == "Tags")
+            .unwrap()
+            .clone();
         let db = s
             .store
             .add_property_option(&db.id, &tags_prop, "Taxable", None)
@@ -1365,8 +1376,20 @@ mod tests {
             .store
             .add_property(&db.id, "Amount", PropertyKind::Number)
             .unwrap();
-        let tags_id = db.properties.iter().find(|p| p.name == "Tags").unwrap().id.clone();
-        let amount_id = db.properties.iter().find(|p| p.name == "Amount").unwrap().id.clone();
+        let tags_id = db
+            .properties
+            .iter()
+            .find(|p| p.name == "Tags")
+            .unwrap()
+            .id
+            .clone();
+        let amount_id = db
+            .properties
+            .iter()
+            .find(|p| p.name == "Amount")
+            .unwrap()
+            .id
+            .clone();
 
         // Create 3 records
         let mut v1 = BTreeMap::new();
@@ -1420,16 +1443,20 @@ mod tests {
         // Add a nested condition group with Amount > 8000, switch root to OR -> matches all 3!
         let root_id = rt.state.filter_builder.as_ref().unwrap().root.id.clone();
         rt.state.filter_builder_add_group(&root_id);
-        let (group_id, nested_cond_id) = match &rt.state.filter_builder.as_ref().unwrap().root.items[1] {
-            FilterNodeDraft::Group(g) => match &g.items[0] {
-                FilterNodeDraft::Condition(c) => (g.id.clone(), c.id.clone()),
-                _ => panic!("expected nested condition"),
-            },
-            _ => panic!("expected nested group"),
-        };
-        rt.state.filter_builder_set_conjunction(&root_id, Conjunction::Any);
-        rt.state.filter_builder_set_field(&nested_cond_id, &amount_id);
-        rt.state.filter_builder_set_op(&nested_cond_id, FilterOp::Gt);
+        let (group_id, nested_cond_id) =
+            match &rt.state.filter_builder.as_ref().unwrap().root.items[1] {
+                FilterNodeDraft::Group(g) => match &g.items[0] {
+                    FilterNodeDraft::Condition(c) => (g.id.clone(), c.id.clone()),
+                    _ => panic!("expected nested condition"),
+                },
+                _ => panic!("expected nested group"),
+            };
+        rt.state
+            .filter_builder_set_conjunction(&root_id, Conjunction::Any);
+        rt.state
+            .filter_builder_set_field(&nested_cond_id, &amount_id);
+        rt.state
+            .filter_builder_set_op(&nested_cond_id, FilterOp::Gt);
         rt.state
             .filter_builder
             .as_mut()
