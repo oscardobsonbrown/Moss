@@ -160,14 +160,6 @@ pub fn titlebar(s: &State, cx: &mut Cx<State>, t: Theme, sidebar_width: f32) -> 
             .pl((sidebar_width + 8.).max(insets.leading + 8.))
             .pr(insets.trailing + 8.)
             .children(collapsed.then(|| {
-                shell_icon("sidebar-expand", "Expand sidebar", &SIDEBAR_ICON, true, t).on_press_tx(
-                    |s: &mut State, tx| {
-                        s.toggle_sidebar();
-                        tx.instant();
-                    },
-                )
-            }))
-            .children(collapsed.then(|| {
                 shell_icon("sidebar-compose", "New page", &COMPOSE_ICON, true, t).on_press_tx(
                     |s: &mut State, tx| {
                         s.begin_page(None);
@@ -241,19 +233,6 @@ pub fn titlebar(s: &State, cx: &mut Cx<State>, t: Theme, sidebar_width: f32) -> 
                     .h(28.)
                     .pr(8.)
                     .center_y()
-                    .child(
-                        shell_icon(
-                            "sidebar-collapse",
-                            "Collapse sidebar",
-                            &SIDEBAR_ICON,
-                            true,
-                            t,
-                        )
-                        .on_press_tx(|s: &mut State, tx| {
-                            s.toggle_sidebar();
-                            tx.instant();
-                        }),
-                    )
                     .child(el().grow(1.))
                     .child(
                         shell_icon("sidebar-compose", "New page", &COMPOSE_ICON, true, t)
@@ -264,36 +243,6 @@ pub fn titlebar(s: &State, cx: &mut Cx<State>, t: Theme, sidebar_width: f32) -> 
                     )
             }))
     })
-}
-fn nav(key: &str, icon: &'static Icon, name: &str, compact: bool, t: Theme) -> El {
-    row()
-        .key(key)
-        .h(30.)
-        .px(12.)
-        .gap(9.)
-        .center_y()
-        .radius(5.)
-        .hover(super::sidebar_actions::row_hover(t))
-        .hover_motion(Anim::INSTANT, Anim::INSTANT)
-        .press(super::sidebar_actions::row_press(t))
-        .role("button")
-        .label(name)
-        .focusable(true)
-        .child(
-            rune::icon(icon, 18.)
-                .color(t.muted)
-                .w(20.)
-                .offset(if compact { -8. } else { 0. }, 0.)
-                .offset_motion(tok::motion::SNAP_EXIT)
-                .key(format!("sidebar-icon-{key}")),
-        )
-        .child(
-            label(name, t.muted)
-                .font(TextStyle::new(14., 500.).family(Family::Sans))
-                .key(format!("sidebar-label-{key}"))
-                .opacity(if compact { 0. } else { 1. })
-                .opacity_motion(tok::motion::SNAP_EXIT),
-        )
 }
 pub fn sidebar(s: &State, t: Theme, width: f32) -> El {
     let compact = s.sidebar_collapsed() && !s.sidebar_reveal.visible;
@@ -329,7 +278,7 @@ pub fn sidebar(s: &State, t: Theme, width: f32) -> El {
             )
             .child(
                 t.label("Search", t.faint)
-                    .font(TextStyle::new(14., 500.).family(Family::Sans))
+                    .font(TextStyle::new(14., 400.).family(Family::Sans))
                     .key("sidebar-search-label")
                     .grow(1.)
                     .opacity(if compact { 0. } else { 1. })
@@ -343,11 +292,13 @@ pub fn sidebar(s: &State, t: Theme, width: f32) -> El {
             )
             .on_press(|s: &mut State| s.open_search())
     });
+    let collapsed = s.sidebar_collapsed();
     let workspace_open = s.modal == Some(Modal::Workspace);
     let footer = rune::memo(
         "sidebar-footer",
         (
             compact,
+            collapsed,
             workspace_open,
             &s.workspace.id,
             &s.workspace.name,
@@ -355,9 +306,92 @@ pub fn sidebar(s: &State, t: Theme, width: f32) -> El {
             theme_key,
         ),
         || {
+            let toggle_key = if collapsed {
+                "sidebar-expand"
+            } else {
+                "sidebar-collapse"
+            };
+            let toggle_label = if collapsed {
+                "Expand sidebar"
+            } else {
+                "Collapse sidebar"
+            };
+            let workspace_trigger = row()
+                .key("workspace-picker")
+                .h(40.)
+                .w_full()
+                .px(12.)
+                .gap(8.)
+                .center_y()
+                .radius(5.)
+                .fill(if workspace_open {
+                    t.selected
+                } else {
+                    t.sidebar
+                })
+                .hover(super::sidebar_actions::row_hover(t))
+                .hover_motion(Anim::INSTANT, Anim::INSTANT)
+                .press(super::sidebar_actions::row_press(t))
+                .role("button")
+                .label("Switch workspace")
+                .expanded(workspace_open)
+                .focusable(true)
+                .child(
+                    el().key("sidebar-workspace-icon")
+                        .size(20., 24.)
+                        .offset(if compact { -8. } else { 0. }, 0.)
+                        .offset_motion(tok::motion::SNAP_EXIT)
+                        .center()
+                        .child(super::theme::sized_label(&s.workspace.icon, 16., t.text)),
+                )
+                .child(
+                    text(&s.workspace.name)
+                        .key("sidebar-workspace-name")
+                        .font(TextStyle::new(14., 500.))
+                        .color(t.text)
+                        .truncate()
+                        .grow(1.)
+                        .min_w(0.)
+                        .opacity(if compact { 0. } else { 1. })
+                        .opacity_motion(tok::motion::SNAP_EXIT),
+                )
+                .child(
+                    rune::icon(&super::view_icons::TOOLBAR_CARET, 16.)
+                        .key("sidebar-workspace-chevron")
+                        .color(t.text)
+                        .opacity(if compact { 0. } else { 1. })
+                        .opacity_motion(tok::motion::SNAP_EXIT),
+                )
+                .on_press(|s: &mut State| {
+                    if s.sidebar_collapsed() {
+                        s.open_sidebar_reveal_for_keyboard();
+                    }
+                    s.modal = Some(Modal::Workspace);
+                });
+            let toggle_button = row()
+                .key(toggle_key)
+                .size(28., 28.)
+                .ml(if compact { 0. } else { 8. })
+                .center()
+                .radius(5.)
+                .hover(super::sidebar_actions::row_hover(t))
+                .hover_motion(Anim::INSTANT, Anim::INSTANT)
+                .press(super::sidebar_actions::row_press(t))
+                .role("button")
+                .label(toggle_label)
+                .focusable(true)
+                .child(
+                    rune::icon(&SIDEBAR_ICON, 18.)
+                        .key(format!("sidebar-icon-{toggle_key}"))
+                        .color(t.muted),
+                )
+                .on_press_tx(|s: &mut State, tx| {
+                    s.toggle_sidebar();
+                    tx.instant();
+                });
             col()
                 .w_full()
-                .gap(2.)
+                .gap(4.)
                 .child(if compact {
                     row()
                         .h(12.)
@@ -367,82 +401,8 @@ pub fn sidebar(s: &State, t: Theme, width: f32) -> El {
                 } else {
                     el().h(12.)
                 })
-                .child(
-                    nav(
-                        "settings-button",
-                        &super::sidebar_actions::GEAR,
-                        "Settings",
-                        compact,
-                        t,
-                    )
-                    .w_full()
-                    .on_press(|s: &mut State| s.open_settings()),
-                )
-                .child(
-                    nav(
-                        "trash-button",
-                        &super::sidebar_actions::TRASH,
-                        "Trash",
-                        compact,
-                        t,
-                    )
-                    .w_full()
-                    .on_press(|s: &mut State| s.open_trash()),
-                )
-                .child(
-                    row()
-                        .key("workspace-picker")
-                        .h(40.)
-                        .w_full()
-                        .px(12.)
-                        .gap(8.)
-                        .center_y()
-                        .radius(5.)
-                        .fill(if workspace_open {
-                            t.selected
-                        } else {
-                            t.sidebar
-                        })
-                        .hover(super::sidebar_actions::row_hover(t))
-                        .hover_motion(Anim::INSTANT, Anim::INSTANT)
-                        .press(super::sidebar_actions::row_press(t))
-                        .role("button")
-                        .label("Switch workspace")
-                        .expanded(workspace_open)
-                        .focusable(true)
-                        .child(
-                            el().key("sidebar-workspace-icon")
-                                .size(20., 24.)
-                                .offset(if compact { -8. } else { 0. }, 0.)
-                                .offset_motion(tok::motion::SNAP_EXIT)
-                                .center()
-                                .child(super::theme::sized_label(&s.workspace.icon, 16., t.text)),
-                        )
-                        .child(
-                            text(&s.workspace.name)
-                                .key("sidebar-workspace-name")
-                                .font(TextStyle::new(14., 500.))
-                                .color(t.text)
-                                .truncate()
-                                .grow(1.)
-                                .min_w(0.)
-                                .opacity(if compact { 0. } else { 1. })
-                                .opacity_motion(tok::motion::SNAP_EXIT),
-                        )
-                        .child(
-                            rune::icon(&super::view_icons::TOOLBAR_CARET, 16.)
-                                .key("sidebar-workspace-chevron")
-                                .color(t.text)
-                                .opacity(if compact { 0. } else { 1. })
-                                .opacity_motion(tok::motion::SNAP_EXIT),
-                        )
-                        .on_press(|s: &mut State| {
-                            if s.sidebar_collapsed() {
-                                s.open_sidebar_reveal_for_keyboard();
-                            }
-                            s.modal = Some(Modal::Workspace);
-                        }),
-                )
+                .child(toggle_button)
+                .child(workspace_trigger)
                 .child(el().h(8.))
         },
     );

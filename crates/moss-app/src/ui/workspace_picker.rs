@@ -39,6 +39,15 @@ pub fn popup(s: &State, t: Theme) -> El {
         )
         .child(label("Settings", t.text).key("workspace-settings-label"))
         .on_press(|s: &mut State| s.open_settings());
+    let trash = item("workspace-trash", "Trash", t)
+        .child(
+            el().key("workspace-trash-icon")
+                .size(20., 24.)
+                .center()
+                .child(rune::icon(&super::phosphor::TRASH, 16.).color(t.muted)),
+        )
+        .child(label("Trash", t.text).key("workspace-trash-label"))
+        .on_press(|s: &mut State| s.open_trash());
     let list = col()
         .key("workspace-list")
         .w_full()
@@ -99,6 +108,7 @@ pub fn popup(s: &State, t: Theme) -> El {
                 .child(header)
                 .child(rule(t))
                 .child(settings)
+                .child(trash)
                 .child(rule(t))
                 .child(label("On this Mac", t.muted).px(8.).py(6.))
                 .child(list)

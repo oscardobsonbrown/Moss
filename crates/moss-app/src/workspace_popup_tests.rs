@@ -56,7 +56,9 @@ fn agent_setup_is_keyboard_accessible_with_access_off() {
 
     let (mut rt, path) = runtime(220., 850., false);
     rt.set_full_keyboard_access(true);
-    click(&mut rt, "settings-button");
+    click(&mut rt, "workspace-picker");
+    settle(&mut rt);
+    click(&mut rt, "workspace-settings");
     settle(&mut rt);
     tab_to(&mut rt, "settings-nav-connections");
     super::press(&mut rt, Key::Text(" ".into()));
@@ -148,6 +150,7 @@ fn workspace_menu_aligns_its_icon_and_text_columns_with_the_sidebar() {
             for key in [
                 "workspace-header-icon".to_owned(),
                 "workspace-settings-icon".to_owned(),
+                "workspace-trash-icon".to_owned(),
                 format!("workspace-icon-{current}"),
             ] {
                 let slot = info(&rt, &key).target;
@@ -159,6 +162,7 @@ fn workspace_menu_aligns_its_icon_and_text_columns_with_the_sidebar() {
             let heading = info(&rt, "workspace-header-name").target;
             for key in [
                 "workspace-settings-label".to_owned(),
+                "workspace-trash-label".to_owned(),
                 format!("workspace-name-{current}"),
             ] {
                 let label = info(&rt, &key).target;
@@ -227,6 +231,15 @@ fn workspace_menu_dismissal_and_actions_preserve_context() {
     click(&mut rt, "workspace-settings");
     settle(&mut rt);
     assert!(rt.state.modal == Some(state::Modal::Settings));
+    assert!(rt.find("workspace-menu").is_none());
+    escape(&mut rt);
+    settle(&mut rt);
+
+    click(&mut rt, "workspace-picker");
+    settle(&mut rt);
+    click(&mut rt, "workspace-trash");
+    settle(&mut rt);
+    assert!(rt.state.modal == Some(state::Modal::Trash));
     assert!(rt.find("workspace-menu").is_none());
     drop(rt);
     std::fs::remove_dir_all(path).unwrap();
