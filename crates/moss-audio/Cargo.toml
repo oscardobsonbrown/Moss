@@ -1,0 +1,22 @@
+[package]
+name = "moss-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+moss-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { version = "0.16.0", features = ["metal"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+whisper-rs = "0.16.0"
+
+[dev-dependencies]
+rusqlite.workspace = true

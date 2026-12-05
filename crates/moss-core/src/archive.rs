@@ -56,6 +56,15 @@ struct Payload {
     comments: Vec<ArchivedComment>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     history: Vec<crate::history::HistoryEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    recordings: Vec<ArchivedRecording>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArchivedRecording {
+    recording: crate::recordings::Recording,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    segments: Vec<crate::recordings::TranscriptSegment>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -108,14 +117,19 @@ fn decode_rows<T: serde::de::DeserializeOwned>(
     let rows = stmt.query_map([arg], |r| r.get::<_, String>(0))?;
     rows.map(|r| Ok(serde_json::from_str(&r?)?)).collect()
 }
-fn media(kind: BlockKind) -> bool {
-    matches!(
-        kind,
-        BlockKind::Video | BlockKind::Audio | BlockKind::Pdf | BlockKind::File
-    )
+fn unsupported_block(block: &Block) -> bool {
+    match block.kind {
+        BlockKind::Video | BlockKind::Pdf | BlockKind::File => true,
+        BlockKind::Audio => block
+            .config
+            .get("recording_id")
+            .and_then(Value::as_str)
+            .is_none_or(str::is_empty),
+        _ => false,
+    }
 }
 fn unsupported(p: &Payload) -> bool {
-    if p.blocks.iter().any(|b| media(b.kind)) {
+    if p.blocks.iter().any(unsupported_block) {
         return true;
     }
     p.databases.iter().any(|d| {
@@ -294,6 +308,35 @@ impl Store {
             }
             history
         };
+        let recordings = {
+            let mut stmt = self.conn.prepare(
+                "SELECT id,page_id,workspace_id,created_at,duration_ms,source,status,summary_applied
+                 FROM recordings WHERE workspace_id=?1 ORDER BY created_at,id",
+            )?;
+            let rows: Vec<crate::recordings::Recording> = stmt
+                .query_map([workspace_id], |r| {
+                    Ok(crate::recordings::Recording {
+                        id: r.get(0)?,
+                        page_id: r.get(1)?,
+                        workspace_id: r.get(2)?,
+                        created_at: r.get(3)?,
+                        duration_ms: r.get::<_, i64>(4)?.max(0) as u64,
+                        source: crate::recordings::AudioSource::parse(&r.get::<_, String>(5)?),
+                        status: crate::recordings::RecordingStatus::parse(&r.get::<_, String>(6)?),
+                        summary_applied: r.get::<_, i64>(7)? != 0,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut out = Vec::with_capacity(rows.len());
+            for recording in rows {
+                let segments = self.get_recording_segments(&recording.id)?;
+                out.push(ArchivedRecording {
+                    recording,
+                    segments,
+                });
+            }
+            out
+        };
         let payload = Payload {
             workspace,
             pages,
@@ -305,6 +348,7 @@ impl Store {
             cover_assets: Vec::new(),
             comments,
             history,
+            recordings,
         };
         let ids = asset_ids(&payload)?;
         Ok((payload, ids))
@@ -463,6 +507,43 @@ impl Store {
         for entry in &payload.history {
             tx.execute("INSERT INTO change_history(workspace_id,page_id,entity_kind,entity_id,property_id,actor,occurred_at,before_json,after_json) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)", params![entry.workspace_id,entry.page_id,entry.entity_kind,entry.entity_id,entry.property_id,entry.actor.as_ref().map(serde_json::to_string).transpose()?,entry.occurred_at,entry.before.as_ref().map(serde_json::to_string).transpose()?,entry.after.as_ref().map(serde_json::to_string).transpose()?])?;
         }
+        for rec in &payload.recordings {
+            let r = &rec.recording;
+            let page = pages[r.page_id.as_str()];
+            tx.execute(
+                "INSERT INTO recordings(id,page_id,workspace_id,created_at,duration_ms,source,status,summary_applied)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                params![
+                    r.id,
+                    r.page_id,
+                    r.workspace_id,
+                    r.created_at,
+                    r.duration_ms.min(i64::MAX as u64) as i64,
+                    r.source.as_str(),
+                    r.status.as_str(),
+                    i64::from(r.summary_applied),
+                ],
+            )?;
+            for seg in &rec.segments {
+                tx.execute(
+                    "INSERT INTO transcript_segments(id,recording_id,sort_order,start_ms,end_ms,channel,text)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                    params![
+                        seg.id,
+                        r.id,
+                        seg.sort_order,
+                        seg.start_ms.min(i64::MAX as u64) as i64,
+                        seg.end_ms.min(i64::MAX as u64) as i64,
+                        i64::from(seg.channel),
+                        seg.text,
+                    ],
+                )?;
+                let body = seg.text.trim();
+                if !body.is_empty() {
+                    search::index(&tx, &format!("transcript:{}", seg.id), page, body)?;
+                }
+            }
+        }
         if let Some(database) = payload.databases.first() {
             crate::advanced_properties::graph(&tx, &payload.workspace.id, database, None)?;
         }
@@ -478,7 +559,19 @@ impl Store {
 fn make_map(p: &Payload) -> HashMap<String, String> {
     let mut ids = vec![p.workspace.id.clone()];
     ids.extend(p.pages.iter().map(|x| x.page.id.clone()));
-    ids.extend(p.blocks.iter().map(|x| x.id.clone()));
+    for b in &p.blocks {
+        ids.push(b.id.clone());
+        if b.kind == BlockKind::Audio {
+            if let Some(rec_id) = b
+                .config
+                .get("recording_id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                ids.push(rec_id.to_owned());
+            }
+        }
+    }
     for d in &p.databases {
         ids.push(d.id.clone());
         ids.extend(d.properties.iter().map(|x| x.id.clone()));
@@ -514,6 +607,16 @@ fn make_map(p: &Payload) -> HashMap<String, String> {
                 {
                     ids.push(id.to_owned());
                 }
+                if snapshot.get("kind").and_then(Value::as_str) == Some("audio") {
+                    if let Some(rec_id) = snapshot
+                        .get("config")
+                        .and_then(|v| v.get("recording_id"))
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                    {
+                        ids.push(rec_id.to_owned());
+                    }
+                }
             }
         }
     }
@@ -533,6 +636,10 @@ fn make_map(p: &Payload) -> HashMap<String, String> {
                 ids.push(property_id.clone());
             }
         }
+    }
+    for rec in &p.recordings {
+        ids.push(rec.recording.id.clone());
+        ids.extend(rec.segments.iter().map(|s| s.id.clone()));
     }
     ids.into_iter().map(|id| (id, new_id())).collect()
 }
@@ -687,8 +794,25 @@ fn validate_with_assets(p: &Payload, assets: &HashSet<&str>) -> Result<(), Archi
             add(&message.id)?;
         }
     }
+    for rec in &p.recordings {
+        add(&rec.recording.id)?;
+        for seg in &rec.segments {
+            add(&seg.id)?;
+        }
+    }
     let pages: HashMap<&str, &ArchivedPage> =
         p.pages.iter().map(|x| (x.page.id.as_str(), x)).collect();
+    for rec in &p.recordings {
+        let r = &rec.recording;
+        if r.workspace_id != p.workspace.id || !pages.contains_key(r.page_id.as_str()) {
+            return Err(invalid("recording references invalid page or workspace"));
+        }
+        for seg in &rec.segments {
+            if seg.recording_id != r.id {
+                return Err(invalid("transcript segment recording_id mismatch"));
+            }
+        }
+    }
     let mut last_sequence = 0;
     for entry in &p.history {
         if entry.sequence <= last_sequence
@@ -725,7 +849,7 @@ fn validate_with_assets(p: &Payload, assets: &HashSet<&str>) -> Result<(), Archi
                 if block.id != entry.entity_id || block.page_id != entry.page_id {
                     return Err(invalid("invalid history block"));
                 }
-                if media(block.kind) {
+                if unsupported_block(&block) {
                     return Err(ArchiveError::AttachmentsUnsupported);
                 }
             }
@@ -1065,6 +1189,15 @@ fn remap(p: &mut Payload, map: &HashMap<String, String>) {
             }
         }
     }
+    for rec in &mut p.recordings {
+        id(&mut rec.recording.id, map);
+        id(&mut rec.recording.page_id, map);
+        id(&mut rec.recording.workspace_id, map);
+        for seg in &mut rec.segments {
+            id(&mut seg.id, map);
+            id(&mut seg.recording_id, map);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1182,5 +1315,175 @@ mod tests {
             store.export_workspace(&workspace.id),
             Err(ArchiveError::AttachmentsUnsupported)
         ));
+    }
+
+    #[test]
+    fn audio_block_history_accepts_transcript_and_rejects_raw_audio_attachments() {
+        let mut store = Store::in_memory().unwrap();
+        let workspace = store.create_workspace("Audio History", "").unwrap();
+        let page = store
+            .create_page(&workspace.id, None, "Notes", "", PageKind::Document)
+            .unwrap();
+
+        let old_recording_id = new_id();
+        let mut audio_block = Block::paragraph(&page.id, "Transcript", 0);
+        audio_block.kind = BlockKind::Audio;
+        audio_block.config = json!({
+            "recording_id": old_recording_id,
+            "duration_ms": 5_000,
+            "segment_count": 1,
+        });
+        store.save_blocks(&page.id, &[audio_block.clone()]).unwrap();
+        // Remove the block so only change_history retains the deleted recording reference.
+        store.save_blocks(&page.id, &[]).unwrap();
+
+        let encoded = store.export_workspace(&workspace.id).unwrap();
+        let restored = store.import_workspace(&encoded).unwrap();
+        let restored_page = store.list_pages(&restored.id).unwrap().remove(0);
+        let history = store
+            .page_history(&restored.id, &restored_page.id, None, None, 20)
+            .unwrap();
+        assert_eq!(history.len(), 2);
+        let remapped_ids: HashSet<String> = history
+            .iter()
+            .flat_map(|e| [e.before.as_ref(), e.after.as_ref()])
+            .flatten()
+            .filter_map(|v| v["config"]["recording_id"].as_str().map(str::to_owned))
+            .collect();
+        assert_eq!(remapped_ids.len(), 1);
+        assert!(!remapped_ids.contains(&old_recording_id));
+
+        // Raw external BlockKind::Audio (without recording_id) in change_history must be rejected
+        // on both import and export.
+        let mut env: Envelope = serde_json::from_str(&encoded).unwrap();
+        env.payload.history[0]
+            .after
+            .as_mut()
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert("config".into(), json!({"url": "file:///tmp/raw.mp3"}));
+        env.checksum_sha256 = checksum(&env.payload).unwrap();
+        assert!(matches!(
+            store.import_workspace(&serde_json::to_string(&env).unwrap()),
+            Err(ArchiveError::AttachmentsUnsupported)
+        ));
+
+        let raw_ws = store.create_workspace("Raw Audio", "").unwrap();
+        let raw_page = store
+            .create_page(&raw_ws.id, None, "Raw", "", PageKind::Document)
+            .unwrap();
+        let mut raw_audio = Block::paragraph(&raw_page.id, "clip.mp3", 0);
+        raw_audio.kind = BlockKind::Audio;
+        raw_audio.config = json!({"url": "file:///tmp/clip.mp3"});
+        store.save_blocks(&raw_page.id, &[raw_audio]).unwrap();
+        // Even after deleting the raw audio block, its history snapshot still blocks export.
+        store.save_blocks(&raw_page.id, &[]).unwrap();
+        assert!(matches!(
+            store.export_workspace(&raw_ws.id),
+            Err(ArchiveError::AttachmentsUnsupported)
+        ));
+    }
+
+    #[test]
+    fn rejects_malformed_recording_archives_with_invalid_error() {
+        let mut store = Store::in_memory().unwrap();
+        let ws = store.create_workspace("Recordings", "").unwrap();
+        let page = store
+            .create_page(&ws.id, None, "Meeting", "", PageKind::Document)
+            .unwrap();
+        let rec = crate::recordings::Recording {
+            id: new_id(),
+            page_id: page.id.clone(),
+            workspace_id: ws.id.clone(),
+            created_at: crate::now(),
+            duration_ms: 4_000,
+            source: crate::recordings::AudioSource::MicAndSystem,
+            status: crate::recordings::RecordingStatus::Saved,
+            summary_applied: false,
+        };
+        let seg = crate::recordings::TranscriptSegment {
+            id: new_id(),
+            recording_id: rec.id.clone(),
+            sort_order: 0,
+            start_ms: 0,
+            end_ms: 4_000,
+            channel: 0,
+            text: "Validation check.".into(),
+        };
+        store.save_recording(&rec, &[seg]).unwrap();
+        let base = store.export_workspace(&ws.id).unwrap();
+
+        let resign = |mut env: Envelope| -> String {
+            env.checksum_sha256 = checksum(&env.payload).unwrap();
+            serde_json::to_string(&env).unwrap()
+        };
+
+        // 1. Nonexistent page_id.
+        let mut bad_page: Envelope = serde_json::from_str(&base).unwrap();
+        bad_page.payload.recordings[0].recording.page_id = "nonexistent-page".into();
+        assert!(matches!(
+            store.import_workspace(&resign(bad_page)),
+            Err(ArchiveError::Invalid(_))
+        ));
+
+        // 2. Mismatched workspace_id.
+        let mut bad_ws: Envelope = serde_json::from_str(&base).unwrap();
+        bad_ws.payload.recordings[0].recording.workspace_id = "other-workspace".into();
+        assert!(matches!(
+            store.import_workspace(&resign(bad_ws)),
+            Err(ArchiveError::Invalid(_))
+        ));
+
+        // 3. Duplicate recording ID.
+        let mut dup_rec: Envelope = serde_json::from_str(&base).unwrap();
+        let mut second_rec = dup_rec.payload.recordings[0].recording.clone();
+        second_rec.id = dup_rec.payload.recordings[0].recording.id.clone();
+        dup_rec.payload.recordings.push(ArchivedRecording {
+            recording: second_rec,
+            segments: vec![],
+        });
+        assert!(matches!(
+            store.import_workspace(&resign(dup_rec)),
+            Err(ArchiveError::Invalid(_))
+        ));
+
+        // 4. Duplicate segment ID.
+        let mut dup_seg: Envelope = serde_json::from_str(&base).unwrap();
+        let cloned_seg = dup_seg.payload.recordings[0].segments[0].clone();
+        dup_seg.payload.recordings[0].segments.push(cloned_seg);
+        assert!(matches!(
+            store.import_workspace(&resign(dup_seg)),
+            Err(ArchiveError::Invalid(_))
+        ));
+
+        // 5. Segment recording_id mismatch.
+        let mut bad_seg_rec: Envelope = serde_json::from_str(&base).unwrap();
+        bad_seg_rec.payload.recordings[0].segments[0].recording_id = "wrong-recording".into();
+        assert!(matches!(
+            store.import_workspace(&resign(bad_seg_rec)),
+            Err(ArchiveError::Invalid(_))
+        ));
+
+        // 6. Empty recording ID and empty segment ID.
+        let mut empty_rec: Envelope = serde_json::from_str(&base).unwrap();
+        empty_rec.payload.recordings[0].recording.id.clear();
+        empty_rec.payload.recordings[0].segments[0]
+            .recording_id
+            .clear();
+        assert!(matches!(
+            store.import_workspace(&resign(empty_rec)),
+            Err(ArchiveError::Invalid(_))
+        ));
+
+        let mut empty_seg: Envelope = serde_json::from_str(&base).unwrap();
+        empty_seg.payload.recordings[0].segments[0].id.clear();
+        assert!(matches!(
+            store.import_workspace(&resign(empty_seg)),
+            Err(ArchiveError::Invalid(_))
+        ));
+
+        // Confirm none of the failed imports created a workspace.
+        assert_eq!(store.list_workspaces().unwrap().len(), 1);
     }
 }

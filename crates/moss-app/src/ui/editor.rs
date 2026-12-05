@@ -432,6 +432,9 @@ pub fn view(s: &State, cx: &Cx<State>, t: Theme, available_width: f32) -> El {
                 match b.block.kind {
                     BlockKind::ChildPage => page_link(s, tab, b, i, t, &rect),
                     BlockKind::Bookmark => website_link(s, b, i, t, &rect),
+                    BlockKind::Audio => {
+                        super::recorder::audio_block(s, &tab.page.id, b, i, t, &rect)
+                    }
                     BlockKind::Image => {
                         super::image_block::view(s, &b.block, i, t, available_width, &rect)
                     }

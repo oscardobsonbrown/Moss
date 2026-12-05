@@ -25,6 +25,7 @@ fn icon(kind: BlockKind) -> &'static Icon {
         BlockKind::Graph => &phosphor::CHART_BAR,
         BlockKind::Map => &phosphor::MAP_PIN,
         BlockKind::Image => &phosphor::IMAGES_SQUARE,
+        BlockKind::Audio => &phosphor::MICROPHONE,
         BlockKind::Bookmark => &phosphor::LINK,
         _ => &phosphor::TEXT_T,
     }
@@ -212,10 +213,22 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                 }),
             )
             .children((change && current.error.is_none()).then(|| {
+                let is_audio = if current.peek {
+                    s.record_peek
+                        .as_ref()
+                        .filter(|p| p.page.id == current.page_id)
+                        .and_then(|p| p.blocks.iter().find(|b| b.block.id == current.block_id))
+                } else {
+                    s.tabs
+                        .iter()
+                        .find(|tab| tab.page.id == current.page_id)
+                        .and_then(|tab| tab.blocks.iter().find(|b| b.block.id == current.block_id))
+                }
+                .is_some_and(|b| b.block.kind == BlockKind::Audio);
                 col()
                     .w_full()
                     .child(el().w_full().h(1.).fill(t.line))
-                    .child(
+                    .children((!is_audio).then(|| {
                         menu::row_item(
                             "duplicate-block",
                             "Duplicate",
@@ -225,8 +238,8 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                         .on_press_tx(|s: &mut State, tx| {
                             s.block_command_action(true);
                             tx.instant();
-                        }),
-                    )
+                        })
+                    }))
                     .child(
                         menu::row_item(
                             "delete-block",

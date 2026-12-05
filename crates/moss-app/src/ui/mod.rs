@@ -46,6 +46,7 @@ pub(crate) mod property_visibility;
 mod record_icon;
 mod record_metadata;
 mod record_peek;
+mod recorder;
 mod settings;
 mod shell;
 mod sidebar_actions;
@@ -64,6 +65,7 @@ mod workspace_picker;
 use crate::state::State;
 use rune::*;
 pub(crate) const CHROME_EDGE: f32 = 40.;
+pub(crate) const PAGE_TOOLBAR_HEIGHT: f32 = 42.;
 pub(crate) const COLLAPSED_SIDEBAR_WIDTH: f32 = 44.;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -203,6 +205,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // overlays too, so both paint and pointer input follow overlay order.
     .child(sidebar_surface::view(s, t, expanded_sidebar_width).raise())
     .children(record_peek::center(s, cx, t).map(El::raise))
+    .children(
+        recorder::floating_pill(s, t, sidebar_width, peek_width + comments_width).map(El::raise),
+    )
     .children(text_toolbar::view(s, cx, t).map(El::raise))
     .children(database_new::menu(s, t).map(El::raise))
     .children(database::undated_overlay(s, t).map(El::raise))
@@ -230,6 +235,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     .children(map_clusters::popup(s, t).map(El::raise))
     .children(map_controls::popup(s, t).map(El::raise))
     .children(block_commands::popup(s, t).map(El::raise))
+    .children(recorder::conflict_popup(s, t).map(El::raise))
     .children(software_update::toast(s, t).map(El::raise))
 }
 

@@ -78,6 +78,8 @@ mod place_property;
 mod property_controls;
 #[path = "../src/record_open.rs"]
 mod record_open;
+#[path = "../src/recorder.rs"]
+mod recorder;
 #[path = "../src/records.rs"]
 mod records;
 #[path = "../src/relation_titles.rs"]

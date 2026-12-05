@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/moss-core", "crates/moss-engine", "crates/moss-maplibre", "crates/moss-app", "crates/moss-mcp", "crates/moss-updater"]
+members = ["crates/moss-core", "crates/moss-engine", "crates/moss-maplibre", "crates/moss-audio", "crates/moss-app", "crates/moss-mcp", "crates/moss-updater"]
 default-members = ["crates/moss-app"]
 resolver = "3"
 
@@ -16,6 +16,7 @@ chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
 rusqlite = { version = "0.41.1", features = ["bundled", "functions"] }
 moss-core = { path = "crates/moss-core" }
+moss-audio = { path = "crates/moss-audio" }
 moss-engine = { path = "crates/moss-engine" }
 moss-updater = { path = "crates/moss-updater" }
 

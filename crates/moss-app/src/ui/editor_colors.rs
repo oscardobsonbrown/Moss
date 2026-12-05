@@ -31,6 +31,7 @@ pub fn can_color(s: &State, menu: &BlockCommands) -> bool {
                 | BlockKind::Graph
                 | BlockKind::Map
                 | BlockKind::Image
+                | BlockKind::Audio
                 | BlockKind::Bookmark
                 | BlockKind::ChildPage
         )

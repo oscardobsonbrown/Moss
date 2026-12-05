@@ -10,6 +10,9 @@ impl State {
             return;
         }
         self.modal = None;
+        if self.recorder.sheet.open && self.recorder.sheet.page_id.as_deref() != Some(id) {
+            self.close_transcript_sheet();
+        }
         if let Some(i) = self.tabs.iter().position(|t| t.page.id == id) {
             self.active = i;
             self.filter = TextEdit::new(&self.tabs[i].title_search);

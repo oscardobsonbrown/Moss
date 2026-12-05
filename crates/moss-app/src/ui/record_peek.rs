@@ -234,6 +234,9 @@ fn panel(s: &State, cx: &Cx<State>, t: Theme) -> El {
                     }
                 });
             }
+            if kind == BlockKind::Audio {
+                return super::recorder::audio_block_peek(s, &peek.page.id, block, t);
+            }
             if kind == BlockKind::SimpleTable {
                 return super::simple_table::view(s, &block.block, true, t);
             }

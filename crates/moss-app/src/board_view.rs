@@ -445,18 +445,36 @@ impl State {
         let Some((db, _)) = board_context(self) else {
             return false;
         };
-        let belongs = self
+        let target_record = self
             .store
             .get_record(record_id)
             .ok()
             .flatten()
-            .is_some_and(|record| record.database_id == db.id && record.deleted_at.is_none());
-        if !belongs {
+            .filter(|record| record.database_id == db.id && record.deleted_at.is_none());
+        let Some(target_record) = target_record else {
             self.error = Some("Card is unavailable in this database.".into());
             return false;
-        }
+        };
+        let target_page_id = target_record.page_id;
         match self.store.delete_record(record_id) {
             Ok(()) => {
+                if let Some(page_id) = target_page_id.as_deref() {
+                    if self
+                        .recorder
+                        .session
+                        .as_ref()
+                        .is_some_and(|sess| sess.owner_page_id == page_id)
+                    {
+                        self.recorder_dismiss();
+                    }
+                    if self.recorder.sheet.page_id.as_deref() == Some(page_id) {
+                        self.close_transcript_sheet();
+                        self.recorder.sheet.page_id = None;
+                        self.recorder.sheet.recording_id = None;
+                        self.recorder.sheet.segments.clear();
+                        self.recorder.sheet.prior_duration_ms = 0;
+                    }
+                }
                 self.database_views.board.invalidate();
                 self.query_records()
             }

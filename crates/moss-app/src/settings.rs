@@ -30,6 +30,10 @@ pub struct SettingsState {
     pub codex_preview: Option<Result<String, &'static str>>,
     pub json_preview: Option<Result<String, &'static str>>,
     pub data_path_display: Option<String>,
+    pub whisper_installed: bool,
+    pub whisper_downloading: bool,
+    pub whisper_progress: Option<u8>,
+    pub whisper_error: Option<String>,
 }
 
 impl Default for SettingsState {
@@ -45,6 +49,10 @@ impl Default for SettingsState {
             codex_preview: None,
             json_preview: None,
             data_path_display: None,
+            whisper_installed: false,
+            whisper_downloading: false,
+            whisper_progress: None,
+            whisper_error: None,
         }
     }
 }
@@ -95,6 +103,7 @@ impl State {
                 .display()
                 .to_string(),
         );
+        self.settings.whisper_installed = moss_audio::is_whisper_turbo_installed(&self.path);
     }
 
     pub fn toggle_settings_dropdown(&mut self, dropdown: SettingsDropdown) {

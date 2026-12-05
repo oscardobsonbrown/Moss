@@ -63,6 +63,7 @@ pub(crate) fn init(conn: &Connection) -> Result<()> {
             COMMIT;
         "#)?;
     }
+    crate::recordings::install_schema(conn)?;
     conn.execute("DELETE FROM pages WHERE deleted_at IS NOT NULL AND julianday(deleted_at) <= julianday('now', '-30 days')", [])?;
     conn.execute("DELETE FROM records WHERE deleted_at IS NOT NULL AND julianday(deleted_at) <= julianday('now', '-30 days')", [])?;
     Ok(())

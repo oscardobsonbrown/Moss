@@ -136,6 +136,69 @@ pub fn overlay(s: &State, t: Theme) -> El {
                 )
         }))
         .child(el().w_full().h(1.).fill(t.line))
+        .child({
+            let active_page = s.tab().map(|tab| tab.page.id.as_str());
+            let sess = s.recorder.session.as_ref();
+            let owns_here = sess.is_some_and(|r| Some(r.owner_page_id.as_str()) == active_page);
+            let live_here = owns_here
+                && sess.is_some_and(|r| r.phase == crate::recorder::RecorderPhase::Recording);
+            let label_text = if live_here {
+                "Recording"
+            } else if owns_here
+                && sess.is_some_and(|r| r.phase == crate::recorder::RecorderPhase::Paused)
+            {
+                "Recorder paused"
+            } else if owns_here
+                && sess.is_some_and(|r| r.phase == crate::recorder::RecorderPhase::Processing)
+            {
+                "Transcribing…"
+            } else if owns_here {
+                "Dismiss recorder"
+            } else {
+                "Record"
+            };
+            let trail_text = if live_here
+                || (owns_here
+                    && sess.is_some_and(|r| r.phase == crate::recorder::RecorderPhase::Paused))
+            {
+                sess.map(|r| crate::recorder::format_duration_ms(r.elapsed_ms))
+            } else if sess.is_some() && !owns_here {
+                Some("Active elsewhere".to_owned())
+            } else if !owns_here {
+                Some("⌘⇧R".to_owned())
+            } else {
+                None
+            };
+            row()
+                .key("page-record")
+                .w_full()
+                .h(34.)
+                .px(8.)
+                .gap(9.)
+                .center_y()
+                .role("menuitem")
+                .label(label_text)
+                .focusable(true)
+                .radius(5.)
+                .hover(t.hover)
+                .press(t.selected)
+                .on_hover_change(|s: &mut State, inside, tx| s.appearance_hover_sibling(inside, tx))
+                .child(
+                    rune::icon(&super::phosphor::MICROPHONE, 17.)
+                        .color(if live_here { t.error } else { t.text })
+                        .w(20.),
+                )
+                .child(label(label_text, if live_here { t.error } else { t.text }).grow(1.))
+                .children(trail_text.map(|tr| {
+                    text(tr)
+                        .font(TextStyle::new(11.5, 400.).family(Family::Mono))
+                        .color(if live_here { t.error } else { t.faint })
+                }))
+                .on_press_tx(|s: &mut State, tx| {
+                    tx.instant();
+                    s.trigger_page_record();
+                })
+        })
         .child(
             button("page-history", "History", t)
                 .w_full()

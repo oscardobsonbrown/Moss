@@ -24,7 +24,7 @@ pub struct BlockCommands {
     pub link_results: Vec<moss_core::SearchHit>,
 }
 
-pub const COMMANDS: [(BlockKind, &str, &str); 17] = [
+pub const COMMANDS: [(BlockKind, &str, &str); 18] = [
     (BlockKind::Paragraph, "Text", "paragraph"),
     (BlockKind::Heading1, "Heading 1", "h1"),
     (BlockKind::Heading2, "Heading 2", "h2"),
@@ -45,6 +45,11 @@ pub const COMMANDS: [(BlockKind, &str, &str); 17] = [
     ),
     (BlockKind::Map, "Map", "location place pin geo"),
     (BlockKind::Image, "Image", "photo picture"),
+    (
+        BlockKind::Audio,
+        "Record",
+        "audio transcript meeting voice mic",
+    ),
     (
         BlockKind::Bookmark,
         "Link to page or website",
@@ -219,10 +224,12 @@ impl State {
     }
     pub fn block_command_matches(&self) -> Vec<(BlockKind, &'static str)> {
         let mut results = matches(&self.block_command_search.text);
-        if let Some(menu) = &self.block_commands
-            && menu.mode == BlockCommandMode::TextType
-        {
-            results.retain(|(kind, _)| is_text_type(*kind));
+        if let Some(menu) = &self.block_commands {
+            if menu.mode == BlockCommandMode::TextType {
+                results.retain(|(kind, _)| is_text_type(*kind));
+            } else if menu.mode == BlockCommandMode::Change {
+                results.retain(|(kind, _)| *kind != BlockKind::Audio);
+            }
         }
         results
     }
@@ -308,6 +315,39 @@ impl State {
                 return;
             }
         }
+        if kind == BlockKind::Audio {
+            let target = self.block_commands.as_ref().map(|menu| {
+                let page_id = menu.page_id.clone();
+                let title = if menu.peek {
+                    self.record_peek
+                        .as_ref()
+                        .filter(|p| p.page.id == page_id)
+                        .map(|p| p.title.text.clone())
+                } else {
+                    self.tabs
+                        .iter()
+                        .find(|t| t.page.id == page_id)
+                        .map(|t| t.title.text.clone())
+                }
+                .or_else(|| {
+                    self.store
+                        .get_page(&page_id)
+                        .ok()
+                        .flatten()
+                        .map(|p| p.title)
+                })
+                .unwrap_or_default();
+                (page_id, title)
+            });
+            self.block_commands = None;
+            self.block_command_search.focused = false;
+            if let Some((page_id, title)) = target {
+                self.trigger_record_for_page(page_id, title);
+            } else {
+                self.trigger_page_record();
+            }
+            return;
+        }
         if kind == BlockKind::Bookmark {
             if let Some(menu) = &mut self.block_commands {
                 menu.link_picker = true;
@@ -376,6 +416,18 @@ impl State {
             if let Some(menu) = &mut self.block_commands {
                 menu.error = Some(
                     "A map cannot be changed to another block type. Delete it or insert another block."
+                        .into(),
+                );
+            }
+            return;
+        }
+        if mode == BlockCommandMode::Change
+            && blocks[index].block.kind == BlockKind::Audio
+            && kind != BlockKind::Audio
+        {
+            if let Some(menu) = &mut self.block_commands {
+                menu.error = Some(
+                    "A transcript cannot be changed to another block type. Delete it or insert another block."
                         .into(),
                 );
             }
@@ -544,6 +596,19 @@ impl State {
         let Some(index) = blocks.iter().position(|b| b.block.id == block_id) else {
             return;
         };
+        if duplicate && blocks[index].block.kind == BlockKind::Audio {
+            if let Some(menu) = &mut self.block_commands {
+                menu.error = Some("Each note has one transcript and cannot be duplicated.".into());
+            }
+            return;
+        }
+        let deleted_recording_id = if !duplicate && blocks[index].block.kind == BlockKind::Audio {
+            blocks[index].block.config["recording_id"]
+                .as_str()
+                .map(str::to_owned)
+        } else {
+            None
+        };
         if duplicate {
             let mut block = blocks[index].block.clone();
             block.id = moss_core::new_id();
@@ -585,6 +650,9 @@ impl State {
                 menu.error = Some("Block change is not saved. Retry to keep it.".into());
             }
         } else {
+            if let Some(rec_id) = deleted_recording_id {
+                self.delete_recording_data_only(&page_id, &rec_id);
+            }
             self.block_commands = None;
             self.block_command_search.focused = false;
         }
