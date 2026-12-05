@@ -53,103 +53,118 @@ pub fn titlebar(s: &State, cx: &mut Cx<State>, t: Theme, sidebar_width: f32) -> 
         tab.page.icon.hash(&mut hasher);
         tab.title.text.hash(&mut hasher);
     }
+    if let Some(sess) = &s.recorder.session {
+        sess.owner_page_id.hash(&mut hasher);
+        (sess.phase as u8).hash(&mut hasher);
+    }
     let version = hasher.finish();
     rune::memo("titlebar", version, || {
         let light = t.bg.r >= 0.1;
-        let tabs =
-            s.tabs.iter().enumerate().map(|(i, tab)| {
-                let title = if tab.title.text.is_empty() {
-                    "Untitled"
-                } else {
-                    &tab.title.text
-                };
-                row()
-                    .key(format!("tab-{i}"))
-                    .h(28.)
-                    .min_w(100.)
-                    .max_w(240.)
-                    .px(5.)
-                    .gap(7.)
-                    .center_y()
-                    .radius(7.)
-                    .hover(t.hover)
-                    .hover_group()
-                    .child({
-                        let indicator = el()
-                            .key(format!("tab-indicator-{i}"))
-                            .pin(Some(0.), Some(0.), Some(0.), Some(0.))
-                            .radius(7.)
-                            .fill(if light { t.bg } else { t.selected })
-                            .border(1., t.line)
-                            .opacity(if i == s.active { 1. } else { 0. })
-                            .opacity_motion(Spring::new(0.15, 0.));
-                        if light {
-                            indicator.shadow(1., 3., Color::BLACK.alpha(0.08))
-                        } else {
-                            indicator
-                        }
-                    })
-                    .child(
-                        row()
-                            .min_w(0.)
-                            .max_w(187.)
-                            .h_full()
-                            .gap(7.)
-                            .center_y()
-                            .role("tab")
-                            .label(title)
-                            .focus_selected(i == s.active)
-                            .focusable(true)
-                            .child(row().size(20., 20.).center().child(
-                                if tab.page.icon.is_empty() {
-                                    rune::icon(&super::icons::PAGE_BLANK, 16.).color(t.muted)
-                                } else {
-                                    super::theme::sized_label(&tab.page.icon, 14., t.muted)
-                                },
-                            ))
-                            .child({
-                                let title =
-                                    label(title, if i == s.active { t.text } else { t.muted });
-                                if light {
-                                    title.min_w(0.).grow(1.).truncate()
-                                } else {
-                                    title.truncate()
-                                }
-                            })
-                            .on_press_tx(move |s: &mut State, _| {
-                                if !s.flush_current() {
-                                    return;
-                                }
-                                s.active = i;
-                                s.filter = TextEdit::new(&s.tabs[i].title_search);
-                                let page = s.tabs[i].page.clone();
-                                s.load_comments(&page.id);
-                                s.record_navigation_deferred(Some(&page), &page.id);
-                                s.defer_save_preferences();
-                            }),
-                    )
-                    .child({
-                        let close = row()
-                            .key(format!("close-tab-{i}"))
-                            .size(20., 20.)
-                            .center()
-                            .radius(5.)
-                            .hover(t.hover)
-                            .role("button")
-                            .label("Close tab")
-                            .focusable(true)
-                            .child(rune::icon(&super::phosphor::X, 14.).color(t.muted))
-                            .on_press_tx(move |s: &mut State, tx| {
-                                tx.instant();
-                                s.close_tab(i);
-                            });
-                        if light && i != s.active {
-                            close.focusable(false).group_opacity(0., 1.)
-                        } else {
-                            close
-                        }
-                    })
-            });
+        let tabs = s.tabs.iter().enumerate().map(|(i, tab)| {
+            let title = if tab.title.text.is_empty() {
+                "Untitled"
+            } else {
+                &tab.title.text
+            };
+            row()
+                .key(format!("tab-{i}"))
+                .h(28.)
+                .min_w(100.)
+                .max_w(240.)
+                .px(5.)
+                .gap(7.)
+                .center_y()
+                .radius(7.)
+                .hover(t.hover)
+                .hover_group()
+                .child({
+                    let indicator = el()
+                        .key(format!("tab-indicator-{i}"))
+                        .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                        .radius(7.)
+                        .fill(if light { t.bg } else { t.selected })
+                        .border(1., t.line)
+                        .opacity(if i == s.active { 1. } else { 0. })
+                        .opacity_motion(Spring::new(0.15, 0.));
+                    if light {
+                        indicator.shadow(1., 3., Color::BLACK.alpha(0.08))
+                    } else {
+                        indicator
+                    }
+                })
+                .child(
+                    row()
+                        .min_w(0.)
+                        .max_w(187.)
+                        .h_full()
+                        .gap(7.)
+                        .center_y()
+                        .role("tab")
+                        .label(title)
+                        .focus_selected(i == s.active)
+                        .focusable(true)
+                        .child(row().size(20., 20.).center().child(
+                            if s.recorder.is_live_on(&tab.page.id) {
+                                el().size(7., 7.).radius(3.5).fill(
+                                    if s.recorder.is_paused_on(&tab.page.id) {
+                                        rune::color::oklch(0.68, 0.14, 75.)
+                                    } else {
+                                        t.error
+                                    },
+                                )
+                            } else if tab.page.icon.is_empty() {
+                                rune::icon(&super::icons::PAGE_BLANK, 16.).color(t.muted)
+                            } else {
+                                super::theme::sized_label(&tab.page.icon, 14., t.muted)
+                            },
+                        ))
+                        .child({
+                            let title = label(title, if i == s.active { t.text } else { t.muted });
+                            if light {
+                                title.min_w(0.).grow(1.).truncate()
+                            } else {
+                                title.truncate()
+                            }
+                        })
+                        .on_press_tx(move |s: &mut State, _| {
+                            if !s.flush_current() {
+                                return;
+                            }
+                            s.active = i;
+                            s.filter = TextEdit::new(&s.tabs[i].title_search);
+                            let page = s.tabs[i].page.clone();
+                            if s.recorder.sheet.open
+                                && s.recorder.sheet.page_id.as_deref() != Some(page.id.as_str())
+                            {
+                                s.close_transcript_sheet();
+                            }
+                            s.load_comments(&page.id);
+                            s.record_navigation_deferred(Some(&page), &page.id);
+                            s.defer_save_preferences();
+                        }),
+                )
+                .child({
+                    let close = row()
+                        .key(format!("close-tab-{i}"))
+                        .size(20., 20.)
+                        .center()
+                        .radius(5.)
+                        .hover(t.hover)
+                        .role("button")
+                        .label("Close tab")
+                        .focusable(true)
+                        .child(rune::icon(&super::phosphor::X, 14.).color(t.muted))
+                        .on_press_tx(move |s: &mut State, tx| {
+                            tx.instant();
+                            s.close_tab(i);
+                        });
+                    if light && i != s.active {
+                        close.focusable(false).group_opacity(0., 1.)
+                    } else {
+                        close
+                    }
+                })
+        });
         row()
             .key("titlebar")
             .w_full()
@@ -449,6 +464,12 @@ pub fn content(s: &State, cx: &Cx<State>, t: Theme, width: f32) -> El {
         tab.page.icon.hash(&mut toolbar_hasher);
         tab.title.text.hash(&mut toolbar_hasher);
         s.agent_presence.get(&tab.page.id).hash(&mut toolbar_hasher);
+        s.recorder
+            .is_recording_on(&tab.page.id)
+            .hash(&mut toolbar_hasher);
+        s.recorder
+            .is_paused_on(&tab.page.id)
+            .hash(&mut toolbar_hasher);
     } else {
         false.hash(&mut toolbar_hasher);
     }
@@ -456,7 +477,7 @@ pub fn content(s: &State, cx: &Cx<State>, t: Theme, width: f32) -> El {
     let top = rune::memo("page-toolbar", toolbar_version, || {
         row()
             .key("page-toolbar")
-            .h(42.)
+            .h(super::PAGE_TOOLBAR_HEIGHT)
             .w_full()
             .px(16.)
             .center_y()
@@ -500,7 +521,9 @@ pub fn content(s: &State, cx: &Cx<State>, t: Theme, width: f32) -> El {
             }))
             .child(el().grow(1.))
             .children(s.tab().and_then(|tab| presence(s, &tab.page.id, "", t)))
-            .children(s.tab().map(|_| {
+            .children(s.tab().map(|tab| {
+                let recording_here = s.recorder.is_recording_on(&tab.page.id);
+                let paused_here = s.recorder.is_paused_on(&tab.page.id);
                 shell_icon(
                     "page-actions",
                     "Actions",
@@ -508,7 +531,21 @@ pub fn content(s: &State, cx: &Cx<State>, t: Theme, width: f32) -> El {
                     true,
                     t,
                 )
-                .on_press(|s: &mut State| s.modal = Some(Modal::PageActions))
+                .children((recording_here || paused_here).then(|| {
+                    el().size(6., 6.)
+                        .radius(3.)
+                        .fill(if paused_here {
+                            rune::color::oklch(0.68, 0.14, 75.)
+                        } else {
+                            t.error
+                        })
+                        .pin(None, Some(4.), Some(4.), None)
+                        .inert()
+                }))
+                .on_press(|s: &mut State| {
+                    s.recorder.conflict_open = false;
+                    s.modal = Some(Modal::PageActions);
+                })
             }))
     });
     let body = match s.tab() {
@@ -550,6 +587,7 @@ pub fn content(s: &State, cx: &Cx<State>, t: Theme, width: f32) -> El {
         .clip_corners([10., 0., 0., 0.])
         .child(top)
         .child(body)
+        .children(super::recorder::transcript_sheet(s, t))
         .children(s.error.as_ref().map(|err| {
             row()
                 .w_full()

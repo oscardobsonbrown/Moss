@@ -39,6 +39,7 @@ mod page_personalization;
 mod place_property;
 mod property_controls;
 mod record_open;
+mod recorder;
 mod records;
 mod relation_titles;
 mod rich_text;
@@ -68,6 +69,16 @@ fn init() -> State {
 }
 fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.editor_selection_key(event, tx) {
+        return true;
+    }
+    if event.key == Key::Escape && s.recorder.conflict_open {
+        s.recorder.conflict_open = false;
+        tx.instant();
+        return true;
+    }
+    if event.key == Key::Escape && s.recorder.sheet.open && s.modal.is_none() {
+        s.close_transcript_sheet();
+        tx.instant();
         return true;
     }
     if event.key == Key::Escape && s.editor_column_resize.is_some() {
@@ -188,6 +199,11 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 s.begin_page(None);
                 return true;
             }
+            'r' if event.mods.shift => {
+                tx.instant();
+                s.trigger_page_record();
+                return true;
+            }
             ',' => {
                 tx.instant();
                 s.open_settings();
@@ -205,6 +221,10 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             }
             'q' => {
                 if s.flush_current() {
+                    if s.recorder.model_download.is_some() {
+                        s.cancel_whisper_download();
+                    }
+                    s.recorder_dismiss();
                     tx.quit();
                 }
                 return true;
@@ -252,6 +272,7 @@ fn poll(s: &mut State, time: f64, tx: &mut Tx) -> bool {
     #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
     let updater = false;
     let history = history::poll(s, time, tx);
+    let recorder = recorder::poll(s, time, tx);
     let records = records::poll(s, time, tx);
     let sidebar = sidebar_reveal::poll(s, time, tx);
     let sidebar_drag = sidebar_sections::poll(s, time, tx);
@@ -265,6 +286,7 @@ fn poll(s: &mut State, time: f64, tx: &mut Tx) -> bool {
     let quotes = live_quotes::poll(s, time);
     updater
         || history
+        || recorder
         || records
         || sidebar
         || sidebar_drag
@@ -291,6 +313,7 @@ fn spec() -> AppSpec<State> {
             s.map_block.set_waker(wake.clone());
             s.page_cover.set_waker(wake.clone());
             s.live_quotes.set_waker(wake.clone());
+            s.recorder.set_waker(wake.clone());
             s.archive_transfer.set_waker(wake);
         }),
         fonts: fonts::all(),
@@ -299,6 +322,10 @@ fn spec() -> AppSpec<State> {
     }
 }
 fn save_before_close(s: &mut State, _: &mut Tx) {
+    if s.recorder.model_download.is_some() {
+        s.cancel_whisper_download();
+    }
+    s.recorder_dismiss();
     if s.flush_current() {
         s.discard_all_drafts();
     }
@@ -324,6 +351,7 @@ fn main() {
     }
     rune::prewarm_gpu();
     let path = State::data_path();
+    moss_audio::cleanup_stale_wavs(path.join("attachments").join("recordings"));
     #[allow(unused_mut)]
     let mut first = match State::open(path.clone(), None) {
         Ok(s) => s,

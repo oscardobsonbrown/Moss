@@ -13,6 +13,7 @@ mod image_blocks;
 mod imported_links;
 pub mod number_format;
 pub mod record_layout;
+pub mod recordings;
 pub use buttons::{ButtonAction, ButtonConfig, ButtonOutcome};
 pub use calculation::calculation_error;
 pub use finance_template::LiveQuoteTarget;

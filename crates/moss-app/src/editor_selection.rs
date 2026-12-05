@@ -450,6 +450,18 @@ impl State {
                     BlockKind::Bookmark => {
                         block.block.config["url"].as_str().unwrap_or("").to_owned()
                     }
+                    BlockKind::Audio => {
+                        let dur = block.block.config["duration_ms"].as_u64().unwrap_or(0);
+                        format!(
+                            "{} ({})",
+                            if block.block.text.trim().is_empty() {
+                                "Transcript"
+                            } else {
+                                block.block.text.trim()
+                            },
+                            crate::recorder::format_duration_ms(dur)
+                        )
+                    }
                     _ => block.edit.text.clone(),
                 })
                 .collect::<Vec<_>>()
@@ -459,12 +471,20 @@ impl State {
         }
         if matches!(event.key, Key::Backspace | Key::Delete) {
             let page_id = selection.page_id.clone();
+            let mut deleted_recordings = Vec::new();
             let first_removed = {
                 let blocks = if peek {
                     &mut self.record_peek.as_mut().unwrap().blocks
                 } else {
                     &mut self.tabs[self.active].blocks
                 };
+                for block in blocks.iter() {
+                    if ids.contains(&block.block.id) && block.block.kind == BlockKind::Audio {
+                        if let Some(rec_id) = block.block.config["recording_id"].as_str() {
+                            deleted_recordings.push(rec_id.to_owned());
+                        }
+                    }
+                }
                 let first = blocks
                     .iter()
                     .position(|block| ids.contains(&block.block.id))
@@ -482,6 +502,11 @@ impl State {
             self.editor_selection = None;
             self.focus_after_removal(first_removed, peek, Some(tx));
             self.save_editor_blocks(peek);
+            if !self.editor_blocks_dirty(peek) {
+                for rec_id in deleted_recordings {
+                    self.delete_recording_data_only(&page_id, &rec_id);
+                }
+            }
             tx.instant();
             return true;
         }

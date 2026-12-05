@@ -892,6 +892,72 @@ fn general_page(s: &State, t: Theme) -> El {
             el(),
             t,
         ))
+        .child(section_header("Transcription", true, t))
+        .child({
+            let installed = s.settings.whisper_installed;
+            let downloading = s.settings.whisper_downloading;
+            let percent = s.settings.whisper_progress.unwrap_or(0).min(100);
+            let status_detail = col()
+                .gap(4.)
+                .child(description_text(
+                    "Whisper Large v3 Turbo (~574 MB) runs locally on Apple Silicon GPU for high-accuracy transcripts. Built-in Apple Speech is used automatically until downloaded.",
+                    t,
+                ))
+                .children(downloading.then(|| {
+                    col()
+                        .pt(4.)
+                        .gap(6.)
+                        .child(description_text(
+                            format!("Downloading Whisper Large v3 Turbo ({percent}%)…"),
+                            t,
+                        ))
+                        .child(
+                            el().key("whisper-download-progress")
+                                .role("progressbar")
+                                .label(format!("Whisper download progress {percent}%"))
+                                .size(220., 4.)
+                                .fill(t.line)
+                                .radius(2.)
+                                .child(
+                                    el().size(2.2 * f32::from(percent), 4.)
+                                        .radius(2.)
+                                        .fill(t.blue),
+                                ),
+                        )
+                }))
+                .children((!downloading && installed).then(|| {
+                    description_text("Installed on this Mac.", t)
+                }))
+                .children(s.settings.whisper_error.as_ref().map(|err| {
+                    text(err)
+                        .font(TextStyle::new(12.5, 400.).family(Family::Sans).lh(17.))
+                        .color(t.error)
+                        .wrap()
+                }));
+            let control = if downloading {
+                action_button("settings-whisper-cancel", "Cancel", false, t).on_press_tx(
+                    |s: &mut State, tx| {
+                        tx.instant();
+                        s.cancel_whisper_download();
+                    },
+                )
+            } else if installed {
+                action_button("settings-whisper-remove", "Remove", false, t).on_press_tx(
+                    |s: &mut State, tx| {
+                        tx.instant();
+                        s.remove_whisper_model();
+                    },
+                )
+            } else {
+                action_button("settings-whisper-download", "Download", true, t).on_press_tx(
+                    |s: &mut State, tx| {
+                        tx.instant();
+                        s.start_whisper_download();
+                    },
+                )
+            };
+            setting_row("Whisper Large v3 Turbo", status_detail, control, t)
+        })
         .children(s.settings.general_feedback.map(|message| {
             text(message)
                 .key("settings-general-feedback")

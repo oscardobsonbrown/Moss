@@ -149,6 +149,7 @@ pub struct State {
     pub presence_open: Option<String>,
     pub comments: crate::comments::CommentsState,
     pub history: crate::history::HistoryState,
+    pub recorder: crate::recorder::RecorderState,
     pub editor_selection: Option<crate::editor_selection::Selection>,
     pub editor_drag: Option<crate::editor_drag::BlockDrag>,
     pub editor_file_drop: Option<crate::editor_drag::FileDrop>,
@@ -317,6 +318,7 @@ impl State {
             presence_open: None,
             comments: Default::default(),
             history: Default::default(),
+            recorder: Default::default(),
             store,
             path,
             workspaces,
@@ -659,7 +661,8 @@ impl State {
         if i >= self.tabs.len() || !self.flush_current() {
             return;
         }
-        if !self.discard_draft_for_page(&self.tabs[i].page.id.clone()) {
+        let closed_page_id = self.tabs[i].page.id.clone();
+        if !self.discard_draft_for_page(&closed_page_id) {
             return;
         }
         self.modal = None;
@@ -668,6 +671,12 @@ impl State {
             self.active -= 1;
         } else {
             self.active = self.active.min(self.tabs.len().saturating_sub(1));
+        }
+        if self.recorder.sheet.open
+            && self.recorder.sheet.page_id.as_deref() == Some(closed_page_id.as_str())
+            && self.tab().is_none_or(|t| t.page.id != closed_page_id)
+        {
+            self.close_transcript_sheet();
         }
         self.filter = TextEdit::new(
             self.tab()
@@ -783,6 +792,7 @@ impl State {
             self.sidebar_favorites.update_page(&page);
             self.sidebar_sections.update_page(&page);
             self.update_child_page(&page);
+            self.sync_recorder_owner_title(&page.id, &page.title);
         }
         if let Some(record) = saved {
             self.sync_record(&record);

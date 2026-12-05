@@ -234,6 +234,7 @@ impl State {
                         BlockKind::Divider
                             | BlockKind::ChildPage
                             | BlockKind::Image
+                            | BlockKind::Audio
                             | BlockKind::Graph
                             | BlockKind::Map
                             | BlockKind::Bookmark
