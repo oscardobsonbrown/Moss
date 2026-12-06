@@ -30,12 +30,16 @@ mod database_properties;
 mod database_views;
 #[path = "../src/drafts.rs"]
 mod drafts;
+#[path = "../src/editor_clipboard.rs"]
+mod editor_clipboard;
 #[path = "../src/editor_commands.rs"]
 mod editor_commands;
 #[path = "../src/editor_drag.rs"]
 mod editor_drag;
 #[path = "../src/editor_selection.rs"]
 mod editor_selection;
+#[path = "../src/editor_undo.rs"]
+mod editor_undo;
 #[path = "../src/emoji_catalog.rs"]
 mod emoji_catalog;
 #[path = "../src/filter_builder.rs"]

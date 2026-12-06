@@ -8,7 +8,7 @@ use crate::{
 };
 use rune::*;
 
-const SHEET_WIDTH: f32 = 368.;
+const SHEET_WIDTH: f32 = super::side_sheet::DEFAULT_WIDTH;
 
 fn eq_bars(level: f32, active: bool, paused: bool, t: Theme) -> El {
     let color = if active {
@@ -488,130 +488,111 @@ pub fn transcript_sheet(s: &State, t: Theme) -> Option<El> {
             .children(live_partial)
     });
 
-    Some(
-        col()
-            .key("transcript-overlay-sheet")
-            .pin(None, Some(0.), Some(0.), Some(0.))
-            .w(SHEET_WIDTH)
-            .fill(t.bg)
-            .shadow(
-                -6.,
-                20.,
-                Color::BLACK.alpha(if t.dark { 0.36 } else { 0.08 }),
-            )
-            .role("complementary")
-            .label(if is_live {
-                "Live Transcript"
-            } else {
-                "Transcript"
-            })
-            // Crisp 1 px left divider running full height below the window tab strip
-            .child(
-                el().w(1.)
-                    .h_full()
-                    .pin(Some(0.), Some(0.), None, Some(0.))
-                    .fill(t.line)
-                    .inert(),
-            )
+    Some(super::side_sheet::sheet(
+        "transcript-overlay-sheet",
+        SHEET_WIDTH,
+        0.,
+        0.,
+        None,
+        if is_live {
+            "Live Transcript"
+        } else {
+            "Transcript"
+        },
+        t,
+        [
             // 42 pt top utility bar aligned with page-toolbar: top-left × close button
-            .child(
-                row()
-                    .w_full()
-                    .h(super::PAGE_TOOLBAR_HEIGHT)
-                    .px(12.)
-                    .center_y()
-                    .child(
-                        row()
-                            .key("transcript-sheet-close")
-                            .role("button")
-                            .label("Close transcript")
-                            .focusable(true)
-                            .size(28., 28.)
-                            .radius(5.)
-                            .hover(t.hover)
-                            .press(t.selected)
-                            .center()
-                            .child(rune::icon(&phosphor::X, 15.).color(t.muted))
-                            .on_press_tx(|s: &mut State, tx| {
-                                tx.instant();
-                                s.close_transcript_sheet();
-                            }),
-                    )
-                    .child(el().grow(1.))
-                    .children(live_session.map(|sess| {
-                        let (dot_color, badge_text) = match sess.phase {
-                            RecorderPhase::Paused => {
-                                (rune::color::oklch(0.68, 0.14, 75.), "Paused")
-                            }
-                            RecorderPhase::Processing => (t.blue, "Processing…"),
-                            _ => (t.error, "Live"),
-                        };
-                        row()
-                            .gap(6.)
-                            .center_y()
-                            .pr(4.)
-                            .child(el().size(6., 6.).radius(3.).fill(dot_color))
-                            .child(
-                                text(badge_text)
-                                    .font(TextStyle::new(12., 500.).family(Family::Sans))
-                                    .color(t.muted),
-                            )
-                    }))
-                    .children((!is_live && sheet.recording_id.is_some()).then(|| {
-                        row()
-                            .key("transcript-sheet-delete")
-                            .role("button")
-                            .label("Delete recording")
-                            .focusable(true)
-                            .size(28., 28.)
-                            .radius(5.)
-                            .hover(t.hover)
-                            .press(t.selected)
-                            .center()
-                            .child(rune::icon(&phosphor::TRASH, 15.).color(t.muted))
-                            .on_press_tx(|s: &mut State, tx| {
-                                tx.instant();
-                                s.delete_current_sheet_recording();
-                            })
-                    })),
-            )
-            // Generous Notion-style title + search directly below utility bar (no divider between title and search)
-            .child(
-                col()
-                    .w_full()
-                    .px(24.)
-                    .pt(6.)
-                    .pb(14.)
-                    .gap(12.)
-                    .child(
-                        text(if is_live {
-                            "Live Transcript"
-                        } else {
-                            "Transcript"
-                        })
-                        .font(TextStyle::new(22., 700.).family(Family::Sans).lh(28.))
-                        .color(t.text),
-                    )
-                    .child(
-                        super::inputs::field(
-                            &sheet.search,
-                            "transcript-search-input",
-                            "Search transcript…",
-                            t,
+            row()
+                .w_full()
+                .h(super::PAGE_TOOLBAR_HEIGHT)
+                .px(12.)
+                .center_y()
+                .child(
+                    row()
+                        .key("transcript-sheet-close")
+                        .role("button")
+                        .label("Close transcript")
+                        .focusable(true)
+                        .size(28., 28.)
+                        .radius(5.)
+                        .hover(t.hover)
+                        .press(t.selected)
+                        .center()
+                        .child(rune::icon(&phosphor::X, 15.).color(t.muted))
+                        .on_press_tx(|s: &mut State, tx| {
+                            tx.instant();
+                            s.close_transcript_sheet();
+                        }),
+                )
+                .child(el().grow(1.))
+                .children(live_session.map(|sess| {
+                    let (dot_color, badge_text) = match sess.phase {
+                        RecorderPhase::Paused => (rune::color::oklch(0.68, 0.14, 75.), "Paused"),
+                        RecorderPhase::Processing => (t.blue, "Processing…"),
+                        _ => (t.error, "Live"),
+                    };
+                    row()
+                        .gap(6.)
+                        .center_y()
+                        .pr(4.)
+                        .child(el().size(6., 6.).radius(3.).fill(dot_color))
+                        .child(
+                            text(badge_text)
+                                .font(TextStyle::new(12., 500.).family(Family::Sans))
+                                .color(t.muted),
                         )
-                        .label("Search transcript")
-                        .on_edit(|s: &mut State| &mut s.recorder.sheet.search),
-                    ),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .px(24.)
-                    .child(el().w_full().h(1.).fill(t.line)),
-            )
+                }))
+                .children((!is_live && sheet.recording_id.is_some()).then(|| {
+                    row()
+                        .key("transcript-sheet-delete")
+                        .role("button")
+                        .label("Delete recording")
+                        .focusable(true)
+                        .size(28., 28.)
+                        .radius(5.)
+                        .hover(t.hover)
+                        .press(t.selected)
+                        .center()
+                        .child(rune::icon(&phosphor::TRASH, 15.).color(t.muted))
+                        .on_press_tx(|s: &mut State, tx| {
+                            tx.instant();
+                            s.delete_current_sheet_recording();
+                        })
+                })),
+            // Generous Notion-style title + search directly below utility bar (no divider between title and search)
+            col()
+                .w_full()
+                .px(24.)
+                .pt(6.)
+                .pb(14.)
+                .gap(12.)
+                .child(
+                    text(if is_live {
+                        "Live Transcript"
+                    } else {
+                        "Transcript"
+                    })
+                    .font(TextStyle::new(22., 700.).family(Family::Sans).lh(28.))
+                    .color(t.text),
+                )
+                .child(
+                    super::inputs::field(
+                        &sheet.search,
+                        "transcript-search-input",
+                        "Search transcript…",
+                        t,
+                    )
+                    .label("Search transcript")
+                    .on_edit(|s: &mut State| &mut s.recorder.sheet.search),
+                ),
+            row()
+                .w_full()
+                .px(24.)
+                .child(el().w_full().h(1.).fill(t.line)),
             // Scrollable turn list (memoized against 10 Hz pill EQ ticks)
-            .child(turn_list),
-    )
+            turn_list,
+        ],
+    ))
 }
 
 /// Persistent stationary floating bottom recorder pill.

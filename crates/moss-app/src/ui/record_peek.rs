@@ -4,23 +4,23 @@ use crate::text_colors::Channel;
 use moss_core::BlockKind;
 use rune::*;
 
-pub fn side(s: &State, cx: &Cx<State>, t: Theme, width: f32) -> Option<El> {
+pub fn side(s: &State, cx: &Cx<State>, t: Theme, width: f32, right_inset: f32) -> Option<El> {
     let peek = s.record_peek.as_ref()?;
     if peek.mode != PeekMode::Side {
         return None;
     }
     Some(
-        panel(s, cx, t)
-            .key("record-peek-side")
-            .w(width)
-            .min_w(width)
-            .h_full()
-            .child(
-                el().key("record-peek-divider")
-                    .w(1.)
-                    .pin(Some(0.), Some(0.), None, Some(0.))
-                    .fill(t.line),
-            ),
+        super::side_sheet::sheet(
+            "record-peek-side",
+            width,
+            super::CHROME_EDGE,
+            right_inset,
+            Some("record-peek-divider"),
+            "Record side peek",
+            t,
+            [panel(s, cx, t).w_full().grow(1.).min_h(0.)],
+        )
+        .raise(),
     )
 }
 
@@ -182,8 +182,13 @@ fn panel(s: &State, cx: &Cx<State>, t: Theme) -> El {
         .child(el().h(22.));
     let selection_page = page_id.clone();
     let list_meta = super::editor_layout::list_items(&peek.blocks, scale);
-    let mut block_views = Vec::with_capacity(peek.blocks.len());
+    let visible = super::editor_layout::visible_block_mask(&peek.blocks);
+    let mut block_views: Vec<Option<El>> = Vec::with_capacity(peek.blocks.len());
     for (i, (block, (number, marker_width))) in peek.blocks.iter().zip(list_meta).enumerate() {
+        if !visible[i] {
+            block_views.push(None);
+            continue;
+        }
         let view = (|| {
             let kind = block.block.kind;
             if kind == BlockKind::Image {
@@ -307,14 +312,14 @@ fn panel(s: &State, cx: &Cx<State>, t: Theme) -> El {
         } else {
             row
         };
-        block_views.push(super::editor_layout::decorate_for(
+        block_views.push(Some(super::editor_layout::decorate_for(
             s,
             page_id,
             &block.block.id,
             row,
             t,
             true,
-        ));
+        )));
     }
     content = content
         .children(super::editor_layout::group_peek(s, peek, block_views, t))

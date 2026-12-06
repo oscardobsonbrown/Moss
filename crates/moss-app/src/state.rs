@@ -61,6 +61,7 @@ pub struct Tab {
     pub timeline_start: chrono::NaiveDate,
     pub(crate) dirty_title: bool,
     pub(crate) dirty_blocks: bool,
+    pub(crate) editor_history: crate::editor_undo::EditorHistory,
 }
 pub struct CellTarget {
     pub record_id: String,
@@ -86,6 +87,7 @@ pub struct RecordPeek {
     pub mode: PeekMode,
     pub dirty_title: bool,
     pub dirty_blocks: bool,
+    pub(crate) editor_history: crate::editor_undo::EditorHistory,
 }
 pub struct NewItemDraft {
     pub record: Option<Record>,

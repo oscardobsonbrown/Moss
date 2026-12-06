@@ -2,6 +2,7 @@ use crate::state::{EditableBlock, State};
 use moss_core::{Block, BlockKind};
 use rune::{Drag, Key, KeyEvent, Phase, TextEdit, Tx};
 
+#[derive(Clone)]
 pub struct Selection {
     pub page_id: String,
     pub peek: bool,
@@ -244,7 +245,7 @@ mod tests {
             rt.frame(0.02);
             assert_eq!(
                 clipboard.text().as_deref().map(String::as_str),
-                Some("First\nSecond")
+                Some("First\n- [ ] Second")
             );
             rt.key(KeyEvent {
                 key: Key::Backspace,
@@ -351,6 +352,106 @@ impl State {
         }
         let peek = selection.peek;
         let ids = selection.ids.clone();
+        // Extend block selection with Shift+Up / Shift+Down.
+        if matches!(event.key, Key::Up | Key::Down)
+            && event.mods.shift
+            && !event.mods.cmd
+            && !event.mods.alt
+            && !event.mods.ctrl
+        {
+            let blocks = if peek {
+                &self.record_peek.as_ref().unwrap().blocks
+            } else {
+                &self.tab().unwrap().blocks
+            };
+            let visible = crate::ui::editor_layout::visible_block_mask(blocks);
+            let first = blocks.iter().position(|b| ids.contains(&b.block.id));
+            let last = blocks.iter().rposition(|b| ids.contains(&b.block.id));
+            if let (Some(first), Some(last)) = (first, last) {
+                let (new_first, new_last) = if event.key == Key::Up {
+                    let prev = (0..first).rev().find(|&i| visible[i]).unwrap_or(first);
+                    (prev, last)
+                } else {
+                    let next = ((last + 1)..blocks.len())
+                        .find(|&i| visible[i])
+                        .unwrap_or(last);
+                    (first, next)
+                };
+                let next_ids: Vec<String> = blocks[new_first..=new_last]
+                    .iter()
+                    .enumerate()
+                    .filter(|(offset, _)| visible[new_first + offset])
+                    .map(|(_, b)| b.block.id.clone())
+                    .collect();
+                if let Some(sel) = self.editor_selection.as_mut() {
+                    sel.ids = next_ids;
+                }
+                tx.instant();
+                return true;
+            }
+        }
+        // Move selected blocks up / down with Cmd+Shift+Up / Cmd+Shift+Down.
+        if matches!(event.key, Key::Up | Key::Down)
+            && event.mods.cmd
+            && event.mods.shift
+            && !event.mods.alt
+            && !event.mods.ctrl
+        {
+            if self.editor_move_blocks_vertical(&ids, event.key == Key::Up, peek, Some(tx)) {
+                tx.instant();
+                return true;
+            }
+        }
+        // Batch indent / outdent with Tab / Shift+Tab or Cmd+] / Cmd+[.
+        if (event.key == Key::Tab && !event.mods.cmd && !event.mods.alt && !event.mods.ctrl)
+            || (matches!(event.key, Key::Command(']' | '[')) && !event.mods.alt && !event.mods.ctrl)
+        {
+            let outdent = event.key == Key::Command('[') || event.mods.shift;
+            if self.editor_indent_blocks(&ids, outdent, peek) {
+                tx.instant();
+                return true;
+            }
+            if event.key == Key::Tab {
+                tx.instant();
+                return true;
+            }
+        }
+        // Select all blocks with Cmd+A.
+        if event.key == Key::Command('a') && !event.mods.shift && !event.mods.alt {
+            return self.editor_select_all_blocks(peek, tx);
+        }
+        // Duplicate selected blocks with Cmd+D.
+        if event.key == Key::Command('d') && !event.mods.shift && !event.mods.alt {
+            if self.editor_duplicate_blocks(&ids, peek, Some(tx)) {
+                tx.instant();
+                return true;
+            }
+        }
+        // Turn into menu on selected blocks with Cmd+/.
+        if event.key == Key::Command('/') && !event.mods.shift && !event.mods.alt {
+            if let Some(first_id) = ids.first() {
+                let anchor = if peek {
+                    format!("peek-drag-block-{first_id}")
+                } else {
+                    format!("block-{first_id}")
+                };
+                self.open_block_commands_in(
+                    first_id,
+                    &anchor,
+                    crate::block_commands::BlockCommandMode::Change,
+                    peek,
+                );
+                tx.instant();
+                return true;
+            }
+        }
+        // Quick convert selected blocks with Cmd+Opt+0..8.
+        if let Some(kind) = quick_convert_kind(event) {
+            if self.editor_quick_convert(&ids, kind, peek) {
+                tx.instant();
+                return true;
+            }
+        }
         if matches!(event.key, Key::Up | Key::Down | Key::Enter)
             && !event.mods.cmd
             && !event.mods.alt
@@ -371,24 +472,27 @@ impl State {
                     .collect()
             };
             if let (Some(&first), Some(&last)) = (indices.first(), indices.last()) {
-                let count = if peek {
-                    self.record_peek.as_ref().unwrap().blocks.len()
-                } else {
-                    self.tab().unwrap().blocks.len()
+                let visible = {
+                    let blocks = if peek {
+                        &self.record_peek.as_ref().unwrap().blocks
+                    } else {
+                        &self.tab().unwrap().blocks
+                    };
+                    crate::ui::editor_layout::visible_block_mask(blocks)
                 };
                 match event.key {
                     Key::Up => {
-                        if first == 0 {
-                            self.focus_editor_title(peek, true);
+                        if let Some(prev) = (0..first).rev().find(|&i| visible[i]) {
+                            self.focus_block_index(prev, None, peek, Some(tx));
                         } else {
-                            self.focus_block_index(first - 1, None, peek, Some(tx));
+                            self.focus_editor_title(peek, true);
                         }
                         tx.instant();
                         return true;
                     }
                     Key::Down => {
-                        if last + 1 < count {
-                            self.focus_block_index(last + 1, Some(0), peek, Some(tx));
+                        if let Some(next) = ((last + 1)..visible.len()).find(|&i| visible[i]) {
+                            self.focus_block_index(next, Some(0), peek, Some(tx));
                             tx.instant();
                             return true;
                         }
@@ -413,7 +517,8 @@ impl State {
                 }
             }
         }
-        if event.key == Key::Command('c') {
+        if matches!(event.key, Key::Command('c') | Key::Command('x')) {
+            let is_cut = event.key == Key::Command('x');
             let (blocks, links) = if peek {
                 let page = self.record_peek.as_ref().unwrap();
                 (&page.blocks, &page.page_links)
@@ -438,39 +543,23 @@ impl State {
                 tx.instant();
                 return true;
             }
-            let text = blocks
+            let selected_refs: Vec<&EditableBlock> = blocks
                 .iter()
                 .filter(|block| ids.contains(&block.block.id))
-                .map(|block| match block.block.kind {
-                    BlockKind::ChildPage => block.block.config["page_id"]
-                        .as_str()
-                        .and_then(|id| links.get(id))
-                        .map(|page| page.title.clone())
-                        .unwrap_or_default(),
-                    BlockKind::Bookmark => {
-                        block.block.config["url"].as_str().unwrap_or("").to_owned()
-                    }
-                    BlockKind::Audio => {
-                        let dur = block.block.config["duration_ms"].as_u64().unwrap_or(0);
-                        format!(
-                            "{} ({})",
-                            if block.block.text.trim().is_empty() {
-                                "Transcript"
-                            } else {
-                                block.block.text.trim()
-                            },
-                            crate::recorder::format_duration_ms(dur)
-                        )
-                    }
-                    _ => block.edit.text.clone(),
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            tx.copy(text);
-            return true;
+                .collect();
+            let content = crate::editor_clipboard::serialize_blocks(&selected_refs, links);
+            tx.copy_rich(content);
+            if !is_cut {
+                return true;
+            }
         }
-        if matches!(event.key, Key::Backspace | Key::Delete) {
-            let page_id = selection.page_id.clone();
+        if matches!(event.key, Key::Backspace | Key::Delete | Key::Command('x')) {
+            self.push_editor_undo(peek);
+            let page_id = self
+                .editor_selection
+                .as_ref()
+                .map(|s| s.page_id.clone())
+                .unwrap_or_default();
             let mut deleted_recordings = Vec::new();
             let first_removed = {
                 let blocks = if peek {
@@ -511,5 +600,26 @@ impl State {
             return true;
         }
         false
+    }
+}
+
+pub fn quick_convert_kind(event: &KeyEvent) -> Option<BlockKind> {
+    if !event.mods.alt || event.mods.ctrl || event.mods.shift {
+        return None;
+    }
+    let Key::Command(ch) = event.key else {
+        return None;
+    };
+    match ch {
+        '0' | 'º' => Some(BlockKind::Paragraph),
+        '1' | '¡' => Some(BlockKind::Heading1),
+        '2' | '™' => Some(BlockKind::Heading2),
+        '3' | '£' => Some(BlockKind::Heading3),
+        '4' | '¢' => Some(BlockKind::Todo),
+        '5' | '∞' => Some(BlockKind::BulletedList),
+        '6' | '§' => Some(BlockKind::NumberedList),
+        '7' | '¶' => Some(BlockKind::Toggle),
+        '8' | '•' => Some(BlockKind::Code),
+        _ => None,
     }
 }

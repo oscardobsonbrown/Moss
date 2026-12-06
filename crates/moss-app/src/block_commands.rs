@@ -15,6 +15,7 @@ pub enum BlockCommandMode {
 pub struct BlockCommands {
     pub page_id: String,
     pub block_id: String,
+    pub target_ids: Vec<String>,
     pub anchor: String,
     pub mode: BlockCommandMode,
     pub selected: usize,
@@ -76,7 +77,7 @@ fn is_text_type(kind: BlockKind) -> bool {
 
 fn set_kind(block: &mut EditableBlock, kind: BlockKind) {
     block.block.checked &= block.block.kind == BlockKind::Todo && kind == BlockKind::Todo;
-    if !crate::ui::editor_layout::is_list_kind(kind) {
+    if !crate::ui::editor_layout::is_indentable_kind(kind) {
         block.block.depth = 0;
     }
     block.block.kind = kind;
@@ -205,6 +206,17 @@ impl State {
             return;
         }
         let page_id = page_id.to_owned();
+        let target_ids = if mode == BlockCommandMode::Change
+            && let Some(sel) = self.editor_selection.as_ref().filter(|sel| {
+                sel.page_id == page_id
+                    && sel.peek == peek
+                    && sel.ids.len() > 1
+                    && sel.ids.iter().any(|id| id == block_id)
+            }) {
+            sel.ids.clone()
+        } else {
+            vec![block_id.into()]
+        };
         if !peek {
             self.modal = None;
         }
@@ -213,6 +225,7 @@ impl State {
         self.block_commands = Some(BlockCommands {
             page_id,
             block_id: block_id.into(),
+            target_ids,
             anchor: anchor.into(),
             mode,
             selected: 0,
@@ -367,12 +380,45 @@ impl State {
         if menu.error.is_some() {
             return;
         }
-        let (page_id, block_id, mode, peek) = (
+        let (page_id, block_id, target_ids, mode, peek) = (
             menu.page_id.clone(),
             menu.block_id.clone(),
+            menu.target_ids.clone(),
             menu.mode,
             menu.peek,
         );
+        // Batch Turn Into for multi-block selections.
+        if mode == BlockCommandMode::Change
+            && target_ids.len() > 1
+            && crate::editor_commands::is_text_block(kind)
+        {
+            self.push_editor_undo(peek);
+            if let Some(blocks) = self.editor_blocks_mut_for_page(&page_id, peek) {
+                for b in blocks.iter_mut() {
+                    if target_ids.contains(&b.block.id)
+                        && crate::editor_commands::is_text_block(b.block.kind)
+                    {
+                        b.block.checked &=
+                            b.block.kind == BlockKind::Todo && kind == BlockKind::Todo;
+                        if !crate::ui::editor_layout::is_indentable_kind(kind) {
+                            b.block.depth = 0;
+                        }
+                        b.block.kind = kind;
+                    }
+                }
+            }
+            self.save_editor_blocks(peek);
+            if self.editor_blocks_dirty(peek) {
+                if let Some(menu) = &mut self.block_commands {
+                    menu.error = Some("Block change is not saved. Retry to keep it.".into());
+                }
+            } else {
+                self.block_commands = None;
+                self.block_command_search.focused = false;
+            }
+            return;
+        }
+        self.push_editor_undo(peek);
         let Some(blocks) = self.editor_blocks_mut_for_page(&page_id, peek) else {
             if let Some(menu) = &mut self.block_commands {
                 menu.error = Some("The page is no longer open.".into());
@@ -589,7 +635,51 @@ impl State {
         if menu.error.is_some() || menu.mode != BlockCommandMode::Change {
             return;
         }
-        let (page_id, block_id, peek) = (menu.page_id.clone(), menu.block_id.clone(), menu.peek);
+        let (page_id, block_id, target_ids, peek) = (
+            menu.page_id.clone(),
+            menu.block_id.clone(),
+            menu.target_ids.clone(),
+            menu.peek,
+        );
+        if target_ids.len() > 1 {
+            if duplicate {
+                if !self.editor_duplicate_blocks(&target_ids, peek, None) {
+                    if let Some(menu) = &mut self.block_commands {
+                        menu.error = Some("Selected blocks cannot be duplicated.".into());
+                    }
+                    return;
+                }
+            } else {
+                self.push_editor_undo(peek);
+                let first_removed = {
+                    let Some(blocks) = self.editor_blocks_mut_for_page(&page_id, peek) else {
+                        return;
+                    };
+                    let first = blocks
+                        .iter()
+                        .position(|b| target_ids.contains(&b.block.id))
+                        .unwrap_or(0);
+                    blocks.retain(|b| !target_ids.contains(&b.block.id));
+                    if blocks.is_empty() {
+                        blocks.push(EditableBlock {
+                            block: Block::paragraph(&page_id, "", 0),
+                            edit: TextEdit::new("").rich(),
+                        });
+                    }
+                    crate::editor_drag::normalize(blocks);
+                    first
+                };
+                self.editor_selection = None;
+                self.focus_after_removal(first_removed, peek, None);
+                self.save_editor_blocks(peek);
+            }
+            if !self.editor_blocks_dirty(peek) {
+                self.block_commands = None;
+                self.block_command_search.focused = false;
+            }
+            return;
+        }
+        self.push_editor_undo(peek);
         let Some(blocks) = self.editor_blocks_mut_for_page(&page_id, peek) else {
             return;
         };

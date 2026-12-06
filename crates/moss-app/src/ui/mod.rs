@@ -49,6 +49,7 @@ mod record_peek;
 mod recorder;
 mod settings;
 mod shell;
+mod side_sheet;
 mod sidebar_actions;
 mod sidebar_section_menu;
 mod sidebar_sections;
@@ -78,8 +79,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .record_peek
         .as_ref()
         .is_some_and(|peek| peek.mode == crate::state::PeekMode::Side);
-    // A side peek needs room for both page panes at the minimum window size.
-    let resize_width = window_width - if has_side_peek { 240. } else { 0. };
+    let resize_width = window_width;
     let expanded_sidebar_width = s.sidebar_width(resize_width);
     let sidebar_width = if s.sidebar_collapsed() {
         COLLAPSED_SIDEBAR_WIDTH
@@ -122,7 +122,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         0.
     };
     let peek_width = if has_side_peek {
-        (available_width / 2.).min(420.)
+        let max_overlay = (window_width - COLLAPSED_SIDEBAR_WIDTH - comments_width).max(240.);
+        (available_width * 0.5)
+            .clamp(side_sheet::DEFAULT_WIDTH, 420.)
+            .min(max_overlay)
     } else {
         0.
     };
@@ -161,6 +164,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         if s.paste_editor_image_content(anchor.as_deref(), peek, content) {
             s.editor_selection = None;
             tx.instant();
+        } else if s.paste_into_editor_selection(peek, content, Some(tx)) {
+            tx.instant();
         }
     })
     .on_key(|s: &mut State, event, tx| {
@@ -184,9 +189,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 s,
                 cx,
                 t,
-                (available_width - peek_width - comments_width).max(0.),
+                (available_width - comments_width).max(0.),
             ))
-            .children(record_peek::side(s, cx, t, peek_width))
             .children(
                 (!center_peek_comments)
                     .then(|| comments::panel(s, t, comments_width))
@@ -204,10 +208,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Sticky and frozen Table cells are raised. Raise the later root
     // overlays too, so both paint and pointer input follow overlay order.
     .child(sidebar_surface::view(s, t, expanded_sidebar_width).raise())
+    .children(record_peek::side(s, cx, t, peek_width, comments_width))
     .children(record_peek::center(s, cx, t).map(El::raise))
-    .children(
-        recorder::floating_pill(s, t, sidebar_width, peek_width + comments_width).map(El::raise),
-    )
+    .children(recorder::floating_pill(s, t, sidebar_width, comments_width).map(El::raise))
     .children(text_toolbar::view(s, cx, t).map(El::raise))
     .children(database_new::menu(s, t).map(El::raise))
     .children(database::undated_overlay(s, t).map(El::raise))

@@ -234,6 +234,7 @@ impl State {
                 timeline_start: chrono::Local::now().date_naive(),
                 dirty_title: false,
                 dirty_blocks: false,
+                editor_history: Default::default(),
             };
             if crate::table_window::supported(&tab) {
                 tab.table_window = Some(crate::table_window::TableWindow::new(tab.records.len()));

@@ -101,6 +101,7 @@ impl State {
                     .collect(),
                 dirty_title: false,
                 dirty_blocks: false,
+                editor_history: Default::default(),
             })
         })();
         match result {

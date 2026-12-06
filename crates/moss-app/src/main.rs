@@ -13,9 +13,13 @@ mod dashboard_view;
 mod database_properties;
 mod database_views;
 mod drafts;
+mod editor_clipboard;
 mod editor_commands;
 mod editor_drag;
+#[cfg(test)]
+mod editor_lists_paste_tests;
 mod editor_selection;
+mod editor_undo;
 mod emoji_catalog;
 #[cfg(test)]
 mod feature_perf_bench;
@@ -185,6 +189,23 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if let Key::Command(c) = event.key {
         match c {
+            'z' if tx.focused().is_none() && s.modal.is_none() && s.block_commands.is_none() => {
+                let peek = s.record_peek.is_some();
+                let is_doc = peek
+                    || s.tab()
+                        .is_some_and(|t| !t.choosing_type && t.database.is_none());
+                if is_doc {
+                    let handled = if event.mods.shift {
+                        s.editor_redo(peek, Some(tx))
+                    } else {
+                        s.editor_undo(peek, Some(tx))
+                    };
+                    if handled {
+                        tx.instant();
+                        return true;
+                    }
+                }
+            }
             'k' | 'p' => {
                 tx.instant();
                 s.open_search();

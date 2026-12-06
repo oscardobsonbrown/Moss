@@ -270,6 +270,13 @@ impl State {
     }
 
     pub fn add_block_in(&mut self, after: usize, peek: bool) {
+        self.add_block_in_inner(after, peek, true);
+    }
+
+    pub(crate) fn add_block_in_inner(&mut self, after: usize, peek: bool, record_undo: bool) {
+        if record_undo {
+            self.push_editor_undo(peek);
+        }
         let Some((page_id, _, blocks, _)) = self.editor_surface_mut(peek) else {
             return;
         };
@@ -291,18 +298,32 @@ impl State {
         edit.focused = false;
         suffix.set_caret(0);
         suffix.focused = true;
+        let source_kind = blocks[after].block.kind;
+        let source_depth = blocks[after].block.depth;
+        let source_collapsed = blocks[after].block.config["collapsed"]
+            .as_bool()
+            .unwrap_or(false);
         let mut block = Block::paragraph(&page_id, &suffix.text, after as i64 + 1);
         crate::text_colors::copy_suffix(&blocks[after].block, &mut block, end);
         crate::editor_drag::copy_column(&blocks[after].block, &mut block);
-        if matches!(
-            blocks[after].block.kind,
-            BlockKind::BulletedList | BlockKind::NumberedList | BlockKind::Todo
-        ) {
-            block.kind = blocks[after].block.kind;
-            block.depth = blocks[after].block.depth;
+        let mut insert_at = after + 1;
+        if crate::ui::editor_layout::is_list_kind(source_kind) {
+            block.kind = source_kind;
+            block.depth = source_depth;
+        } else if source_kind == BlockKind::Toggle {
+            if source_collapsed {
+                insert_at = subtree_end(blocks, after);
+                block.depth = source_depth;
+            } else if !blocks[after].edit.text.is_empty() && suffix.text.is_empty() {
+                block.depth = (source_depth + 1).min(crate::ui::editor_layout::MAX_LIST_DEPTH);
+            } else {
+                block.depth = source_depth;
+            }
+        } else if crate::ui::editor_layout::is_indentable_kind(source_kind) && source_depth > 0 {
+            block.depth = source_depth;
         }
         blocks.insert(
-            after + 1,
+            insert_at,
             EditableBlock {
                 block,
                 edit: suffix,
@@ -374,29 +395,43 @@ impl State {
     }
 
     pub fn editor_backspace_in(&mut self, block_id: &str, peek: bool, tx: Option<&mut Tx>) -> bool {
+        let can_handle = self.editor_surface(peek).is_some_and(|(_, _, blocks, _)| {
+            let Some(index) = blocks.iter().position(|b| b.block.id == block_id) else {
+                return false;
+            };
+            if blocks[index].edit.preedit.is_some() || blocks[index].edit.range() != (0, 0) {
+                return false;
+            }
+            if blocks[index].block.kind == BlockKind::Divider
+                || (blocks[index].block.kind == BlockKind::Code
+                    && !blocks[index].edit.text.is_empty()
+                    && blocks[index].block.depth == 0)
+            {
+                return false;
+            }
+            blocks[index].block.depth > 0
+                || blocks[index].block.kind != BlockKind::Paragraph
+                || index > 0
+        });
+        if !can_handle {
+            return false;
+        }
+        self.push_editor_undo(peek);
         let Some((page_id, _, blocks, _)) = self.editor_surface_mut(peek) else {
             return false;
         };
         let Some(index) = blocks.iter().position(|b| b.block.id == block_id) else {
             return false;
         };
-        if blocks[index].edit.preedit.is_some() || blocks[index].edit.range() != (0, 0) {
-            return false;
+        // Outdent first on any indented block (list item or indented paragraph/quote/callout/code/toggle).
+        if crate::ui::editor_layout::is_indentable_kind(blocks[index].block.kind)
+            && blocks[index].block.depth > 0
+        {
+            blocks[index].block.depth -= 1;
+            self.save_editor_blocks(peek);
+            return true;
         }
         if blocks[index].block.kind != BlockKind::Paragraph {
-            if blocks[index].block.kind == BlockKind::Divider
-                || (blocks[index].block.kind == BlockKind::Code
-                    && !blocks[index].edit.text.is_empty())
-            {
-                return false;
-            }
-            if crate::ui::editor_layout::is_list_kind(blocks[index].block.kind)
-                && blocks[index].block.depth > 0
-            {
-                blocks[index].block.depth -= 1;
-                self.save_editor_blocks(peek);
-                return true;
-            }
             blocks[index].block.kind = BlockKind::Paragraph;
             blocks[index].block.checked = false;
             blocks[index].block.depth = 0;
@@ -406,9 +441,13 @@ impl State {
         if index == 0 {
             return false;
         }
-        let prev_kind = blocks[index - 1].block.kind;
+        let visible = crate::ui::editor_layout::visible_block_mask(blocks);
+        let Some(prev_index) = (0..index).rev().find(|&i| visible[i]) else {
+            return false;
+        };
+        let prev_kind = blocks[prev_index].block.kind;
         if prev_kind == BlockKind::Divider {
-            blocks.remove(index - 1);
+            blocks.remove(prev_index);
             let edit = &mut blocks[index - 1].edit;
             edit.focused = true;
             edit.set_caret(0);
@@ -418,8 +457,8 @@ impl State {
         }
         if is_text_block(prev_kind) {
             let current = blocks.remove(index);
-            merge_blocks(&mut blocks[index - 1], &current);
-            let target_id = blocks[index - 1].block.id.clone();
+            merge_blocks(&mut blocks[prev_index], &current);
+            let target_id = blocks[prev_index].block.id.clone();
             crate::editor_drag::normalize(blocks);
             self.save_editor_blocks(peek);
             if let Some(tx) = tx {
@@ -427,7 +466,7 @@ impl State {
             }
             return true;
         }
-        let prev_id = blocks[index - 1].block.id.clone();
+        let prev_id = blocks[prev_index].block.id.clone();
         if blocks[index].edit.text.is_empty() {
             blocks.remove(index);
             crate::editor_drag::normalize(blocks);
@@ -440,6 +479,28 @@ impl State {
     }
 
     pub fn editor_delete_in(&mut self, block_id: &str, peek: bool, tx: Option<&mut Tx>) -> bool {
+        let should_handle = self.editor_surface(peek).is_some_and(|(_, _, blocks, _)| {
+            let Some(index) = blocks.iter().position(|b| b.block.id == block_id) else {
+                return false;
+            };
+            if blocks[index].edit.preedit.is_some()
+                || blocks[index].edit.anchor != blocks[index].edit.focus
+            {
+                return false;
+            }
+            if blocks[index].edit.text.is_empty() {
+                return blocks.len() > 1
+                    || !matches!(
+                        blocks[index].block.kind,
+                        BlockKind::Paragraph | BlockKind::Divider
+                    );
+            }
+            blocks[index].edit.focus == blocks[index].edit.text.len() && index + 1 < blocks.len()
+        });
+        if !should_handle {
+            return false;
+        }
+        self.push_editor_undo(peek);
         let Some((page_id, _, blocks, _)) = self.editor_surface_mut(peek) else {
             return false;
         };
@@ -459,6 +520,7 @@ impl State {
                 ) {
                     blocks[index].block.kind = BlockKind::Paragraph;
                     blocks[index].block.checked = false;
+                    blocks[index].block.depth = 0;
                     self.save_editor_blocks(peek);
                     return true;
                 }
@@ -473,21 +535,25 @@ impl State {
         if blocks[index].edit.focus != blocks[index].edit.text.len() || index + 1 >= blocks.len() {
             return false;
         }
-        let next_kind = blocks[index + 1].block.kind;
+        let visible = crate::ui::editor_layout::visible_block_mask(blocks);
+        let Some(next_index) = ((index + 1)..blocks.len()).find(|&i| visible[i]) else {
+            return false;
+        };
+        let next_kind = blocks[next_index].block.kind;
         if next_kind == BlockKind::Divider {
-            blocks.remove(index + 1);
+            blocks.remove(next_index);
             crate::editor_drag::normalize(blocks);
             self.save_editor_blocks(peek);
             return true;
         }
         if is_text_block(next_kind) {
-            let next = blocks.remove(index + 1);
+            let next = blocks.remove(next_index);
             merge_blocks(&mut blocks[index], &next);
             crate::editor_drag::normalize(blocks);
             self.save_editor_blocks(peek);
             return true;
         }
-        let next_id = blocks[index + 1].block.id.clone();
+        let next_id = blocks[next_index].block.id.clone();
         blocks[index].edit.focused = false;
         self.select_single_block(page_id, peek, next_id, tx);
         true
@@ -531,44 +597,54 @@ impl State {
         if edit.preedit.is_some() || edit.anchor != edit.focus {
             return false;
         }
-        let (focus, len, col, count) = (
+        let (focus, len, col) = (
             edit.focus,
             edit.text.len(),
             char_column_on_line(&edit.text, edit.focus),
-            blocks.len(),
         );
+        let visible = crate::ui::editor_layout::visible_block_mask(blocks);
+        let prev_vis = (0..index).rev().find(|&i| visible[i]);
+        let next_vis = ((index + 1)..blocks.len()).find(|&i| visible[i]);
         match key {
             Key::Left if focus == 0 => {
-                if index == 0 {
-                    self.focus_editor_title(peek, true);
+                if let Some(prev) = prev_vis {
+                    self.focus_block_index(prev, None, peek, Some(tx));
                 } else {
-                    self.focus_block_index(index - 1, None, peek, Some(tx));
+                    self.focus_editor_title(peek, true);
                 }
             }
-            Key::Right if focus == len && index + 1 < count => {
-                self.focus_block_index(index + 1, Some(0), peek, Some(tx));
+            Key::Right if focus == len => {
+                if let Some(next) = next_vis {
+                    self.focus_block_index(next, Some(0), peek, Some(tx));
+                } else {
+                    return false;
+                }
             }
             Key::Up if at_first_line => {
-                if index == 0 {
-                    self.focus_editor_title(peek, true);
-                } else {
-                    let prev = &blocks[index - 1];
+                if let Some(prev_idx) = prev_vis {
+                    let prev = &blocks[prev_idx];
                     let caret = is_text_block(prev.block.kind).then(|| {
                         let last = prev.edit.text.rfind('\n').map_or(0, |i| i + 1);
                         last + byte_for_column(&prev.edit.text[last..], col)
                     });
-                    self.focus_block_index(index - 1, caret, peek, Some(tx));
+                    self.focus_block_index(prev_idx, caret, peek, Some(tx));
+                } else {
+                    self.focus_editor_title(peek, true);
                 }
             }
-            Key::Down if at_last_line && index + 1 < count => {
-                let next = &blocks[index + 1];
-                let caret = if is_text_block(next.block.kind) {
-                    let end = next.edit.text.find('\n').unwrap_or(next.edit.text.len());
-                    Some(byte_for_column(&next.edit.text[..end], col))
+            Key::Down if at_last_line => {
+                if let Some(next_idx) = next_vis {
+                    let next = &blocks[next_idx];
+                    let caret = if is_text_block(next.block.kind) {
+                        let end = next.edit.text.find('\n').unwrap_or(next.edit.text.len());
+                        Some(byte_for_column(&next.edit.text[..end], col))
+                    } else {
+                        Some(0)
+                    };
+                    self.focus_block_index(next_idx, caret, peek, Some(tx));
                 } else {
-                    Some(0)
-                };
-                self.focus_block_index(index + 1, caret, peek, Some(tx));
+                    return false;
+                }
             }
             _ => return false,
         }
@@ -636,30 +712,40 @@ impl State {
     }
 
     pub fn editor_enter_in(&mut self, block_id: &str, peek: bool) -> bool {
-        let Some(blocks) = self.editor_blocks_mut(peek) else {
+        let Some((index, kind, depth, is_empty)) =
+            self.editor_surface(peek).and_then(|(_, _, blocks, _)| {
+                let i = blocks.iter().position(|b| b.block.id == block_id)?;
+                Some((
+                    i,
+                    blocks[i].block.kind,
+                    blocks[i].block.depth,
+                    blocks[i].edit.text.is_empty(),
+                ))
+            })
+        else {
             return false;
         };
-        let Some(index) = blocks.iter().position(|b| b.block.id == block_id) else {
-            return false;
-        };
-        let block = &mut blocks[index];
-        if matches!(block.block.kind, BlockKind::Code | BlockKind::Divider) {
+        if matches!(kind, BlockKind::Code | BlockKind::Divider) {
             return false;
         }
-        if matches!(
-            block.block.kind,
-            BlockKind::BulletedList | BlockKind::NumberedList | BlockKind::Todo
-        ) && block.edit.text.is_empty()
+        if is_empty
+            && (crate::ui::editor_layout::is_list_kind(kind)
+                || (kind == BlockKind::Paragraph && depth > 0))
         {
-            if block.block.depth > 0 {
-                block.block.depth -= 1;
-            } else {
-                block.block.kind = BlockKind::Paragraph;
-                block.block.checked = false;
+            self.push_editor_undo(peek);
+            if let Some(blocks) = self.editor_blocks_mut(peek)
+                && let Some(block) = blocks.get_mut(index)
+            {
+                if block.block.depth > 0 {
+                    block.block.depth -= 1;
+                } else {
+                    block.block.kind = BlockKind::Paragraph;
+                    block.block.checked = false;
+                }
             }
             self.save_editor_blocks(peek);
         } else {
-            self.add_block_in(index, peek);
+            self.add_block_in_inner(index, peek, true);
         }
         true
     }
@@ -675,28 +761,31 @@ impl State {
     }
 
     pub fn editor_indent_list_in(&mut self, block_id: &str, peek: bool) -> bool {
+        let can_indent = self.editor_surface(peek).is_some_and(|(_, _, blocks, _)| {
+            let Some(index) = blocks.iter().position(|b| b.block.id == block_id) else {
+                return false;
+            };
+            if !crate::ui::editor_layout::is_indentable_kind(blocks[index].block.kind) || index == 0
+            {
+                return false;
+            }
+            let max_depth = crate::ui::editor_layout::max_child_depth(&blocks[index - 1].block);
+            blocks[index].block.depth < max_depth
+        });
+        if !can_indent {
+            return false;
+        }
+        self.push_editor_undo(peek);
         let Some(blocks) = self.editor_blocks_mut(peek) else {
             return false;
         };
         let Some(index) = blocks.iter().position(|b| b.block.id == block_id) else {
             return false;
         };
-        if !crate::ui::editor_layout::is_list_kind(blocks[index].block.kind) {
-            return false;
-        }
-        let max_depth =
-            if index > 0 && crate::ui::editor_layout::is_list_kind(blocks[index - 1].block.kind) {
-                (blocks[index - 1].block.depth + 1).min(crate::ui::editor_layout::MAX_LIST_DEPTH)
-            } else {
-                0
-            };
         let old_depth = blocks[index].block.depth;
-        if old_depth >= max_depth {
-            return false;
-        }
         blocks[index].block.depth = old_depth + 1;
         for child in blocks.iter_mut().skip(index + 1) {
-            if !crate::ui::editor_layout::is_list_kind(child.block.kind)
+            if !crate::ui::editor_layout::is_indentable_kind(child.block.kind)
                 || child.block.depth <= old_depth
             {
                 break;
@@ -709,22 +798,27 @@ impl State {
     }
 
     pub fn editor_outdent_list_in(&mut self, block_id: &str, peek: bool) -> bool {
+        let can_outdent = self.editor_surface(peek).is_some_and(|(_, _, blocks, _)| {
+            let Some(index) = blocks.iter().position(|b| b.block.id == block_id) else {
+                return false;
+            };
+            crate::ui::editor_layout::is_indentable_kind(blocks[index].block.kind)
+                && blocks[index].block.depth > 0
+        });
+        if !can_outdent {
+            return false;
+        }
+        self.push_editor_undo(peek);
         let Some(blocks) = self.editor_blocks_mut(peek) else {
             return false;
         };
         let Some(index) = blocks.iter().position(|b| b.block.id == block_id) else {
             return false;
         };
-        if !crate::ui::editor_layout::is_list_kind(blocks[index].block.kind) {
-            return false;
-        }
         let old_depth = blocks[index].block.depth;
-        if old_depth == 0 {
-            return false;
-        }
         blocks[index].block.depth = old_depth - 1;
         for child in blocks.iter_mut().skip(index + 1) {
-            if !crate::ui::editor_layout::is_list_kind(child.block.kind)
+            if !crate::ui::editor_layout::is_indentable_kind(child.block.kind)
                 || child.block.depth <= old_depth
             {
                 break;
@@ -742,38 +836,50 @@ impl State {
     }
 
     pub fn editor_markdown_space_in(&mut self, block_id: &str, peek: bool) -> bool {
+        let matched = self.editor_surface(peek).and_then(|(_, _, blocks, _)| {
+            let index = blocks.iter().position(|b| b.block.id == block_id)?;
+            let block = &blocks[index];
+            if block.block.kind != BlockKind::Paragraph || block.edit.text.contains('\n') {
+                return None;
+            }
+            let (start, end) = block.edit.range();
+            if start != end || end == 0 {
+                return None;
+            }
+            let prefix = &block.edit.text[..end];
+            let kind = match prefix {
+                "#" => BlockKind::Heading1,
+                "##" => BlockKind::Heading2,
+                "###" => BlockKind::Heading3,
+                "-" | "*" | "+" => BlockKind::BulletedList,
+                "1." | "a." | "i." => BlockKind::NumberedList,
+                "[]" | "[ ]" => BlockKind::Todo,
+                ">" => BlockKind::Toggle,
+                "\"" => BlockKind::Quote,
+                "---" if end == block.edit.text.len() => BlockKind::Divider,
+                _ if is_numeric_list_prefix(prefix) => BlockKind::NumberedList,
+                _ => return None,
+            };
+            Some((index, end, kind))
+        });
+        let Some((index, end, kind)) = matched else {
+            return false;
+        };
+        self.push_editor_undo(peek);
         let Some(blocks) = self.editor_blocks_mut(peek) else {
             return false;
         };
-        let Some(index) = blocks.iter().position(|b| b.block.id == block_id) else {
-            return false;
-        };
         let block = &mut blocks[index];
-        if block.block.kind != BlockKind::Paragraph {
-            return false;
-        }
-        let (start, end) = block.edit.range();
-        if start != end || end != block.edit.text.len() {
-            return false;
-        }
-        let kind = match block.edit.text.as_str() {
-            "#" => BlockKind::Heading1,
-            "##" => BlockKind::Heading2,
-            "###" => BlockKind::Heading3,
-            "-" | "*" | "+" => BlockKind::BulletedList,
-            "1." | "a." | "i." => BlockKind::NumberedList,
-            "[]" | "[ ]" => BlockKind::Todo,
-            ">" => BlockKind::Toggle,
-            "\"" => BlockKind::Quote,
-            "---" => BlockKind::Divider,
-            _ => return false,
-        };
         block.edit.set_selection(0, end);
         block.edit.insert("");
+        block.edit.set_caret(0);
         block.block.kind = kind;
         block.block.checked = false;
+        if !crate::ui::editor_layout::is_indentable_kind(kind) {
+            block.block.depth = 0;
+        }
         if kind == BlockKind::Divider {
-            self.add_block_in(index, peek);
+            self.add_block_in_inner(index, peek, false);
         } else {
             self.save_editor_blocks(peek);
         }
@@ -781,26 +887,376 @@ impl State {
     }
 
     pub fn editor_markdown_divider(&mut self, block_id: &str, peek: bool) -> bool {
+        let matched = self.editor_surface(peek).and_then(|(_, _, blocks, _)| {
+            let index = blocks.iter().position(|b| b.block.id == block_id)?;
+            let block = &blocks[index];
+            (block.block.kind == BlockKind::Paragraph
+                && block.edit.text == "--"
+                && block.edit.range() == (2, 2)
+                && block.edit.preedit.is_none())
+            .then_some(index)
+        });
+        let Some(index) = matched else {
+            return false;
+        };
+        self.push_editor_undo(peek);
         let Some(blocks) = self.editor_blocks_mut(peek) else {
+            return false;
+        };
+        let block = &mut blocks[index];
+        block.edit.set_selection(0, 2);
+        block.edit.insert("");
+        block.block.kind = BlockKind::Divider;
+        block.block.depth = 0;
+        self.add_block_in_inner(index, peek, false);
+        true
+    }
+
+    pub fn editor_indent_blocks(&mut self, ids: &[String], outdent: bool, peek: bool) -> bool {
+        if ids.is_empty() {
+            return false;
+        }
+        let target_indices: Vec<usize> = self
+            .editor_surface(peek)
+            .map(|(_, _, blocks, _)| {
+                blocks
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, b)| ids.contains(&b.block.id))
+                    .map(|(i, _)| i)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if target_indices.is_empty() {
+            return false;
+        }
+        let Some(blocks_ref) = self.editor_surface(peek).map(|(_, _, b, _)| b) else {
+            return false;
+        };
+        let would_change = if outdent {
+            target_indices.iter().any(|&i| {
+                crate::ui::editor_layout::is_indentable_kind(blocks_ref[i].block.kind)
+                    && blocks_ref[i].block.depth > 0
+            })
+        } else {
+            target_indices.iter().any(|&i| {
+                i > 0
+                    && crate::ui::editor_layout::is_indentable_kind(blocks_ref[i].block.kind)
+                    && blocks_ref[i].block.depth < crate::ui::editor_layout::MAX_LIST_DEPTH
+            })
+        };
+        if !would_change {
+            return false;
+        }
+        self.push_editor_undo(peek);
+        let Some(blocks) = self.editor_blocks_mut(peek) else {
+            return false;
+        };
+        let mut changed = false;
+        for &i in &target_indices {
+            if !crate::ui::editor_layout::is_indentable_kind(blocks[i].block.kind) {
+                continue;
+            }
+            if outdent {
+                if blocks[i].block.depth > 0 {
+                    blocks[i].block.depth -= 1;
+                    changed = true;
+                }
+            } else if i > 0 {
+                let max_depth = crate::ui::editor_layout::max_child_depth(&blocks[i - 1].block);
+                if blocks[i].block.depth < max_depth {
+                    blocks[i].block.depth += 1;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.save_editor_blocks(peek);
+        }
+        changed
+    }
+
+    pub fn editor_quick_convert(&mut self, ids: &[String], kind: BlockKind, peek: bool) -> bool {
+        if ids.is_empty() || !is_text_block(kind) {
+            return false;
+        }
+        let any_convertible = self.editor_surface(peek).is_some_and(|(_, _, blocks, _)| {
+            blocks
+                .iter()
+                .any(|b| ids.contains(&b.block.id) && is_text_block(b.block.kind))
+        });
+        if !any_convertible {
+            return false;
+        }
+        self.push_editor_undo(peek);
+        let Some(blocks) = self.editor_blocks_mut(peek) else {
+            return false;
+        };
+        for b in blocks.iter_mut() {
+            if ids.contains(&b.block.id) && is_text_block(b.block.kind) {
+                b.block.checked &= b.block.kind == BlockKind::Todo && kind == BlockKind::Todo;
+                b.block.kind = kind;
+                if !crate::ui::editor_layout::is_indentable_kind(kind) {
+                    b.block.depth = 0;
+                }
+            }
+        }
+        self.save_editor_blocks(peek);
+        true
+    }
+
+    pub fn editor_move_blocks_vertical(
+        &mut self,
+        ids: &[String],
+        up: bool,
+        peek: bool,
+        tx: Option<&mut Tx>,
+    ) -> bool {
+        if ids.is_empty() {
+            return false;
+        }
+        let range = self.editor_surface(peek).and_then(|(_, _, blocks, _)| {
+            let first = blocks.iter().position(|b| ids.contains(&b.block.id))?;
+            let last = blocks.iter().rposition(|b| ids.contains(&b.block.id))?;
+            let end = subtree_end(blocks, last).max(last + 1);
+            let visible = crate::ui::editor_layout::visible_block_mask(blocks);
+            if up {
+                if first == 0 {
+                    return None;
+                }
+                let root_depth = blocks[first].block.depth;
+                let mut prev = (0..first).rev().find(|&i| visible[i])?;
+                while prev > 0 && blocks[prev].block.depth > root_depth {
+                    prev -= 1;
+                }
+                Some((first, end, prev))
+            } else {
+                if end >= blocks.len() {
+                    return None;
+                }
+                let next_end = subtree_end(blocks, end).max(end + 1);
+                Some((first, end, next_end))
+            }
+        });
+        let Some((start, end, dest)) = range else {
+            return false;
+        };
+        self.push_editor_undo(peek);
+        let Some(blocks) = self.editor_blocks_mut(peek) else {
+            return false;
+        };
+        let moved: Vec<EditableBlock> = blocks.drain(start..end).collect();
+        let insert_at = if up {
+            dest
+        } else {
+            dest.saturating_sub(end - start).min(blocks.len())
+        };
+        let focus_id = moved
+            .iter()
+            .find(|b| b.edit.focused)
+            .map(|b| b.block.id.clone());
+        blocks.splice(insert_at..insert_at, moved);
+        // Clamp moved root depth to valid max depth at new position.
+        if insert_at < blocks.len()
+            && crate::ui::editor_layout::is_indentable_kind(blocks[insert_at].block.kind)
+        {
+            let max_depth = if insert_at == 0 {
+                0
+            } else {
+                crate::ui::editor_layout::max_child_depth(&blocks[insert_at - 1].block)
+            };
+            if blocks[insert_at].block.depth > max_depth {
+                let delta = blocks[insert_at].block.depth - max_depth;
+                let moved_len = end - start;
+                let slice_end = (insert_at + moved_len).min(blocks.len());
+                for b in &mut blocks[insert_at..slice_end] {
+                    b.block.depth = b.block.depth.saturating_sub(delta);
+                }
+            }
+        }
+        crate::editor_drag::normalize(blocks);
+        self.save_editor_blocks(peek);
+        if let (Some(tx), Some(id)) = (tx, focus_id) {
+            tx.scroll_into_view(input_key(&id, peek));
+        }
+        true
+    }
+
+    pub fn editor_duplicate_blocks(
+        &mut self,
+        ids: &[String],
+        peek: bool,
+        tx: Option<&mut Tx>,
+    ) -> bool {
+        if ids.is_empty() {
+            return false;
+        }
+        let range = self.editor_surface(peek).and_then(|(_, _, blocks, _)| {
+            let first = blocks.iter().position(|b| ids.contains(&b.block.id))?;
+            let last = blocks.iter().rposition(|b| ids.contains(&b.block.id))?;
+            let end = subtree_end(blocks, last).max(last + 1);
+            if blocks[first..end]
+                .iter()
+                .any(|b| b.block.kind == BlockKind::Audio)
+            {
+                return None;
+            }
+            Some((first, end))
+        });
+        let Some((start, end)) = range else {
+            return false;
+        };
+        self.push_editor_undo(peek);
+        let Some((page_id, _, blocks, _)) = self.editor_surface_mut(peek) else {
+            return false;
+        };
+        let was_focused = blocks.iter().any(|b| b.edit.focused);
+        for b in blocks.iter_mut() {
+            b.edit.focused = false;
+        }
+        let copies: Vec<EditableBlock> = blocks[start..end]
+            .iter()
+            .map(|b| {
+                let mut block = b.block.clone();
+                block.id = moss_core::new_id();
+                let mut edit = b.edit.clone();
+                edit.clear_history();
+                edit.focused = false;
+                EditableBlock { block, edit }
+            })
+            .collect();
+        let copy_ids: Vec<String> = copies.iter().map(|b| b.block.id.clone()).collect();
+        blocks.splice(end..end, copies);
+        if was_focused && copy_ids.len() == 1 && is_text_block(blocks[end].block.kind) {
+            let len = blocks[end].edit.text.len();
+            blocks[end].edit.set_caret(len);
+            blocks[end].edit.focused = true;
+            let focus_id = blocks[end].block.id.clone();
+            self.editor_selection = None;
+            self.save_editor_blocks(peek);
+            if let Some(tx) = tx {
+                tx.scroll_into_view(input_key(&focus_id, peek));
+            }
+        } else {
+            self.editor_selection = Some(crate::editor_selection::Selection {
+                page_id,
+                peek,
+                ids: copy_ids,
+                start: [0., 0.],
+                end: [0., 0.],
+                dragging: false,
+            });
+            if let Some(tx) = tx {
+                tx.blur();
+            }
+            self.save_editor_blocks(peek);
+        }
+        true
+    }
+
+    pub fn editor_select_all_blocks(&mut self, peek: bool, tx: &mut Tx) -> bool {
+        let Some((page_id, title, blocks, _)) = self.editor_surface_mut(peek) else {
+            return false;
+        };
+        if blocks.is_empty() {
+            return false;
+        }
+        title.focused = false;
+        let ids: Vec<String> = blocks
+            .iter_mut()
+            .map(|b| {
+                b.edit.focused = false;
+                b.block.id.clone()
+            })
+            .collect();
+        self.editor_selection = Some(crate::editor_selection::Selection {
+            page_id,
+            peek,
+            ids,
+            start: [0., 0.],
+            end: [0., 0.],
+            dragging: false,
+        });
+        tx.blur();
+        tx.instant();
+        true
+    }
+
+    pub fn editor_extend_selection_from_block(
+        &mut self,
+        block_id: &str,
+        down: bool,
+        peek: bool,
+        tx: &mut Tx,
+    ) -> bool {
+        let Some((page_id, title, blocks, _)) = self.editor_surface_mut(peek) else {
             return false;
         };
         let Some(index) = blocks.iter().position(|b| b.block.id == block_id) else {
             return false;
         };
-        let block = &mut blocks[index];
-        if block.block.kind != BlockKind::Paragraph
-            || block.edit.text != "--"
-            || block.edit.range() != (2, 2)
-            || block.edit.preedit.is_some()
-        {
+        let visible = crate::ui::editor_layout::visible_block_mask(blocks);
+        let neighbor = if down {
+            ((index + 1)..blocks.len()).find(|&i| visible[i])
+        } else {
+            (0..index).rev().find(|&i| visible[i])
+        };
+        let Some(neighbor) = neighbor else {
             return false;
+        };
+        title.focused = false;
+        for b in blocks.iter_mut() {
+            b.edit.focused = false;
         }
-        block.edit.set_selection(0, 2);
-        block.edit.insert("");
-        block.block.kind = BlockKind::Divider;
-        self.add_block_in(index, peek);
+        let (lo, hi) = (index.min(neighbor), index.max(neighbor));
+        let ids: Vec<String> = blocks[lo..=hi]
+            .iter()
+            .enumerate()
+            .filter(|(offset, _)| visible[lo + offset])
+            .map(|(_, b)| b.block.id.clone())
+            .collect();
+        self.editor_selection = Some(crate::editor_selection::Selection {
+            page_id,
+            peek,
+            ids,
+            start: [0., 0.],
+            end: [0., 0.],
+            dragging: false,
+        });
+        tx.blur();
+        tx.instant();
         true
     }
+}
+
+pub(crate) fn subtree_end(blocks: &[EditableBlock], start: usize) -> usize {
+    let Some(root) = blocks.get(start) else {
+        return start;
+    };
+    if !crate::ui::editor_layout::is_indentable_kind(root.block.kind) {
+        return start + 1;
+    }
+    let root_depth = root.block.depth;
+    let root_col = crate::editor_drag::column(&root.block);
+    let mut end = start + 1;
+    while end < blocks.len() {
+        let b = &blocks[end];
+        if !crate::ui::editor_layout::is_indentable_kind(b.block.kind)
+            || b.block.depth <= root_depth
+            || crate::editor_drag::column(&b.block) != root_col
+        {
+            break;
+        }
+        end += 1;
+    }
+    end
+}
+
+fn is_numeric_list_prefix(prefix: &str) -> bool {
+    let Some(digits) = prefix.strip_suffix('.') else {
+        return false;
+    };
+    !digits.is_empty() && digits.len() <= 6 && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
 #[cfg(test)]
