@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/moss-core", "crates/moss-engine", "crates/moss-maplibre", "crates/moss-app", "crates/moss-mcp", "crates/moss-updater"]
+members = ["crates/moss-core", "crates/moss-engine", "crates/moss-maplibre", "crates/moss-app", "crates/moss-mcp", "crates/moss-updater", "crates/moss-mobile-ffi"]
 default-members = ["crates/moss-app"]
 resolver = "3"
 

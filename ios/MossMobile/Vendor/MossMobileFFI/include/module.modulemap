@@ -1,0 +1,4 @@
+module MossMobileFFI {
+    header "moss_mobile_ffi.h"
+    export *
+}

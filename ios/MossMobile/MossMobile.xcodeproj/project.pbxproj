@@ -1,0 +1,763 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		03BDAE98CB60B7B128B49E40 /* DatabaseViewsExtended.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37D37878DE3E4D60F12277BD /* DatabaseViewsExtended.swift */; };
+		0936AF047CB35A2DD07AC447 /* BlockCells.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82FEAC0B26038886376A4D17 /* BlockCells.swift */; };
+		0B04BCE6ABEFEAC979AF9288 /* RootShellViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D71A11A9344F5EF5ED19B83 /* RootShellViewController.swift */; };
+		0D432A9B77908D48AA9AB5D6 /* DatabaseSettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88E90BB89519AB695486B2DE /* DatabaseSettingsSheet.swift */; };
+		2766ACCC332B1F0AA6DE1A6C /* MossGlass.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB3196C65F3BC4DD27CE30F3 /* MossGlass.swift */; };
+		293204750DDB3E5011FD25C1 /* MossPageTopBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 314AF4D7083DE8AAFD42A236 /* MossPageTopBar.swift */; };
+		2D0371E60726E7959DA633E2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C922E2022F45C49BCFF5778 /* SceneDelegate.swift */; };
+		2EC85225FDA14BEAF4F95592 /* CommentsSheetViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95C07A3BBBAF4692033B341A /* CommentsSheetViewController.swift */; };
+		3298999712FB5DC6A4C78A39 /* DatabaseViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73250C331ED967739663C2A0 /* DatabaseViewController.swift */; };
+		3ED49D0C041F3745974333F3 /* MossModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = EECF586A03115A1576BB45D5 /* MossModels.swift */; };
+		47D4FE285001CE9BB0DDF883 /* Geist.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 8CC53AF5D7531443F920217A /* Geist.ttf */; };
+		49CA67CB0CD1A83D7B276532 /* PageActionsSheetViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 045A1E49C6565260A93E5B5C /* PageActionsSheetViewController.swift */; };
+		50076D97589138C6B8223B59 /* MossBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 054568DA02B00D60BE013D0C /* MossBridge.swift */; };
+		5CFF15100A179CFBBB23C474 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2134097F9534621D43723309 /* AppDelegate.swift */; };
+		68EDE783888AEC9BAF46A0FE /* GeistSerif.ttf in Resources */ = {isa = PBXBuildFile; fileRef = BA479BBDA11D6CEEFE71055B /* GeistSerif.ttf */; };
+		70887C2E705F247E74B15F89 /* GeistMono-Italic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F2EBB8DABF63D410758ADFF2 /* GeistMono-Italic.ttf */; };
+		732466E8652C05ADC7B9943C /* MossIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = C472B6574BDFCFF68D18B8D4 /* MossIcons.swift */; };
+		74731C015EDA95681432FB17 /* MossAppCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7FD48B1F3D4CD929CAF80B0 /* MossAppCoordinator.swift */; };
+		7DA2DE090C7B51EF3A7E0DDF /* MossMobileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9BBDD1E0C8903DB81FBE45D /* MossMobileTests.swift */; };
+		8FB86E16D2C632E132FA6FCF /* HomeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2DB341E769027CF561EB328 /* HomeViewController.swift */; };
+		98C5C7E9EEF6FC8F8003BF80 /* Geist-Italic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 70107B13D95F37BB940F776B /* Geist-Italic.ttf */; };
+		9A29CC369018D4DE8B388816 /* DatabaseViewsCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36FADB84599B2178B3ABC070 /* DatabaseViewsCore.swift */; };
+		9EA12F7D71585825FC59F414 /* MossBottomFloatingBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DBF6A64925A71E7D9699291 /* MossBottomFloatingBar.swift */; };
+		A817796478931CC58CFE4B7C /* PeopleViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42286807615DAE4D6B6B1F50 /* PeopleViewController.swift */; };
+		A9154A4FF85BEAE660EAEF8D /* DatabasePopovers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B412EF50AE67AE9C8CBA11B /* DatabasePopovers.swift */; };
+		AD48D945DC45CC38639830F6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 4D77556F28CFD8DB8DDA15E2 /* Assets.xcassets */; };
+		AE487B62160ACFB6334E4146 /* RecordPageViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D877022E143C27BD76A09D /* RecordPageViewController.swift */; };
+		BC7787DCC3BD4FD26F49F5BB /* MossTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9278B374EC073ABAE1D7FB15 /* MossTheme.swift */; };
+		BFABCCC7E3476DCCD57AF14E /* TrashSheetViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 763013315C3869581CF43F57 /* TrashSheetViewController.swift */; };
+		C160EE6185F32678B07EE08D /* EditorAccessoryBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 453B1255CAF1003DEC78DDD4 /* EditorAccessoryBar.swift */; };
+		C583659D6130E1F526F8F21C /* PageViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B02A813B926147D7C902FAD6 /* PageViewController.swift */; };
+		C61237FFB088B8598BADE177 /* GeistMono.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 7404888E8B528CC497EA9862 /* GeistMono.ttf */; };
+		CAA70A62C1B262E36CD30AE8 /* MossMobileUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D29542EA035ABE3BF7270DE /* MossMobileUITests.swift */; };
+		D38995D524CE05AC60B83492 /* SettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F5CF256D54588ACCE327CC9 /* SettingsViewController.swift */; };
+		D7C53E1F9EAD372D0A0B49DE /* SearchSheetViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D98160E196BC3C11EF573FF8 /* SearchSheetViewController.swift */; };
+		D998DDF28B530721EC859B78 /* MeetingsShellViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60B827383C20A2F69724A168 /* MeetingsShellViewController.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		B4D6248EB3F9B8251EB3A565 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 8933D5214956219A0C8BB997 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 85B219A0E6039D4ACF2BB3B1;
+			remoteInfo = MossMobile;
+		};
+		C182D67812BB0A6E980B0201 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 8933D5214956219A0C8BB997 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 85B219A0E6039D4ACF2BB3B1;
+			remoteInfo = MossMobile;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		045A1E49C6565260A93E5B5C /* PageActionsSheetViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageActionsSheetViewController.swift; sourceTree = "<group>"; };
+		054568DA02B00D60BE013D0C /* MossBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MossBridge.swift; sourceTree = "<group>"; };
+		09247CB2739CAF643C62E7C1 /* MossMobile.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = MossMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		2134097F9534621D43723309 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		2D29542EA035ABE3BF7270DE /* MossMobileUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MossMobileUITests.swift; sourceTree = "<group>"; };
+		2D71A11A9344F5EF5ED19B83 /* RootShellViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootShellViewController.swift; sourceTree = "<group>"; };
+		314AF4D7083DE8AAFD42A236 /* MossPageTopBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MossPageTopBar.swift; sourceTree = "<group>"; };
+		36FADB84599B2178B3ABC070 /* DatabaseViewsCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseViewsCore.swift; sourceTree = "<group>"; };
+		37D37878DE3E4D60F12277BD /* DatabaseViewsExtended.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseViewsExtended.swift; sourceTree = "<group>"; };
+		3F5CF256D54588ACCE327CC9 /* SettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViewController.swift; sourceTree = "<group>"; };
+		42286807615DAE4D6B6B1F50 /* PeopleViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeopleViewController.swift; sourceTree = "<group>"; };
+		453B1255CAF1003DEC78DDD4 /* EditorAccessoryBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorAccessoryBar.swift; sourceTree = "<group>"; };
+		4D77556F28CFD8DB8DDA15E2 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		4DBF6A64925A71E7D9699291 /* MossBottomFloatingBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MossBottomFloatingBar.swift; sourceTree = "<group>"; };
+		5E4E72CC91D99D4632392177 /* MossMobileUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MossMobileUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		60B827383C20A2F69724A168 /* MeetingsShellViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingsShellViewController.swift; sourceTree = "<group>"; };
+		6B412EF50AE67AE9C8CBA11B /* DatabasePopovers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabasePopovers.swift; sourceTree = "<group>"; };
+		70107B13D95F37BB940F776B /* Geist-Italic.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Geist-Italic.ttf"; sourceTree = "<group>"; };
+		720895AEE7ED3E939BBAA805 /* MossMobileTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MossMobileTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		73250C331ED967739663C2A0 /* DatabaseViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseViewController.swift; sourceTree = "<group>"; };
+		7404888E8B528CC497EA9862 /* GeistMono.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = GeistMono.ttf; sourceTree = "<group>"; };
+		763013315C3869581CF43F57 /* TrashSheetViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrashSheetViewController.swift; sourceTree = "<group>"; };
+		7C922E2022F45C49BCFF5778 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		82FEAC0B26038886376A4D17 /* BlockCells.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlockCells.swift; sourceTree = "<group>"; };
+		88E90BB89519AB695486B2DE /* DatabaseSettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseSettingsSheet.swift; sourceTree = "<group>"; };
+		8CC53AF5D7531443F920217A /* Geist.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = Geist.ttf; sourceTree = "<group>"; };
+		9278B374EC073ABAE1D7FB15 /* MossTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MossTheme.swift; sourceTree = "<group>"; };
+		95C07A3BBBAF4692033B341A /* CommentsSheetViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommentsSheetViewController.swift; sourceTree = "<group>"; };
+		AB3196C65F3BC4DD27CE30F3 /* MossGlass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MossGlass.swift; sourceTree = "<group>"; };
+		B02A813B926147D7C902FAD6 /* PageViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageViewController.swift; sourceTree = "<group>"; };
+		B2DB341E769027CF561EB328 /* HomeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeViewController.swift; sourceTree = "<group>"; };
+		B7FD48B1F3D4CD929CAF80B0 /* MossAppCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MossAppCoordinator.swift; sourceTree = "<group>"; };
+		BA479BBDA11D6CEEFE71055B /* GeistSerif.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = GeistSerif.ttf; sourceTree = "<group>"; };
+		C472B6574BDFCFF68D18B8D4 /* MossIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MossIcons.swift; sourceTree = "<group>"; };
+		D98160E196BC3C11EF573FF8 /* SearchSheetViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchSheetViewController.swift; sourceTree = "<group>"; };
+		E1D877022E143C27BD76A09D /* RecordPageViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordPageViewController.swift; sourceTree = "<group>"; };
+		EECF586A03115A1576BB45D5 /* MossModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MossModels.swift; sourceTree = "<group>"; };
+		F2EBB8DABF63D410758ADFF2 /* GeistMono-Italic.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "GeistMono-Italic.ttf"; sourceTree = "<group>"; };
+		F9BBDD1E0C8903DB81FBE45D /* MossMobileTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MossMobileTests.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		1B6AFF1396EA337F3C5A3E21 /* Fonts */ = {
+			isa = PBXGroup;
+			children = (
+				70107B13D95F37BB940F776B /* Geist-Italic.ttf */,
+				8CC53AF5D7531443F920217A /* Geist.ttf */,
+				F2EBB8DABF63D410758ADFF2 /* GeistMono-Italic.ttf */,
+				7404888E8B528CC497EA9862 /* GeistMono.ttf */,
+				BA479BBDA11D6CEEFE71055B /* GeistSerif.ttf */,
+			);
+			path = Fonts;
+			sourceTree = "<group>";
+		};
+		1E9519A8C922257F1EAFA3BC /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				4D77556F28CFD8DB8DDA15E2 /* Assets.xcassets */,
+				1B6AFF1396EA337F3C5A3E21 /* Fonts */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		1F0289B26962128B98B355D2 /* Core */ = {
+			isa = PBXGroup;
+			children = (
+				054568DA02B00D60BE013D0C /* MossBridge.swift */,
+				AB3196C65F3BC4DD27CE30F3 /* MossGlass.swift */,
+				C472B6574BDFCFF68D18B8D4 /* MossIcons.swift */,
+				EECF586A03115A1576BB45D5 /* MossModels.swift */,
+				9278B374EC073ABAE1D7FB15 /* MossTheme.swift */,
+			);
+			path = Core;
+			sourceTree = "<group>";
+		};
+		1F1E7D8A70915BBF017EF9F5 /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				2D29542EA035ABE3BF7270DE /* MossMobileUITests.swift */,
+			);
+			path = UITests;
+			sourceTree = "<group>";
+		};
+		282C8611624CD25267C70DE6 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				5FC49771B883B6EF892A12B5 /* App */,
+				1F0289B26962128B98B355D2 /* Core */,
+				FAEF87C4155D1544FD76422D /* Database */,
+				31BA6EF8234FEF84E1557695 /* Editor */,
+				94041AFA6DB7EC393D06A655 /* Shell */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		31BA6EF8234FEF84E1557695 /* Editor */ = {
+			isa = PBXGroup;
+			children = (
+				82FEAC0B26038886376A4D17 /* BlockCells.swift */,
+				95C07A3BBBAF4692033B341A /* CommentsSheetViewController.swift */,
+				453B1255CAF1003DEC78DDD4 /* EditorAccessoryBar.swift */,
+				314AF4D7083DE8AAFD42A236 /* MossPageTopBar.swift */,
+				045A1E49C6565260A93E5B5C /* PageActionsSheetViewController.swift */,
+				B02A813B926147D7C902FAD6 /* PageViewController.swift */,
+			);
+			path = Editor;
+			sourceTree = "<group>";
+		};
+		5FC49771B883B6EF892A12B5 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				2134097F9534621D43723309 /* AppDelegate.swift */,
+				B7FD48B1F3D4CD929CAF80B0 /* MossAppCoordinator.swift */,
+				7C922E2022F45C49BCFF5778 /* SceneDelegate.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		74220D3E3B1B5D4C60D8DAFA /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				F9BBDD1E0C8903DB81FBE45D /* MossMobileTests.swift */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		94041AFA6DB7EC393D06A655 /* Shell */ = {
+			isa = PBXGroup;
+			children = (
+				B2DB341E769027CF561EB328 /* HomeViewController.swift */,
+				60B827383C20A2F69724A168 /* MeetingsShellViewController.swift */,
+				4DBF6A64925A71E7D9699291 /* MossBottomFloatingBar.swift */,
+				42286807615DAE4D6B6B1F50 /* PeopleViewController.swift */,
+				2D71A11A9344F5EF5ED19B83 /* RootShellViewController.swift */,
+				D98160E196BC3C11EF573FF8 /* SearchSheetViewController.swift */,
+				3F5CF256D54588ACCE327CC9 /* SettingsViewController.swift */,
+				763013315C3869581CF43F57 /* TrashSheetViewController.swift */,
+			);
+			path = Shell;
+			sourceTree = "<group>";
+		};
+		B15B115A9A747C1F5B6C277F /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				09247CB2739CAF643C62E7C1 /* MossMobile.app */,
+				720895AEE7ED3E939BBAA805 /* MossMobileTests.xctest */,
+				5E4E72CC91D99D4632392177 /* MossMobileUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		E2B3B9514E6E09E3E68C8869 = {
+			isa = PBXGroup;
+			children = (
+				1E9519A8C922257F1EAFA3BC /* Resources */,
+				282C8611624CD25267C70DE6 /* Sources */,
+				74220D3E3B1B5D4C60D8DAFA /* Tests */,
+				1F1E7D8A70915BBF017EF9F5 /* UITests */,
+				B15B115A9A747C1F5B6C277F /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		FAEF87C4155D1544FD76422D /* Database */ = {
+			isa = PBXGroup;
+			children = (
+				6B412EF50AE67AE9C8CBA11B /* DatabasePopovers.swift */,
+				88E90BB89519AB695486B2DE /* DatabaseSettingsSheet.swift */,
+				73250C331ED967739663C2A0 /* DatabaseViewController.swift */,
+				36FADB84599B2178B3ABC070 /* DatabaseViewsCore.swift */,
+				37D37878DE3E4D60F12277BD /* DatabaseViewsExtended.swift */,
+				E1D877022E143C27BD76A09D /* RecordPageViewController.swift */,
+			);
+			path = Database;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		4CB3ACC974536410CE41E889 /* MossMobileTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = FEAA3225A76AD37DCB83C7FF /* Build configuration list for PBXNativeTarget "MossMobileTests" */;
+			buildPhases = (
+				79D3F74247EA1FCDDB6400F1 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				DBE8C4CFC5EDEFB90913316A /* PBXTargetDependency */,
+			);
+			name = MossMobileTests;
+			packageProductDependencies = (
+			);
+			productName = MossMobileTests;
+			productReference = 720895AEE7ED3E939BBAA805 /* MossMobileTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		85B219A0E6039D4ACF2BB3B1 /* MossMobile */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1B9B437DB8224FFF6B174B55 /* Build configuration list for PBXNativeTarget "MossMobile" */;
+			buildPhases = (
+				3682A0AD3BA5DCAD6F546C08 /* Sources */,
+				4380D9DA13CB44DFD154F4DF /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MossMobile;
+			packageProductDependencies = (
+			);
+			productName = MossMobile;
+			productReference = 09247CB2739CAF643C62E7C1 /* MossMobile.app */;
+			productType = "com.apple.product-type.application";
+		};
+		8F9A9F40FFE5C215843CFA7A /* MossMobileUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 38EE712853F9E942E903073D /* Build configuration list for PBXNativeTarget "MossMobileUITests" */;
+			buildPhases = (
+				AE6FF43783EEE5BBE4EEB3A8 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				20C3116FA9E8D966C24B1B4C /* PBXTargetDependency */,
+			);
+			name = MossMobileUITests;
+			packageProductDependencies = (
+			);
+			productName = MossMobileUITests;
+			productReference = 5E4E72CC91D99D4632392177 /* MossMobileUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		8933D5214956219A0C8BB997 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 2600;
+				TargetAttributes = {
+					4CB3ACC974536410CE41E889 = {
+						ProvisioningStyle = Automatic;
+					};
+					85B219A0E6039D4ACF2BB3B1 = {
+						ProvisioningStyle = Automatic;
+					};
+					8F9A9F40FFE5C215843CFA7A = {
+						ProvisioningStyle = Automatic;
+						TestTargetID = 85B219A0E6039D4ACF2BB3B1;
+					};
+				};
+			};
+			buildConfigurationList = EA79A479F02DEDE02AEA80B2 /* Build configuration list for PBXProject "MossMobile" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = E2B3B9514E6E09E3E68C8869;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = B15B115A9A747C1F5B6C277F /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				85B219A0E6039D4ACF2BB3B1 /* MossMobile */,
+				4CB3ACC974536410CE41E889 /* MossMobileTests */,
+				8F9A9F40FFE5C215843CFA7A /* MossMobileUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		4380D9DA13CB44DFD154F4DF /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AD48D945DC45CC38639830F6 /* Assets.xcassets in Resources */,
+				98C5C7E9EEF6FC8F8003BF80 /* Geist-Italic.ttf in Resources */,
+				47D4FE285001CE9BB0DDF883 /* Geist.ttf in Resources */,
+				70887C2E705F247E74B15F89 /* GeistMono-Italic.ttf in Resources */,
+				C61237FFB088B8598BADE177 /* GeistMono.ttf in Resources */,
+				68EDE783888AEC9BAF46A0FE /* GeistSerif.ttf in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		3682A0AD3BA5DCAD6F546C08 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5CFF15100A179CFBBB23C474 /* AppDelegate.swift in Sources */,
+				0936AF047CB35A2DD07AC447 /* BlockCells.swift in Sources */,
+				2EC85225FDA14BEAF4F95592 /* CommentsSheetViewController.swift in Sources */,
+				A9154A4FF85BEAE660EAEF8D /* DatabasePopovers.swift in Sources */,
+				0D432A9B77908D48AA9AB5D6 /* DatabaseSettingsSheet.swift in Sources */,
+				3298999712FB5DC6A4C78A39 /* DatabaseViewController.swift in Sources */,
+				9A29CC369018D4DE8B388816 /* DatabaseViewsCore.swift in Sources */,
+				03BDAE98CB60B7B128B49E40 /* DatabaseViewsExtended.swift in Sources */,
+				C160EE6185F32678B07EE08D /* EditorAccessoryBar.swift in Sources */,
+				8FB86E16D2C632E132FA6FCF /* HomeViewController.swift in Sources */,
+				D998DDF28B530721EC859B78 /* MeetingsShellViewController.swift in Sources */,
+				74731C015EDA95681432FB17 /* MossAppCoordinator.swift in Sources */,
+				9EA12F7D71585825FC59F414 /* MossBottomFloatingBar.swift in Sources */,
+				50076D97589138C6B8223B59 /* MossBridge.swift in Sources */,
+				2766ACCC332B1F0AA6DE1A6C /* MossGlass.swift in Sources */,
+				732466E8652C05ADC7B9943C /* MossIcons.swift in Sources */,
+				3ED49D0C041F3745974333F3 /* MossModels.swift in Sources */,
+				293204750DDB3E5011FD25C1 /* MossPageTopBar.swift in Sources */,
+				BC7787DCC3BD4FD26F49F5BB /* MossTheme.swift in Sources */,
+				49CA67CB0CD1A83D7B276532 /* PageActionsSheetViewController.swift in Sources */,
+				C583659D6130E1F526F8F21C /* PageViewController.swift in Sources */,
+				A817796478931CC58CFE4B7C /* PeopleViewController.swift in Sources */,
+				AE487B62160ACFB6334E4146 /* RecordPageViewController.swift in Sources */,
+				0B04BCE6ABEFEAC979AF9288 /* RootShellViewController.swift in Sources */,
+				2D0371E60726E7959DA633E2 /* SceneDelegate.swift in Sources */,
+				D7C53E1F9EAD372D0A0B49DE /* SearchSheetViewController.swift in Sources */,
+				D38995D524CE05AC60B83492 /* SettingsViewController.swift in Sources */,
+				BFABCCC7E3476DCCD57AF14E /* TrashSheetViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		79D3F74247EA1FCDDB6400F1 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7DA2DE090C7B51EF3A7E0DDF /* MossMobileTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AE6FF43783EEE5BBE4EEB3A8 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CAA70A62C1B262E36CD30AE8 /* MossMobileUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		20C3116FA9E8D966C24B1B4C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 85B219A0E6039D4ACF2BB3B1 /* MossMobile */;
+			targetProxy = C182D67812BB0A6E980B0201 /* PBXContainerItemProxy */;
+		};
+		DBE8C4CFC5EDEFB90913316A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 85B219A0E6039D4ACF2BB3B1 /* MossMobile */;
+			targetProxy = B4D6248EB3F9B8251EB3A565 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		052B04C33F4BEB0034EE5FB9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				"CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]" = NO;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		08220A632CA69760ECB0A435 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/MossMobileFFI/lib/aarch64-apple-ios-sim",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lmoss_mobile_ffi",
+					"-lc++",
+					"-lz",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = sh.moss.mobile.tests;
+				SDKROOT = iphoneos;
+				SWIFT_INCLUDE_PATHS = "$(PROJECT_DIR)/Vendor/MossMobileFFI/include";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MossMobile.app/MossMobile";
+			};
+			name = Release;
+		};
+		1F68E515CC27EF3935F76DC8 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				"CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]" = NO;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		90E9B484A27C44657F6BF1BD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/MossMobileFFI/include",
+				);
+				INFOPLIST_FILE = Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/MossMobileFFI/lib/aarch64-apple-ios",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/MossMobileFFI/lib/aarch64-apple-ios-sim",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lmoss_mobile_ffi",
+					"-lc++",
+					"-lz",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = sh.moss.mobile;
+				SDKROOT = iphoneos;
+				SWIFT_INCLUDE_PATHS = "$(PROJECT_DIR)/Vendor/MossMobileFFI/include";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		B7067C1DD323BA3E7D818834 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = sh.moss.mobile.uitests;
+				SDKROOT = iphoneos;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = MossMobile;
+			};
+			name = Debug;
+		};
+		D08866F3061E2E96B13797AB /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/MossMobileFFI/include",
+				);
+				INFOPLIST_FILE = Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/MossMobileFFI/lib/aarch64-apple-ios",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/MossMobileFFI/lib/aarch64-apple-ios-sim",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lmoss_mobile_ffi",
+					"-lc++",
+					"-lz",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = sh.moss.mobile;
+				SDKROOT = iphoneos;
+				SWIFT_INCLUDE_PATHS = "$(PROJECT_DIR)/Vendor/MossMobileFFI/include";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		E6B352B5F11890390FB161D5 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Vendor/MossMobileFFI/lib/aarch64-apple-ios-sim",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lmoss_mobile_ffi",
+					"-lc++",
+					"-lz",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = sh.moss.mobile.tests;
+				SDKROOT = iphoneos;
+				SWIFT_INCLUDE_PATHS = "$(PROJECT_DIR)/Vendor/MossMobileFFI/include";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MossMobile.app/MossMobile";
+			};
+			name = Debug;
+		};
+		FE47AEB7CCCCB07D2A1812B8 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = sh.moss.mobile.uitests;
+				SDKROOT = iphoneos;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = MossMobile;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1B9B437DB8224FFF6B174B55 /* Build configuration list for PBXNativeTarget "MossMobile" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D08866F3061E2E96B13797AB /* Debug */,
+				90E9B484A27C44657F6BF1BD /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		38EE712853F9E942E903073D /* Build configuration list for PBXNativeTarget "MossMobileUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B7067C1DD323BA3E7D818834 /* Debug */,
+				FE47AEB7CCCCB07D2A1812B8 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		EA79A479F02DEDE02AEA80B2 /* Build configuration list for PBXProject "MossMobile" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1F68E515CC27EF3935F76DC8 /* Debug */,
+				052B04C33F4BEB0034EE5FB9 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		FEAA3225A76AD37DCB83C7FF /* Build configuration list for PBXNativeTarget "MossMobileTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E6B352B5F11890390FB161D5 /* Debug */,
+				08220A632CA69760ECB0A435 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 8933D5214956219A0C8BB997 /* Project object */;
+}

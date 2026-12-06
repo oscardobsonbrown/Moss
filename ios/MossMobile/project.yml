@@ -1,0 +1,116 @@
+name: MossMobile
+options:
+  bundleIdPrefix: sh.moss
+  deploymentTarget:
+    iOS: "26.0"
+  xcodeVersion: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    SUPPORTS_MACCATALYST: NO
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+    CODE_SIGN_STYLE: Automatic
+    CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]: NO
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  MossMobile:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: Resources/Assets.xcassets
+      - path: Resources/Fonts
+        buildPhase: resources
+    info:
+      path: Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Moss
+        CFBundleName: Moss
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen:
+          UIColorName: ""
+        UIAppFonts:
+          - Geist.ttf
+          - Geist-Italic.ttf
+          - GeistSerif.ttf
+          - GeistMono.ttf
+          - GeistMono-Italic.ttf
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Default Configuration
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSPhotoLibraryUsageDescription: "Moss attaches local photos to pages and database items."
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: sh.moss.mobile
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_INCLUDE_PATHS: "$(PROJECT_DIR)/Vendor/MossMobileFFI/include"
+        HEADER_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(PROJECT_DIR)/Vendor/MossMobileFFI/include"
+        LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]:
+          - "$(inherited)"
+          - "$(PROJECT_DIR)/Vendor/MossMobileFFI/lib/aarch64-apple-ios-sim"
+        LIBRARY_SEARCH_PATHS[sdk=iphoneos*]:
+          - "$(inherited)"
+          - "$(PROJECT_DIR)/Vendor/MossMobileFFI/lib/aarch64-apple-ios"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lmoss_mobile_ffi"
+          - "-lc++"
+          - "-lz"
+  MossMobileTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: MossMobile
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: sh.moss.mobile.tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_INCLUDE_PATHS: "$(PROJECT_DIR)/Vendor/MossMobileFFI/include"
+        LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]:
+          - "$(inherited)"
+          - "$(PROJECT_DIR)/Vendor/MossMobileFFI/lib/aarch64-apple-ios-sim"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lmoss_mobile_ffi"
+          - "-lc++"
+          - "-lz"
+  MossMobileUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: MossMobile
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: sh.moss.mobile.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: MossMobile
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+schemes:
+  MossMobile:
+    build:
+      targets:
+        MossMobile: all
+        MossMobileTests: [test]
+        MossMobileUITests: [test]
+    test:
+      targets:
+        - MossMobileTests
+        - MossMobileUITests

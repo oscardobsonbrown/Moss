@@ -11,3 +11,9 @@
 
 # Python cache files.
 __pycache__/
+
+# iOS compiled static FFI libraries and Xcode user/archive outputs.
+/ios/MossMobile/Vendor/MossMobileFFI/lib/
+*.xcarchive
+*.ipa
+xcuserdata/

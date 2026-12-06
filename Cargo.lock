@@ -2105,6 +2105,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "moss-mobile-ffi"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "moss-core",
+ "moss-engine",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "moss-updater"
 version = "0.1.0"
 dependencies = [
