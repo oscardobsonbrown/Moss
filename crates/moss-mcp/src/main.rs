@@ -8,12 +8,20 @@ use rmcp::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    io,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::UnixStream,
     sync::Mutex,
 };
+
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct Scope {
@@ -94,50 +102,233 @@ struct History {
     limit: Option<u32>,
 }
 
+struct Connection {
+    stream: BufReader<UnixStream>,
+    token: String,
+}
+
+enum ExchangeError {
+    BeforeSend(String),
+    WriteDisconnect(String),
+    ReadDisconnect(String),
+    Other(String),
+}
+impl ExchangeError {
+    fn into_message(self) -> String {
+        match self {
+            Self::BeforeSend(msg)
+            | Self::WriteDisconnect(msg)
+            | Self::ReadDisconnect(msg)
+            | Self::Other(msg) => msg,
+        }
+    }
+}
+
+fn is_read_only_method(method: &str) -> bool {
+    matches!(
+        method,
+        "list_workspaces"
+            | "find_pages"
+            | "read_page"
+            | "list_trash"
+            | "list_comments"
+            | "page_history"
+            | "status"
+    )
+}
+
+fn is_disconnect_error(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::BrokenPipe
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::NotConnected
+            | io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::WriteZero
+    )
+}
+
+fn connection_is_usable(conn: &Connection) -> bool {
+    if !conn.stream.buffer().is_empty() {
+        return false;
+    }
+    let mut probe = [0u8; 1];
+    matches!(
+        conn.stream.get_ref().try_read(&mut probe),
+        Err(e) if e.kind() == io::ErrorKind::WouldBlock
+    )
+}
+
+async fn connect(data_dir: &Path) -> Result<Connection, String> {
+    let token = std::fs::read_to_string(data_dir.join("mcp/token"))
+        .map_err(|e| format!("Could not read Moss local service token: {e}"))?;
+    let stream = UnixStream::connect(data_dir.join("mcp/service.sock"))
+        .await
+        .map_err(|e| format!("Could not connect to Moss local service: {e}"))?;
+    Ok(Connection {
+        stream: BufReader::new(stream),
+        token: token.trim().to_string(),
+    })
+}
+
+async fn exchange_on(conn: &mut Connection, request: &Request) -> Result<Response, ExchangeError> {
+    let mut bytes =
+        serde_json::to_vec(request).map_err(|e| ExchangeError::BeforeSend(e.to_string()))?;
+    bytes.push(b'\n');
+    if bytes.len() > MAX_MESSAGE {
+        return Err(ExchangeError::BeforeSend(
+            "Request exceeds the local service limit".to_string(),
+        ));
+    }
+    match tokio::time::timeout(WRITE_TIMEOUT, conn.stream.get_mut().write_all(&bytes)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) if is_disconnect_error(&e) => {
+            return Err(ExchangeError::WriteDisconnect(e.to_string()));
+        }
+        Ok(Err(e)) => return Err(ExchangeError::Other(e.to_string())),
+        Err(_) => {
+            return Err(ExchangeError::Other(
+                "Timed out writing to Moss local service".to_string(),
+            ));
+        }
+    }
+    let mut response = Vec::new();
+    let read_result = tokio::time::timeout(
+        READ_TIMEOUT,
+        (&mut conn.stream)
+            .take((MAX_MESSAGE + 1) as u64)
+            .read_until(b'\n', &mut response),
+    )
+    .await;
+    let n = match read_result {
+        Ok(Ok(n)) => n,
+        Ok(Err(e)) if is_disconnect_error(&e) => {
+            return Err(ExchangeError::ReadDisconnect(e.to_string()));
+        }
+        Ok(Err(e)) => return Err(ExchangeError::Other(e.to_string())),
+        Err(_) => {
+            return Err(ExchangeError::Other(
+                "Timed out waiting for Moss local service".to_string(),
+            ));
+        }
+    };
+    if n == 0 {
+        return Err(ExchangeError::ReadDisconnect(
+            "Moss local service closed the connection".to_string(),
+        ));
+    }
+    if n > MAX_MESSAGE || !response.ends_with(b"\n") {
+        return Err(ExchangeError::Other(
+            "Moss local service returned an invalid response".to_string(),
+        ));
+    }
+    serde_json::from_slice(&response).map_err(|e| ExchangeError::Other(e.to_string()))
+}
+
 #[derive(Clone)]
 struct Bridge {
-    stream: Arc<Mutex<BufReader<UnixStream>>>,
-    token: String,
+    data_dir: PathBuf,
+    conn: Arc<Mutex<Option<Connection>>>,
     session_id: String,
     actor_name: String,
 }
 impl Bridge {
-    async fn call(&self, workspace_id: String, method: &str, args: Value) -> CallToolResult {
-        let request = Request {
-            token: self.token.clone(),
+    fn new(data_dir: PathBuf, initial: Option<Connection>, actor_name: String) -> Self {
+        Self {
+            data_dir,
+            conn: Arc::new(Mutex::new(initial)),
+            session_id: uuid::Uuid::new_v4().to_string(),
+            actor_name,
+        }
+    }
+
+    fn build_request(
+        &self,
+        token: &str,
+        workspace_id: &str,
+        method: &str,
+        args: &Value,
+    ) -> Request {
+        Request {
+            token: token.to_string(),
             session_id: self.session_id.clone(),
             actor_name: self.actor_name.clone(),
-            workspace_id,
+            workspace_id: workspace_id.to_string(),
             method: method.into(),
-            args,
-        };
-        let result = async {
-            let mut stream = self.stream.lock().await;
-            let mut bytes = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
-            if bytes.len() > MAX_MESSAGE {
-                return Err("Request exceeds the local service limit".to_string());
-            }
-            bytes.push(b'\n');
-            stream
-                .get_mut()
-                .write_all(&bytes)
-                .await
-                .map_err(|e| e.to_string())?;
-            let mut response = Vec::new();
-            let n = (&mut *stream)
-                .take((MAX_MESSAGE + 1) as u64)
-                .read_until(b'\n', &mut response)
-                .await
-                .map_err(|e| e.to_string())?;
-            if n == 0 || n > MAX_MESSAGE || !response.ends_with(b"\n") {
-                return Err("Moss local service returned an invalid response".to_string());
-            }
-            let response: Response =
-                serde_json::from_slice(&response).map_err(|e| e.to_string())?;
-            Ok::<_, String>(response)
+            args: args.clone(),
         }
-        .await;
-        match result {
+    }
+
+    async fn send(
+        &self,
+        workspace_id: String,
+        method: &str,
+        args: Value,
+    ) -> Result<Response, String> {
+        let mut guard = self.conn.lock().await;
+        // Take the cached connection out before awaiting I/O so dropping a cancelled future
+        // closes any half-written or unread socket instead of leaving it desynchronized.
+        let mut cached = guard.take();
+        if cached.as_ref().is_some_and(|c| !connection_is_usable(c)) {
+            cached = None;
+        }
+        let (mut conn, reused) = match cached {
+            Some(conn) => (conn, true),
+            None => (connect(&self.data_dir).await?, false),
+        };
+        let request = self.build_request(&conn.token, &workspace_id, method, &args);
+        match exchange_on(&mut conn, &request).await {
+            Ok(response) => {
+                *guard = Some(conn);
+                Ok(response)
+            }
+            Err(ExchangeError::BeforeSend(error)) => {
+                *guard = Some(conn);
+                Err(error)
+            }
+            Err(ExchangeError::WriteDisconnect(_)) => {
+                drop(conn);
+                let mut fresh = connect(&self.data_dir).await?;
+                let retry_request = self.build_request(&fresh.token, &workspace_id, method, &args);
+                match exchange_on(&mut fresh, &retry_request).await {
+                    Ok(response) => {
+                        *guard = Some(fresh);
+                        Ok(response)
+                    }
+                    Err(ExchangeError::BeforeSend(error)) => {
+                        *guard = Some(fresh);
+                        Err(error)
+                    }
+                    Err(err) => Err(err.into_message()),
+                }
+            }
+            Err(ExchangeError::ReadDisconnect(_)) if reused && is_read_only_method(method) => {
+                drop(conn);
+                let mut fresh = connect(&self.data_dir).await?;
+                let retry_request = self.build_request(&fresh.token, &workspace_id, method, &args);
+                match exchange_on(&mut fresh, &retry_request).await {
+                    Ok(response) => {
+                        *guard = Some(fresh);
+                        Ok(response)
+                    }
+                    Err(ExchangeError::BeforeSend(error)) => {
+                        *guard = Some(fresh);
+                        Err(error)
+                    }
+                    Err(err) => Err(err.into_message()),
+                }
+            }
+            Err(ExchangeError::ReadDisconnect(_)) if !is_read_only_method(method) => Err(
+                "Moss local service closed the connection; the operation outcome is unknown"
+                    .to_string(),
+            ),
+            Err(err) => Err(err.into_message()),
+        }
+    }
+
+    async fn call(&self, workspace_id: String, method: &str, args: Value) -> CallToolResult {
+        match self.send(workspace_id, method, args).await {
             Ok(response) if response.ok => {
                 CallToolResult::success(vec![ContentBlock::text(response.result.to_string())])
             }
@@ -294,15 +485,119 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
                 .join("Library/Application Support/Moss")
         });
-    let token = std::fs::read_to_string(data.join("mcp/token"))?;
-    let stream = UnixStream::connect(data.join("mcp/service.sock")).await?;
-    let bridge = Bridge {
-        stream: Arc::new(Mutex::new(BufReader::new(stream))),
-        token: token.trim().into(),
-        session_id: uuid::Uuid::new_v4().to_string(),
-        actor_name: std::env::var("MOSS_AGENT_NAME").unwrap_or_else(|_| "Agent".into()),
-    };
+    let initial = connect(&data).await.ok();
+    let bridge = Bridge::new(
+        data,
+        initial,
+        std::env::var("MOSS_AGENT_NAME").unwrap_or_else(|_| "Agent".into()),
+    );
     let service = bridge.serve(stdio()).await?;
     service.waiting().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, Write};
+    use std::os::unix::net::UnixListener;
+
+    #[tokio::test]
+    async fn cancelled_call_evicts_socket_so_next_call_gets_its_own_response() {
+        let root =
+            PathBuf::from("/tmp").join(format!("mcp-cancel-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(root.join("mcp")).unwrap();
+        std::fs::write(root.join("mcp/token"), "secret").unwrap();
+        let listener = UnixListener::bind(root.join("mcp/service.sock")).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut first, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            std::io::BufReader::new(first.try_clone().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            let req1: Request = serde_json::from_str(&line).unwrap();
+            assert_eq!(req1.args["query"], "slow");
+            std::thread::sleep(Duration::from_millis(80));
+            let _ = writeln!(
+                first,
+                "{}",
+                serde_json::to_string(&Response::ok(json!({"query":"slow"}))).unwrap()
+            );
+
+            let (mut second, _) = listener.accept().unwrap();
+            line.clear();
+            std::io::BufReader::new(second.try_clone().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            let req2: Request = serde_json::from_str(&line).unwrap();
+            assert_eq!(req2.args["query"], "fast");
+            writeln!(
+                second,
+                "{}",
+                serde_json::to_string(&Response::ok(json!({"query":"fast"}))).unwrap()
+            )
+            .unwrap();
+        });
+
+        let initial = connect(&root).await.ok();
+        let bridge = Bridge::new(root.clone(), initial, "Agent".into());
+        let cancelled = tokio::time::timeout(
+            Duration::from_millis(20),
+            bridge.send("w".into(), "find_pages", json!({"query": "slow"})),
+        )
+        .await;
+        assert!(cancelled.is_err());
+
+        let next = bridge
+            .send("w".into(), "find_pages", json!({"query": "fast"}))
+            .await
+            .unwrap();
+        assert!(next.ok);
+        assert_eq!(next.result["query"], "fast");
+
+        server.join().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn oversized_request_does_not_drop_healthy_connection() {
+        let root =
+            PathBuf::from("/tmp").join(format!("mcp-limit-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(root.join("mcp")).unwrap();
+        std::fs::write(root.join("mcp/token"), "secret").unwrap();
+        let listener = UnixListener::bind(root.join("mcp/service.sock")).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let req: Request = serde_json::from_str(&line).unwrap();
+            assert_eq!(req.method, "list_workspaces");
+            writeln!(
+                stream,
+                "{}",
+                serde_json::to_string(&Response::ok(json!({"workspaces":[]}))).unwrap()
+            )
+            .unwrap();
+        });
+
+        let initial = connect(&root).await.ok();
+        let bridge = Bridge::new(root.clone(), initial, "Agent".into());
+        let oversized = "x".repeat(MAX_MESSAGE);
+        let err = bridge
+            .send("w".into(), "find_pages", json!({"query": oversized}))
+            .await
+            .unwrap_err();
+        assert!(err.contains("exceeds"));
+
+        // Connection is still cached and healthy for the next call on the same accepted stream.
+        let ok = bridge
+            .send(String::new(), "list_workspaces", json!({}))
+            .await
+            .unwrap();
+        assert!(ok.ok);
+
+        server.join().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

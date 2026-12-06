@@ -21,8 +21,19 @@ use std::{
     time::Duration,
 };
 
+const MAX_CONNECTIONS: usize = 64;
+const IDLE_READ_TIMEOUT: Duration = Duration::from_secs(120);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+
+struct PresenceEntry {
+    connection_id: usize,
+    workspace: String,
+    page: String,
+    actor_name: String,
+}
+
 type Handles = Arc<Mutex<BTreeMap<String, rune::AppHandle<State>>>>;
-type Presence = Arc<Mutex<HashMap<String, (String, String, String)>>>;
+type Presence = Arc<Mutex<HashMap<String, PresenceEntry>>>;
 type Connections = Arc<Mutex<HashMap<usize, UnixStream>>>;
 unsafe extern "C" {
     fn geteuid() -> u32;
@@ -165,7 +176,7 @@ pub fn start(data_dir: &Path, handles: Handles) -> io::Result<LocalService> {
                     if stream.set_nonblocking(false).is_err() {
                         continue;
                     }
-                    if connections.fetch_add(1, Ordering::AcqRel) >= 16 {
+                    if connections.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
                         connections.fetch_sub(1, Ordering::AcqRel);
                         continue;
                     }
@@ -184,14 +195,15 @@ pub fn start(data_dir: &Path, handles: Handles) -> io::Result<LocalService> {
                         done.clone(),
                     );
                     thread::spawn(move || {
-                        handle_client(stream, &token, &handles, &presence, &stop);
+                        handle_client(id, stream, &token, &handles, &presence, &stop);
                         open.lock().unwrap().remove(&id);
                         connections.fetch_sub(1, Ordering::AcqRel);
                     });
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(50))
+                    thread::sleep(Duration::from_millis(20))
                 }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
             }
         }
@@ -206,15 +218,65 @@ pub fn start(data_dir: &Path, handles: Handles) -> io::Result<LocalService> {
     })
 }
 
+fn encode_response(response: &Response) -> Option<Vec<u8>> {
+    let mut data = match serde_json::to_vec(response) {
+        Ok(data) if data.len() < MAX_MESSAGE => data,
+        Ok(_) => {
+            serde_json::to_vec(&Response::error("Response exceeds the local service limit")).ok()?
+        }
+        Err(_) => return None,
+    };
+    data.push(b'\n');
+    Some(data)
+}
+
+fn clear_presence(handles: &Handles, presence: &Presence, connection_id: usize, session_id: &str) {
+    let removed = {
+        let mut map = presence.lock().unwrap();
+        if map
+            .get(session_id)
+            .is_some_and(|entry| entry.connection_id == connection_id)
+        {
+            map.remove(session_id)
+        } else {
+            None
+        }
+    };
+    if let Some(entry) = removed {
+        set_presence(handles, presence, &entry.workspace, &entry.page);
+    }
+}
+
 fn handle_client(
-    mut stream: UnixStream,
+    connection_id: usize,
+    stream: UnixStream,
     token: &str,
     handles: &Handles,
     presence: &Presence,
     stop: &Arc<AtomicBool>,
 ) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(120)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+    handle_client_with_timeout(
+        connection_id,
+        stream,
+        token,
+        handles,
+        presence,
+        stop,
+        IDLE_READ_TIMEOUT,
+    );
+}
+
+fn handle_client_with_timeout(
+    connection_id: usize,
+    mut stream: UnixStream,
+    token: &str,
+    handles: &Handles,
+    presence: &Presence,
+    stop: &Arc<AtomicBool>,
+    idle_read_timeout: Duration,
+) {
+    let _ = stream.set_read_timeout(Some(idle_read_timeout));
+    let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
     let Ok(reader) = stream.try_clone() else {
         return;
     };
@@ -226,11 +288,26 @@ fn handle_client(
             .by_ref()
             .take((MAX_MESSAGE + 1) as u64)
             .read_until(b'\n', &mut bytes);
-        if result.is_err()
-            || bytes.is_empty()
-            || bytes.len() > MAX_MESSAGE
-            || !bytes.ends_with(b"\n")
-        {
+        match result {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                if stop.load(Ordering::Acquire) || !bytes.is_empty() {
+                    break;
+                }
+                if let Some(session_id) = session.as_deref() {
+                    clear_presence(handles, presence, connection_id, session_id);
+                }
+                continue;
+            }
+            Err(_) => break,
+        }
+        if bytes.len() > MAX_MESSAGE || !bytes.ends_with(b"\n") {
             break;
         }
         if stop.load(Ordering::Acquire) {
@@ -261,33 +338,31 @@ fn handle_client(
         let session_id = request.session_id.clone();
         let response = dispatch(request, handles, presence, stop);
         if response.ok && !page.is_empty() {
-            let old = presence
-                .lock()
-                .unwrap()
-                .insert(session_id, (workspace.clone(), page.clone(), name));
+            let old = presence.lock().unwrap().insert(
+                session_id,
+                PresenceEntry {
+                    connection_id,
+                    workspace: workspace.clone(),
+                    page: page.clone(),
+                    actor_name: name,
+                },
+            );
             set_presence(handles, presence, &workspace, &page);
-            if let Some((old_workspace, old_page, _)) =
-                old.filter(|(old, previous, _)| *old != workspace || *previous != page)
+            if let Some(old_entry) =
+                old.filter(|entry| entry.workspace != workspace || entry.page != page)
             {
-                set_presence(handles, presence, &old_workspace, &old_page);
+                set_presence(handles, presence, &old_entry.workspace, &old_entry.page);
             }
         }
-        let Ok(mut data) = serde_json::to_vec(&response) else {
+        let Some(data) = encode_response(&response) else {
             break;
         };
-        if data.len() > MAX_MESSAGE {
-            break;
-        }
-        data.push(b'\n');
         if stream.write_all(&data).is_err() {
             break;
         }
     }
-    if let Some(session) = session {
-        let removed = presence.lock().unwrap().remove(&session);
-        if let Some((workspace, page, _)) = removed {
-            set_presence(handles, presence, &workspace, &page);
-        }
+    if let Some(session_id) = session.as_deref() {
+        clear_presence(handles, presence, connection_id, session_id);
     }
 }
 
@@ -299,11 +374,11 @@ fn set_presence(handles: &Handles, presence: &Presence, workspace: &str, page: &
         let presence = presence.clone();
         handle.update(move |s, _| {
             let presence = presence.lock().unwrap();
-            s.collaboration_live = presence.values().any(|(w, _, _)| w == &workspace);
+            s.collaboration_live = presence.values().any(|entry| entry.workspace == workspace);
             let agents = presence
                 .iter()
-                .filter(|(_, (w, p, _))| w == &workspace && p == &page)
-                .map(|(id, (_, _, name))| (id.clone(), name.clone()))
+                .filter(|(_, entry)| entry.workspace == workspace && entry.page == page)
+                .map(|(id, entry)| (id.clone(), entry.actor_name.clone()))
                 .collect();
             s.set_agent_presence(&page, agents);
         });
@@ -678,8 +753,8 @@ fn process(s: &mut State, request: &Request, presence: &Presence) -> Response {
                         .lock()
                         .unwrap()
                         .values()
-                        .filter(|(w, p, _)| w == workspace && p == page_id)
-                        .map(|(_, _, name)| name.clone())
+                        .filter(|entry| entry.workspace == *workspace && entry.page == page_id)
+                        .map(|entry| entry.actor_name.clone())
                         .collect();
                     Ok(json!({"connected":true,"participants":actors}))
                 }
@@ -1117,6 +1192,133 @@ mod tests {
             prepare(&root).unwrap_err().kind(),
             io::ErrorKind::PermissionDenied
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn idle_timeout_clears_presence_without_closing_connection() {
+        let handles: Handles = Arc::new(Mutex::new(BTreeMap::new()));
+        let presence: Presence = Arc::new(Mutex::new(HashMap::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (server_stream, mut client_stream) = UnixStream::pair().unwrap();
+        client_stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        presence.lock().unwrap().insert(
+            "session-1".into(),
+            PresenceEntry {
+                connection_id: 7,
+                workspace: "w".into(),
+                page: "p".into(),
+                actor_name: "Agent".into(),
+            },
+        );
+        let handles_thread = handles.clone();
+        let presence_thread = presence.clone();
+        let stop_thread = stop.clone();
+        let server = thread::spawn(move || {
+            handle_client_with_timeout(
+                7,
+                server_stream,
+                "secret",
+                &handles_thread,
+                &presence_thread,
+                &stop_thread,
+                Duration::from_millis(40),
+            );
+        });
+
+        let mut reader = BufReader::new(client_stream.try_clone().unwrap());
+        let req = Request {
+            token: "secret".into(),
+            session_id: "session-1".into(),
+            actor_name: "Agent".into(),
+            workspace_id: String::new(),
+            method: "list_workspaces".into(),
+            args: json!({}),
+        };
+        writeln!(client_stream, "{}", serde_json::to_string(&req).unwrap()).unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let first: Response = serde_json::from_str(&line).unwrap();
+        assert!(first.ok);
+
+        // Wait past the 40ms idle timeout: stale presence must clear, but the live socket stays open.
+        thread::sleep(Duration::from_millis(100));
+        assert!(!presence.lock().unwrap().contains_key("session-1"));
+
+        writeln!(client_stream, "{}", serde_json::to_string(&req).unwrap()).unwrap();
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let second: Response = serde_json::from_str(&line).unwrap();
+        assert!(second.ok);
+
+        // A stalled partial request without newline must still disconnect on timeout.
+        client_stream.write_all(b"{\"partial\":").unwrap();
+        thread::sleep(Duration::from_millis(100));
+        line.clear();
+        assert_eq!(reader.read_line(&mut line).unwrap(), 0);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn oversized_response_encodes_error_within_limit() {
+        let huge = Response::ok(json!({"blob": "a".repeat(MAX_MESSAGE)}));
+        let encoded = encode_response(&huge).unwrap();
+        assert!(encoded.len() <= MAX_MESSAGE);
+        assert!(encoded.ends_with(b"\n"));
+        let decoded: Response = serde_json::from_slice(&encoded).unwrap();
+        assert!(!decoded.ok);
+        assert!(
+            decoded.result["error"]
+                .as_str()
+                .unwrap()
+                .contains("exceeds")
+        );
+    }
+
+    #[test]
+    fn multiple_concurrent_clients_and_reconnects_succeed() {
+        let root = PathBuf::from("/tmp").join(format!("mcp-{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir(&root).unwrap();
+        let handles: Handles = Arc::new(Mutex::new(BTreeMap::new()));
+        let service = start(&root, handles).unwrap();
+        let token = fs::read_to_string(root.join("mcp/token")).unwrap();
+        let socket_path = root.join("mcp/service.sock");
+
+        let mut threads = Vec::new();
+        for worker in 0..8 {
+            let token = token.clone();
+            let socket_path = socket_path.clone();
+            threads.push(thread::spawn(move || {
+                let mut stream = UnixStream::connect(&socket_path).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                for seq in 0..4 {
+                    let req = Request {
+                        token: token.clone(),
+                        session_id: format!("session-{worker}"),
+                        actor_name: format!("Agent {worker}"),
+                        workspace_id: String::new(),
+                        method: "list_workspaces".into(),
+                        args: json!({"seq": seq}),
+                    };
+                    writeln!(stream, "{}", serde_json::to_string(&req).unwrap()).unwrap();
+                    let mut line = String::new();
+                    let n = reader.read_line(&mut line).unwrap();
+                    assert!(n > 0);
+                    let response: Response = serde_json::from_str(&line).unwrap();
+                    assert!(response.ok, "{response:?}");
+                }
+            }));
+        }
+        for handle in threads {
+            handle.join().unwrap();
+        }
+
+        drop(service);
         fs::remove_dir_all(root).unwrap();
     }
 }
