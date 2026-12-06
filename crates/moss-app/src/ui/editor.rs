@@ -68,6 +68,7 @@ pub(super) fn render_text_block(
         style = style.mono();
     }
     let key_id = b.block.id.clone();
+    let change_id = b.block.id.clone();
     let submit_id = b.block.id.clone();
     let paste_id = b.block.id.clone();
     let input_key = crate::editor_commands::input_key(&b.block.id, peek);
@@ -148,6 +149,7 @@ pub(super) fn render_text_block(
         })
         .on_input_change(move |s: &mut State, _| {
             s.editor_selection = None;
+            s.record_editor_typing_undo(&change_id, peek);
             s.save_editor_blocks(peek);
         })
         .on_input_paste(move |s: &mut State, content, tx| {
@@ -155,7 +157,11 @@ pub(super) fn render_text_block(
                 tx.instant();
                 return true;
             }
-            let handled = s.paste_simple_table_into_paragraph(&paste_id, peek, content.text());
+            if s.paste_simple_table_into_paragraph(&paste_id, peek, content.text()) {
+                tx.instant();
+                return true;
+            }
+            let handled = s.paste_editor_blocks_in(&paste_id, peek, content, false, Some(tx));
             if handled {
                 tx.instant();
             }
@@ -165,11 +171,97 @@ pub(super) fn render_text_block(
             if super::text_toolbar::shortcut(s, &key_id, peek, event, tx) {
                 return true;
             }
+            if event.key == Key::Command('z') && !event.mods.alt && !event.mods.ctrl {
+                let handled = if event.mods.shift {
+                    s.editor_redo(peek, Some(tx))
+                } else {
+                    s.editor_undo(peek, Some(tx))
+                };
+                if handled {
+                    tx.instant();
+                }
+                return true;
+            }
+            if event.key == Key::Command('v')
+                && event.mods.shift
+                && !event.mods.alt
+                && !event.mods.ctrl
+            {
+                let plain_id = key_id.clone();
+                tx.read_clipboard(move |s: &mut State, content, tx| {
+                    if s.paste_editor_blocks_in(&plain_id, peek, content, true, Some(tx)) {
+                        tx.instant();
+                    }
+                });
+                tx.instant();
+                return true;
+            }
+            if event.key == Key::Command('a')
+                && !event.mods.shift
+                && !event.mods.alt
+                && !event.mods.ctrl
+            {
+                let already_all = s
+                    .editor_surface(peek)
+                    .and_then(|(_, _, blocks, _)| blocks.iter().find(|b| b.block.id == key_id))
+                    .is_some_and(|b| b.edit.range() == (0, b.edit.text.len()));
+                if already_all {
+                    return s.editor_select_all_blocks(peek, tx);
+                }
+            }
+            if event.key == Key::Command('d')
+                && !event.mods.shift
+                && !event.mods.alt
+                && !event.mods.ctrl
+            {
+                if s.editor_duplicate_blocks(std::slice::from_ref(&key_id), peek, Some(tx)) {
+                    tx.instant();
+                    return true;
+                }
+            }
+            if matches!(event.key, Key::Up | Key::Down)
+                && event.mods.cmd
+                && event.mods.shift
+                && !event.mods.alt
+                && !event.mods.ctrl
+            {
+                if s.editor_move_blocks_vertical(
+                    std::slice::from_ref(&key_id),
+                    event.key == Key::Up,
+                    peek,
+                    Some(tx),
+                ) {
+                    tx.instant();
+                    return true;
+                }
+            }
+            if let Some(target_kind) = crate::editor_selection::quick_convert_kind(event) {
+                if s.editor_quick_convert(std::slice::from_ref(&key_id), target_kind, peek) {
+                    tx.instant();
+                    return true;
+                }
+            }
+            if matches!(event.key, Key::Command(']' | '['))
+                && !event.mods.alt
+                && !event.mods.ctrl
+                && super::editor_layout::is_indentable_kind(kind)
+            {
+                let changed = if event.key == Key::Command('[') {
+                    s.editor_outdent_list_in(&key_id, peek)
+                } else {
+                    s.editor_indent_list_in(&key_id, peek)
+                };
+                if changed {
+                    tx.instant();
+                    return true;
+                }
+            }
             if event.key == Key::Text("-".into()) && s.editor_markdown_divider(&key_id, peek) {
                 tx.instant();
                 return true;
             }
-            if matches!(event.key, Key::Command('b' | 'i' | 'u' | 'z')) {
+            if matches!(event.key, Key::Command('b' | 'i' | 'u')) {
+                s.push_editor_undo(peek);
                 if let Some(blocks) = s.editor_blocks_mut(peek)
                     && let Some(block) = blocks.get_mut(i)
                 {
@@ -201,6 +293,7 @@ pub(super) fn render_text_block(
                 return true;
             }
             if event.key == Key::Enter && event.mods.shift {
+                s.push_editor_undo(peek);
                 if let Some(blocks) = s.editor_blocks_mut(peek)
                     && let Some(block) = blocks.get_mut(i)
                 {
@@ -214,14 +307,22 @@ pub(super) fn render_text_block(
                 return true;
             }
             let plain = !event.mods.cmd && !event.mods.alt && !event.mods.ctrl;
-            if event.key == Key::Tab && plain && super::editor_layout::is_list_kind(kind) {
-                if event.mods.shift {
-                    s.editor_outdent_list_in(&key_id, peek);
-                } else {
-                    s.editor_indent_list_in(&key_id, peek);
+            if event.key == Key::Tab && plain && super::editor_layout::is_indentable_kind(kind) {
+                let allow_code_tab = kind != BlockKind::Code
+                    || s.editor_surface(peek)
+                        .and_then(|(_, _, blocks, _)| blocks.get(i))
+                        .is_some_and(|b| b.edit.range() == (0, 0));
+                if allow_code_tab {
+                    let changed = if event.mods.shift {
+                        s.editor_outdent_list_in(&key_id, peek)
+                    } else {
+                        s.editor_indent_list_in(&key_id, peek)
+                    };
+                    if changed || super::editor_layout::is_list_kind(kind) {
+                        tx.instant();
+                        return true;
+                    }
                 }
-                tx.instant();
-                return true;
             }
             if event.key == Key::Backspace
                 && plain
@@ -232,6 +333,15 @@ pub(super) fn render_text_block(
             }
             if event.key == Key::Delete && plain && s.editor_delete_in(&key_id, peek, Some(tx)) {
                 tx.instant();
+                return true;
+            }
+            if matches!(event.key, Key::Up | Key::Down)
+                && plain
+                && event.mods.shift
+                && ((event.key == Key::Up && at_first_line)
+                    || (event.key == Key::Down && at_last_line))
+                && s.editor_extend_selection_from_block(&key_id, event.key == Key::Down, peek, tx)
+            {
                 return true;
             }
             if matches!(event.key, Key::Up | Key::Down | Key::Left | Key::Right)
@@ -421,12 +531,16 @@ pub fn view(s: &State, cx: &Cx<State>, t: Theme, available_width: f32) -> El {
     let has_comments = super::comments::page_has_active_comments(s, &tab.page.id);
     let list_meta =
         super::editor_layout::list_items(&tab.blocks, crate::fonts::scale(tab.page.settings));
-    let blocks: Vec<_> = tab
+    let visible = super::editor_layout::visible_block_mask(&tab.blocks);
+    let blocks: Vec<Option<El>> = tab
         .blocks
         .iter()
         .zip(list_meta)
         .enumerate()
         .map(|(i, (b, (number, marker_width)))| {
+            if !visible[i] {
+                return None;
+            }
             let render_item = || {
                 let rect = tab.block_rects.slot(&b.block.id);
                 match b.block.kind {
@@ -516,48 +630,54 @@ pub fn view(s: &State, cx: &Cx<State>, t: Theme, available_width: f32) -> El {
                     | BlockKind::Toggle
                     | BlockKind::Divider
             );
-            if memoizable
-                && !b.edit.focused
-                && s.editor_drag.is_none()
-                && s.editor_file_drop.is_none()
-                && s.editor_selection.is_none()
-                && (!has_comments
-                    || !super::comments::block_has_active_comments(s, &tab.page.id, &b.block.id))
-            {
-                let menu_open = s
-                    .block_commands
-                    .as_ref()
-                    .is_some_and(|menu| menu.block_id == b.block.id);
-                let settings = tab.page.settings;
-                rune::memo(
-                    format!("editor-block-slot-{}", b.block.id),
-                    (
+            Some(
+                if memoizable
+                    && !b.edit.focused
+                    && s.editor_drag.is_none()
+                    && s.editor_file_drop.is_none()
+                    && s.editor_selection.is_none()
+                    && (!has_comments
+                        || !super::comments::block_has_active_comments(
+                            s,
+                            &tab.page.id,
+                            &b.block.id,
+                        ))
+                {
+                    let menu_open = s
+                        .block_commands
+                        .as_ref()
+                        .is_some_and(|menu| menu.block_id == b.block.id);
+                    let settings = tab.page.settings;
+                    rune::memo(
+                        format!("editor-block-slot-{}", b.block.id),
                         (
-                            i,
-                            std::mem::discriminant(&b.block.kind),
-                            number,
-                            b.block.depth,
+                            (
+                                i,
+                                std::mem::discriminant(&b.block.kind),
+                                number,
+                                b.block.depth,
+                            ),
+                            &b.edit,
+                            &b.block.config,
+                            (b.block.checked, marker_width.to_bits(), menu_open),
+                            (
+                                settings.font as u8,
+                                settings.small_text,
+                                settings.full_width,
+                            ),
+                            (
+                                t.dark,
+                                t.bg.r.to_bits(),
+                                t.text_scale.to_bits(),
+                                t.scale.to_bits(),
+                            ),
                         ),
-                        &b.edit,
-                        &b.block.config,
-                        (b.block.checked, marker_width.to_bits(), menu_open),
-                        (
-                            settings.font as u8,
-                            settings.small_text,
-                            settings.full_width,
-                        ),
-                        (
-                            t.dark,
-                            t.bg.r.to_bits(),
-                            t.text_scale.to_bits(),
-                            t.scale.to_bits(),
-                        ),
-                    ),
-                    render,
-                )
-            } else {
-                render()
-            }
+                        render,
+                    )
+                } else {
+                    render()
+                },
+            )
         })
         .collect();
     let blocks = super::editor_layout::group(s, tab, blocks, t);

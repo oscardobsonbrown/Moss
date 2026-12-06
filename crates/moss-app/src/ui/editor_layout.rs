@@ -58,8 +58,57 @@ pub fn is_list_kind(kind: moss_core::BlockKind) -> bool {
     )
 }
 
+pub fn is_indentable_kind(kind: moss_core::BlockKind) -> bool {
+    matches!(
+        kind,
+        moss_core::BlockKind::BulletedList
+            | moss_core::BlockKind::NumberedList
+            | moss_core::BlockKind::Todo
+            | moss_core::BlockKind::Paragraph
+            | moss_core::BlockKind::Quote
+            | moss_core::BlockKind::Callout
+            | moss_core::BlockKind::Code
+            | moss_core::BlockKind::Toggle
+    )
+}
+
+pub fn can_parent_children(kind: moss_core::BlockKind) -> bool {
+    is_list_kind(kind) || kind == moss_core::BlockKind::Toggle
+}
+
+pub fn max_child_depth(prev: &moss_core::Block) -> u32 {
+    if can_parent_children(prev.kind) {
+        (prev.depth + 1).min(MAX_LIST_DEPTH)
+    } else if prev.depth > 0 && is_indentable_kind(prev.kind) {
+        prev.depth.min(MAX_LIST_DEPTH)
+    } else {
+        0
+    }
+}
+
+pub fn visible_block_mask(blocks: &[EditableBlock]) -> Vec<bool> {
+    let mut visible = Vec::with_capacity(blocks.len());
+    let mut hidden_above_depth: Option<u32> = None;
+    for b in blocks {
+        if let Some(depth) = hidden_above_depth {
+            if b.block.depth > depth {
+                visible.push(false);
+                continue;
+            }
+            hidden_above_depth = None;
+        }
+        visible.push(true);
+        if b.block.kind == moss_core::BlockKind::Toggle
+            && b.block.config["collapsed"].as_bool().unwrap_or(false)
+        {
+            hidden_above_depth = Some(b.block.depth);
+        }
+    }
+    visible
+}
+
 pub fn list_indent(kind: moss_core::BlockKind, depth: u32, scale: f32) -> f32 {
-    if is_list_kind(kind) {
+    if is_indentable_kind(kind) {
         depth.min(MAX_LIST_DEPTH) as f32 * 24. * scale
     } else {
         0.
@@ -81,7 +130,7 @@ pub fn with_list_numbers(
                 counts[depth] += 1;
                 Some((block, counts[depth]))
             }
-            moss_core::BlockKind::BulletedList | moss_core::BlockKind::Todo if depth > 0 => {
+            _ if depth > 0 => {
                 counts.truncate(depth);
                 Some((block, 0))
             }
@@ -195,7 +244,7 @@ pub fn list_items(blocks: &[EditableBlock], scale: f32) -> Vec<(usize, f32)> {
                 }
                 runs[depth].push(i);
             }
-            moss_core::BlockKind::BulletedList | moss_core::BlockKind::Todo if depth > 0 => {
+            _ if depth > 0 => {
                 for deeper in runs.iter_mut().skip(depth) {
                     flush(deeper, &mut items);
                 }
@@ -404,23 +453,26 @@ pub fn is_compact_graph_column_block(source: &[EditableBlock], block_index: usiz
         && all_card.get(&col_index).copied().unwrap_or(false)
 }
 
-pub fn group(s: &State, tab: &Tab, blocks: Vec<El>, t: Theme) -> Vec<El> {
+pub fn group(s: &State, tab: &Tab, blocks: Vec<Option<El>>, t: Theme) -> Vec<El> {
     group_for(s, &tab.page.id, &tab.blocks, blocks, t, false)
 }
-pub fn group_peek(s: &State, peek: &RecordPeek, blocks: Vec<El>, t: Theme) -> Vec<El> {
+pub fn group_peek(s: &State, peek: &RecordPeek, blocks: Vec<Option<El>>, t: Theme) -> Vec<El> {
     group_for(s, &peek.page.id, &peek.blocks, blocks, t, true)
 }
 fn group_for(
     s: &State,
     page_id: &str,
     source: &[EditableBlock],
-    blocks: Vec<El>,
+    blocks: Vec<Option<El>>,
     t: Theme,
     peek: bool,
 ) -> Vec<El> {
     let mut out = Vec::new();
     let mut iter = blocks.into_iter().enumerate().peekable();
     while let Some((i, element)) = iter.next() {
+        let Some(element) = element else {
+            continue;
+        };
         let Some((group, index)) = editor_drag::column(&source[i].block) else {
             out.push(element);
             continue;
@@ -446,6 +498,9 @@ fn group_for(
             let weight = editor_drag::column_weight(&source[*j].block);
             let next_is_card = is_compact_card_kind(source[*j].block.kind);
             let (_, element) = iter.next().unwrap();
+            let Some(element) = element else {
+                continue;
+            };
             let entry = columns
                 .entry(next_index)
                 .or_insert_with(|| (weight, next_is_card, Vec::new()));

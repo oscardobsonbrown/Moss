@@ -482,6 +482,7 @@ impl State {
         }
     }
     pub fn move_editor_block(&mut self, source: &str, target: &Target) -> bool {
+        self.push_editor_undo(false);
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return false;
         };
@@ -492,6 +493,7 @@ impl State {
         true
     }
     pub fn move_peek_block(&mut self, source: &str, target: &Target) -> bool {
+        self.push_editor_undo(true);
         let Some(peek) = self.record_peek.as_mut() else {
             return false;
         };
@@ -506,38 +508,69 @@ fn rearrange(blocks: &mut Vec<EditableBlock>, source: &str, target: &Target) -> 
     let Some(from) = blocks.iter().position(|b| b.block.id == source) else {
         return false;
     };
+    let subtree_end = crate::editor_commands::subtree_end(blocks, from).max(from + 1);
     if target.id == "@end" {
-        let mut item = blocks.remove(from);
-        if !set_column(&mut item.block, None) {
-            blocks.insert(from, item);
-            return false;
+        let mut group_items: Vec<EditableBlock> = blocks.drain(from..subtree_end).collect();
+        for item in &mut group_items {
+            if !set_column(&mut item.block, None) {
+                blocks.splice(from..from, group_items);
+                return false;
+            }
         }
-        blocks.push(item);
+        let max_depth = blocks
+            .last()
+            .map_or(0, |b| crate::ui::editor_layout::max_child_depth(&b.block));
+        if group_items[0].block.depth > max_depth {
+            let delta = group_items[0].block.depth - max_depth;
+            for item in &mut group_items {
+                item.block.depth = item.block.depth.saturating_sub(delta);
+            }
+        }
+        blocks.extend(group_items);
         normalize(blocks);
         return true;
     }
     let Some(to) = blocks.iter().position(|b| b.block.id == target.id) else {
         return false;
     };
-    if from == to {
+    // Refuse dropping a parent onto itself or one of its own nested children.
+    if to >= from && to < subtree_end {
         return false;
     }
-    if [from, to]
-        .iter()
-        .any(|&i| !blocks[i].block.config.is_null() && !blocks[i].block.config.is_object())
+    if (from..subtree_end)
+        .chain(std::iter::once(to))
+        .any(|i| !blocks[i].block.config.is_null() && !blocks[i].block.config.is_object())
     {
         return false;
     }
-    let mut item = blocks.remove(from);
-    set_column(&mut item.block, None);
+    let mut group_items: Vec<EditableBlock> = blocks.drain(from..subtree_end).collect();
+    for item in &mut group_items {
+        set_column(&mut item.block, None);
+    }
     let pos = blocks.iter().position(|b| b.block.id == target.id).unwrap();
     let target_column = column(&blocks[pos].block);
     match target.side {
         Side::Before | Side::After => {
             if target_column.is_some() {
-                copy_column(&blocks[pos].block, &mut item.block);
+                for item in &mut group_items {
+                    copy_column(&blocks[pos].block, &mut item.block);
+                }
             }
-            blocks.insert(pos + usize::from(target.side == Side::After), item);
+            let insert_at = pos + usize::from(target.side == Side::After);
+            let max_depth = if insert_at == 0 {
+                0
+            } else {
+                crate::ui::editor_layout::max_child_depth(&blocks[insert_at - 1].block)
+            };
+            if crate::ui::editor_layout::is_indentable_kind(group_items[0].block.kind)
+                && group_items[0].block.depth > max_depth
+            {
+                let delta = group_items[0].block.depth - max_depth;
+                for item in &mut group_items {
+                    item.block.depth = item.block.depth.saturating_sub(delta);
+                }
+            }
+            blocks.splice(insert_at..insert_at, group_items);
         }
         Side::Left | Side::Right => {
             let (group, index) = target_column.unwrap_or_else(|| {
@@ -552,7 +585,11 @@ fn rearrange(blocks: &mut Vec<EditableBlock>, source: &str, target: &Target) -> 
                     set_column(&mut block.block, Some((&g, i + 1)));
                 }
             }
-            set_column(&mut item.block, Some((&group, at)));
+            let base_depth = group_items[0].block.depth;
+            for item in &mut group_items {
+                set_column(&mut item.block, Some((&group, at)));
+                item.block.depth = item.block.depth.saturating_sub(base_depth);
+            }
             let insert = blocks
                 .iter()
                 .position(|b| column(&b.block).is_some_and(|(g, i)| g == group && i > at))
@@ -563,7 +600,7 @@ fn rearrange(blocks: &mut Vec<EditableBlock>, source: &str, target: &Target) -> 
                         .unwrap()
                         + 1
                 });
-            blocks.insert(insert, item);
+            blocks.splice(insert..insert, group_items);
         }
     }
     normalize(blocks);
