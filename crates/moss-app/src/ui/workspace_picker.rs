@@ -14,7 +14,13 @@ pub fn popup(s: &State, t: Theme) -> El {
             el().key("workspace-header-icon")
                 .size(20., 24.)
                 .center()
-                .child(super::theme::sized_label(&s.workspace.icon, 16., t.text)),
+                .child(super::custom_icon::render(
+                    s,
+                    &s.workspace.icon,
+                    16.,
+                    t.text,
+                    t,
+                )),
         )
         .child(
             col()
@@ -68,7 +74,13 @@ pub fn popup(s: &State, t: Theme) -> El {
                     el().key(format!("workspace-icon-{id}"))
                         .size(20., 24.)
                         .center()
-                        .child(super::theme::sized_label(&workspace.icon, 16., t.text)),
+                        .child(super::custom_icon::render(
+                            s,
+                            &workspace.icon,
+                            16.,
+                            t.text,
+                            t,
+                        )),
                 )
                 .child(
                     label(&workspace.name, t.text)
@@ -133,18 +145,26 @@ pub fn popup(s: &State, t: Theme) -> El {
 }
 
 pub fn create_dialog(s: &State, t: Theme) -> El {
-    let preview_glyph = if s.settings.create_workspace_icon.trim().is_empty() {
-        s.settings
-            .create_workspace_name
-            .text
-            .trim()
-            .chars()
-            .next()
-            .map(|c| c.to_uppercase().to_string())
-            .unwrap_or_else(|| "◈".into())
-    } else {
-        s.settings.create_workspace_icon.clone()
-    };
+    let preview_icon =
+        if let Some(asset) = moss_core::custom_icon_asset(&s.settings.create_workspace_icon) {
+            super::custom_icon::render_asset(s, asset, 46., 9., t)
+        } else {
+            let preview_glyph = if s.settings.create_workspace_icon.trim().is_empty() {
+                s.settings
+                    .create_workspace_name
+                    .text
+                    .trim()
+                    .chars()
+                    .next()
+                    .map(|c| c.to_uppercase().to_string())
+                    .unwrap_or_else(|| "◈".into())
+            } else {
+                s.settings.create_workspace_icon.clone()
+            };
+            text(preview_glyph)
+                .font(TextStyle::new(22., 600.).family(Family::Sans))
+                .color(t.text)
+        };
     let name_field = super::inputs::invalid(
         super::inputs::field(
             &s.settings.create_workspace_name,
@@ -229,11 +249,7 @@ pub fn create_dialog(s: &State, t: Theme) -> El {
                         .hover(t.hover)
                         .press(t.selected)
                         .border(1., t.line)
-                        .child(
-                            text(preview_glyph)
-                                .font(TextStyle::new(22., 600.).family(Family::Sans))
-                                .color(t.text),
-                        )
+                        .child(preview_icon)
                         .on_press_tx(|s: &mut State, tx| {
                             tx.instant();
                             s.toggle_create_workspace_icon_picker();
@@ -331,7 +347,8 @@ fn create_icon_picker(s: &State, t: Theme) -> El {
             }))
     });
 
-    col()
+    let tab = s.settings.create_workspace_icon_tab;
+    let mut panel = col()
         .key("create-workspace-icon-picker")
         .w(288.)
         .padding(8.)
@@ -353,21 +370,37 @@ fn create_icon_picker(s: &State, t: Theme) -> El {
         .child(
             row()
                 .w_full()
-                .gap(6.)
+                .gap(2.)
                 .center_y()
                 .child(
-                    el().grow(1.).min_w(0.).child(
-                        super::inputs::field(
-                            &s.settings.create_workspace_icon_search,
-                            "create-workspace-icon-search",
-                            "Filter emoji…",
-                            t,
-                        )
-                        .label("Filter emoji")
-                        .on_edit(|s: &mut State| &mut s.settings.create_workspace_icon_search)
-                        .on_input_change(|_: &mut State, tx| tx.instant()),
-                    ),
+                    super::page_icon_picker::tab_button(
+                        "create-workspace-icon-tab-emoji",
+                        "Emoji",
+                        tab == crate::page_personalization::PageIconTab::Emoji,
+                        t,
+                    )
+                    .on_press_tx(|s: &mut State, tx| {
+                        tx.instant();
+                        s.set_create_workspace_icon_tab(
+                            crate::page_personalization::PageIconTab::Emoji,
+                        );
+                    }),
                 )
+                .child(
+                    super::page_icon_picker::tab_button(
+                        "create-workspace-icon-tab-custom",
+                        "Custom",
+                        tab == crate::page_personalization::PageIconTab::Custom,
+                        t,
+                    )
+                    .on_press_tx(|s: &mut State, tx| {
+                        tx.instant();
+                        s.set_create_workspace_icon_tab(
+                            crate::page_personalization::PageIconTab::Custom,
+                        );
+                    }),
+                )
+                .child(el().grow(1.))
                 .children((!s.settings.create_workspace_icon.is_empty()).then(|| {
                     super::settings::action_button(
                         "create-workspace-icon-remove",
@@ -380,6 +413,108 @@ fn create_icon_picker(s: &State, t: Theme) -> El {
                         s.set_create_workspace_icon("");
                     })
                 })),
+        )
+        .child(el().w_full().h(1.).fill(t.line));
+
+    if tab == crate::page_personalization::PageIconTab::Custom {
+        let generation = s.settings.create_workspace_icon_generation;
+        panel = panel
+            .child(
+                super::page_icon_picker::upload_button(
+                    "create-workspace-icon-upload",
+                    "Upload an image",
+                    t,
+                )
+                .on_press_tx(move |_: &mut State, tx| {
+                    tx.open_file(
+                        FileDialogOptions {
+                            title: "Choose a workspace icon".into(),
+                            ..Default::default()
+                        }
+                        .filter("Images", &["png", "jpg", "jpeg", "webp"]),
+                        move |s: &mut State, result, _| {
+                            if s.settings.create_workspace_icon_generation != generation {
+                                return;
+                            }
+                            match result {
+                                Ok(Some(path)) => s.upload_workspace_icon(true, generation, path),
+                                Ok(None) => {}
+                                Err(error) => {
+                                    s.settings.create_workspace_icon_error = Some(error.to_string())
+                                }
+                            }
+                        },
+                    );
+                }),
+            )
+            .child(super::settings::description_text(
+                "Recommended size is 280 × 280 px. PNG, JPEG, or WebP up to 12 MiB.",
+                t,
+            ));
+        if s.settings.create_workspace_icon_loading {
+            panel = panel.child(super::settings::description_text("Importing image…", t));
+        }
+        if let Some(error) = &s.settings.create_workspace_icon_error {
+            panel = panel.child(
+                text(error)
+                    .font(TextStyle::new(12., 400.).family(Family::Sans).lh(16.))
+                    .color(t.error)
+                    .wrap(),
+            );
+        }
+        if !s.settings.create_workspace_icon_custom_icons.is_empty() {
+            let mut grid = row().w_full().flex_wrap().gap(2.);
+            for (index, asset) in s
+                .settings
+                .create_workspace_icon_custom_icons
+                .iter()
+                .enumerate()
+            {
+                let value = moss_core::format_custom_icon(asset);
+                grid = grid.child(
+                    row()
+                        .key(format!("create-workspace-icon-custom-{index}"))
+                        .size(32., 32.)
+                        .center()
+                        .radius(5.)
+                        .hover(t.hover)
+                        .press(t.selected)
+                        .role("button")
+                        .label("Use uploaded icon")
+                        .focusable(true)
+                        .child(super::custom_icon::render_asset(s, asset, 22., 4., t))
+                        .on_press_tx(move |s: &mut State, tx| {
+                            tx.instant();
+                            s.set_create_workspace_icon(&value);
+                        }),
+                );
+            }
+            panel = panel.child(
+                col()
+                    .w_full()
+                    .max_h(160.)
+                    .gap(4.)
+                    .scroll(ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(super::settings::description_text("Uploaded", t))
+                    .child(grid),
+            );
+        }
+        return panel.anchored_fit("create-workspace-icon", Side::Bottom, Align::Start, 6.);
+    }
+
+    panel
+        .child(
+            super::inputs::field(
+                &s.settings.create_workspace_icon_search,
+                "create-workspace-icon-search",
+                "Filter emoji…",
+                t,
+            )
+            .label("Filter emoji")
+            .on_edit(|s: &mut State| &mut s.settings.create_workspace_icon_search)
+            .on_input_change(|_: &mut State, tx| tx.instant()),
         )
         .child(
             col()

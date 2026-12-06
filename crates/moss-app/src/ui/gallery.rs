@@ -188,6 +188,7 @@ fn card(
             .gap(6.)
             .items_start()
             .child(super::record_icon::view(
+                s,
                 tab,
                 record,
                 format!("record-icon-gallery-{index}"),

@@ -10,6 +10,7 @@ mod chart;
 mod charts;
 mod child_pages;
 pub(crate) mod comments;
+mod custom_icon;
 mod dashboard;
 mod database;
 mod database_new;

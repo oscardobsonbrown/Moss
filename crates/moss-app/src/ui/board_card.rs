@@ -255,8 +255,8 @@ fn card(
                     .size(16., 16.)
                     .center()
                     .role("img")
-                    .label(format!("Page icon {icon}"))
-                    .child(t.sized_label(icon, 16., t.text)),
+                    .label(super::custom_icon::a11y_label(icon))
+                    .child(super::custom_icon::render(s, icon, 16., t.text, t)),
             );
         }
     }

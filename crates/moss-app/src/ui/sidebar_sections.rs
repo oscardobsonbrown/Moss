@@ -428,7 +428,7 @@ pub fn page_drag_preview(s: &State, t: Theme) -> Option<El> {
             .child(el().size(20., 20.).center().child(if drag.icon.is_empty() {
                 rune::icon(&super::icons::PAGE_BLANK, 16.).color(t.muted)
             } else {
-                super::theme::sized_label(&drag.icon, 16., t.text)
+                super::custom_icon::render(s, &drag.icon, 16., t.text, t)
             }))
             .child(
                 t.label(
