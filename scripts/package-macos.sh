@@ -13,24 +13,19 @@ if [ "${CI:-}" = true ] || [ "${GITHUB_ACTIONS:-}" = true ]; then
 fi
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
 export CMAKE_OSX_DEPLOYMENT_TARGET="${CMAKE_OSX_DEPLOYMENT_TARGET:-14.0}"
+cargo_messages=$(mktemp "${TMPDIR:-/tmp}/moss-cargo-messages.XXXXXX")
+trap 'rm -f "$cargo_messages"' EXIT
 if [ "$profile" = debug ]; then
-    env -u MOSS_VERSION cargo build $locked -p moss -p moss-mcp -p moss-updater
+    env -u MOSS_VERSION cargo build $locked --message-format=json-render-diagnostics -p moss -p moss-mcp -p moss-updater > "$cargo_messages"
 else
-    env -u MOSS_VERSION cargo build $locked --profile "$profile" -p moss -p moss-mcp -p moss-updater
+    env -u MOSS_VERSION cargo build $locked --profile "$profile" --message-format=json-render-diagnostics -p moss -p moss-mcp -p moss-updater > "$cargo_messages"
 fi
 app="dist/Moss.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "target/$profile/moss" "$app/Contents/MacOS/Moss"
 cp "target/$profile/moss-mcp" "$app/Contents/MacOS/moss-mcp"
 cp "target/$profile/moss-update-helper" "$app/Contents/MacOS/moss-update-helper"
-audio_helper="target/$profile/moss-audio-helper"
-if [ ! -f "$audio_helper" ]; then
-    audio_helper=$(ls -t target/"$profile"/build/moss-audio-*/out/moss-audio-helper 2>/dev/null | head -n 1 || true)
-fi
-if [ -z "$audio_helper" ] || [ ! -f "$audio_helper" ]; then
-    printf '%s\n' "Expected moss-audio-helper binary was not found under target/$profile." >&2
-    exit 1
-fi
+audio_helper=$(python3 scripts/cargo_audio_helper.py "$cargo_messages")
 cp "$audio_helper" "$app/Contents/MacOS/moss-audio-helper"
 cp crates/moss-app/assets/Moss.icns "$app/Contents/Resources/Moss.icns"
 cp crates/moss-app/assets/Assets.car "$app/Contents/Resources/Assets.car"
