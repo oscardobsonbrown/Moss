@@ -35,7 +35,7 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                         .child(if menu.page.icon.is_empty() {
                             rune::icon(&super::icons::PAGE_BLANK, 16.).color(t.muted)
                         } else {
-                            super::theme::sized_label(&menu.page.icon, 16., t.text)
+                            super::custom_icon::render(s, &menu.page.icon, 16., t.text, t)
                         })
                         .on_press(move |s: &mut State| {
                             s.open_page_icon_picker_keeping_menu(

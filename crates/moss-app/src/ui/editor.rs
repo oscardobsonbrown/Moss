@@ -620,10 +620,12 @@ pub fn view(s: &State, cx: &Cx<State>, t: Theme, available_width: f32) -> El {
                                             .hover(t.hover)
                                             .size(64., 84.)
                                             .center_y()
-                                            .child(super::theme::sized_label(
+                                            .child(super::custom_icon::render(
+                                                s,
                                                 &tab.page.icon,
                                                 64.,
                                                 t.text,
+                                                t,
                                             ))
                                     };
                                     control
@@ -653,7 +655,7 @@ pub fn view(s: &State, cx: &Cx<State>, t: Theme, available_width: f32) -> El {
                 }))
                 .child(el().h(24.))
                 .children(blocks)
-                .children(super::child_pages::view(tab, t))
+                .children(super::child_pages::view(s, tab, t))
                 .child(
                     row()
                         .key("append-block")
@@ -822,7 +824,7 @@ fn page_link(
                 .focusable(true)
                 .child(el().size(20., 20.).center().child(
                     if let Some(page) = page.filter(|p| !p.icon.is_empty()) {
-                        t.sized_label(&page.icon, 16., t.text)
+                        super::custom_icon::render(s, &page.icon, 16., t.text, t)
                     } else {
                         rune::icon(&super::phosphor::FILE, 16.).color(t.muted)
                     },

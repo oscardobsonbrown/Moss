@@ -142,7 +142,13 @@ fn panel(s: &State, cx: &Cx<State>, t: Theme) -> El {
                                     .hover(t.hover)
                                     .size(40., 56.)
                                     .center_y()
-                                    .child(t.sized_label(&peek.page.icon, 40., t.text))
+                                    .child(super::custom_icon::render(
+                                        s,
+                                        &peek.page.icon,
+                                        40.,
+                                        t.text,
+                                        t,
+                                    ))
                             };
                             control
                                 .role("button")

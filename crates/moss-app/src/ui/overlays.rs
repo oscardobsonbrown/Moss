@@ -237,13 +237,22 @@ fn trash(s: &State, t: Theme) -> El {
                         .gap(10.)
                         .center_y()
                         .child(
-                            super::theme::sized_label(
-                                format!("{}  {}", p.icon, p.title),
-                                14.,
-                                t.text,
-                            )
-                            .grow(1.)
-                            .truncate(),
+                            row()
+                                .grow(1.)
+                                .min_w(0.)
+                                .gap(8.)
+                                .center_y()
+                                .child(el().size(18., 18.).center().child(if p.icon.is_empty() {
+                                    rune::icon(&super::icons::PAGE_BLANK, 16.).color(t.muted)
+                                } else {
+                                    super::custom_icon::render(s, &p.icon, 16., t.text, t)
+                                }))
+                                .child(
+                                    super::theme::sized_label(&p.title, 14., t.text)
+                                        .grow(1.)
+                                        .min_w(0.)
+                                        .truncate(),
+                                ),
                         )
                         .child(button(format!("restore-{i}"), "Restore", t).on_press_tx(
                             move |s: &mut State, tx| {

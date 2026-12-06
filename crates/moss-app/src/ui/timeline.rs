@@ -189,6 +189,7 @@ pub fn view(s: &State, tab: &Tab, db: &Database, t: Theme) -> El {
             editor(s, NAME_WIDTH, t).h(ROW_HEIGHT)
         } else {
             super::record_icon::title_button(
+                s,
                 tab,
                 record,
                 i,
@@ -237,6 +238,7 @@ pub fn view(s: &State, tab: &Tab, db: &Database, t: Theme) -> El {
                         .focusable(true)
                         .gap(6.)
                         .child(super::record_icon::view(
+                            s,
                             tab,
                             record,
                             format!("record-icon-timeline-bar-{i}"),

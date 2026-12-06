@@ -51,6 +51,7 @@ pub fn titlebar(s: &State, cx: &mut Cx<State>, t: Theme, sidebar_width: f32) -> 
     for tab in &s.tabs {
         tab.page.id.hash(&mut hasher);
         tab.page.icon.hash(&mut hasher);
+        super::custom_icon::memo_state(s, &tab.page.icon).hash(&mut hasher);
         tab.title.text.hash(&mut hasher);
     }
     if let Some(sess) = &s.recorder.session {
@@ -114,6 +115,8 @@ pub fn titlebar(s: &State, cx: &mut Cx<State>, t: Theme, sidebar_width: f32) -> 
                                 )
                             } else if tab.page.icon.is_empty() {
                                 rune::icon(&super::icons::PAGE_BLANK, 16.).color(t.muted)
+                            } else if moss_core::custom_icon_asset(&tab.page.icon).is_some() {
+                                super::custom_icon::render(s, &tab.page.icon, 16., t.muted, t)
                             } else {
                                 super::theme::sized_label(&tab.page.icon, 14., t.muted)
                             },
@@ -318,6 +321,7 @@ pub fn sidebar(s: &State, t: Theme, width: f32) -> El {
             &s.workspace.id,
             &s.workspace.name,
             &s.workspace.icon,
+            super::custom_icon::memo_state(s, &s.workspace.icon),
             theme_key,
         ),
         || {
@@ -357,7 +361,13 @@ pub fn sidebar(s: &State, t: Theme, width: f32) -> El {
                         .offset(if compact { -8. } else { 0. }, 0.)
                         .offset_motion(tok::motion::SNAP_EXIT)
                         .center()
-                        .child(super::theme::sized_label(&s.workspace.icon, 16., t.text)),
+                        .child(super::custom_icon::render(
+                            s,
+                            &s.workspace.icon,
+                            16.,
+                            t.text,
+                            t,
+                        )),
                 )
                 .child(
                     text(&s.workspace.name)
@@ -462,6 +472,7 @@ pub fn content(s: &State, cx: &Cx<State>, t: Theme, width: f32) -> El {
         true.hash(&mut toolbar_hasher);
         tab.page.id.hash(&mut toolbar_hasher);
         tab.page.icon.hash(&mut toolbar_hasher);
+        super::custom_icon::memo_state(s, &tab.page.icon).hash(&mut toolbar_hasher);
         tab.title.text.hash(&mut toolbar_hasher);
         s.agent_presence.get(&tab.page.id).hash(&mut toolbar_hasher);
         s.recorder
@@ -502,7 +513,7 @@ pub fn content(s: &State, cx: &Cx<State>, t: Theme, width: f32) -> El {
                             .child(if tab.page.icon.is_empty() {
                                 rune::icon(&super::icons::PAGE_BLANK, 16.).color(t.muted)
                             } else {
-                                super::theme::sized_label(&tab.page.icon, 16., t.text)
+                                super::custom_icon::render(s, &tab.page.icon, 16., t.text, t)
                             })
                             .on_press(move |s: &mut State| s.open_page_icon_picker(&id, &anchor)),
                     )

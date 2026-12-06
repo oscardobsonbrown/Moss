@@ -282,7 +282,7 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                         if page.icon.is_empty() {
                             rune::icon(&phosphor::FILE, 16.).color(t.muted)
                         } else {
-                            t.sized_label(&page.icon, 16., t.text)
+                            super::custom_icon::render(s, &page.icon, 16., t.text, t)
                         },
                         t,
                     )
