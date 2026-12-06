@@ -990,13 +990,7 @@ fn general_page(s: &State, t: Theme) -> El {
         })
 }
 
-fn destructive_button(
-    key: &'static str,
-    title: &str,
-    solid: bool,
-    disabled: bool,
-    t: Theme,
-) -> El {
+fn destructive_button(key: &'static str, title: &str, solid: bool, disabled: bool, t: Theme) -> El {
     let (fill, border, ink, hover, press) = if solid {
         (
             if disabled {

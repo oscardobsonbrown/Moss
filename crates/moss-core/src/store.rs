@@ -321,7 +321,10 @@ impl Store {
                  FROM change_history WHERE workspace_id=?1 AND entity_kind='block'",
             )?;
             for pair in stmt.query_map([id], |row| {
-                Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?))
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                ))
             })? {
                 let (before, after) = pair?;
                 if let Some(digest) = before {

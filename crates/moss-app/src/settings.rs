@@ -282,8 +282,9 @@ impl State {
             return false;
         }
         if self.archive_transfer.busy {
-            self.settings.delete_workspace_error =
-                Some("Wait for the archive transfer to finish before deleting this workspace.".into());
+            self.settings.delete_workspace_error = Some(
+                "Wait for the archive transfer to finish before deleting this workspace.".into(),
+            );
             return false;
         }
         if self.recorder.session.is_some() {

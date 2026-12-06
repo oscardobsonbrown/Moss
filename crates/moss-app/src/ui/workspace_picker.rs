@@ -304,11 +304,14 @@ pub fn create_dialog(s: &State, t: Theme) -> El {
 }
 
 fn create_icon_picker(s: &State, t: Theme) -> El {
-    let matches = crate::emoji_catalog::matches(&s.settings.create_workspace_icon_search.text, None);
+    let matches =
+        crate::emoji_catalog::matches(&s.settings.create_workspace_icon_search.text, None);
     let visible: Vec<_> = matches.into_iter().take(48).collect();
     let rows = visible.chunks(8).enumerate().map(|(r, chunk)| {
-        row().w_full().gap(2.).children(
-            chunk.iter().enumerate().map(|(c, item)| {
+        row()
+            .w_full()
+            .gap(2.)
+            .children(chunk.iter().enumerate().map(|(c, item)| {
                 let glyph = item.glyph;
                 row()
                     .key(format!("create-workspace-icon-choice-{r}-{c}"))
@@ -325,8 +328,7 @@ fn create_icon_picker(s: &State, t: Theme) -> El {
                         tx.instant();
                         s.set_create_workspace_icon(glyph);
                     })
-            }),
-        )
+            }))
     });
 
     col()
@@ -345,7 +347,9 @@ fn create_icon_picker(s: &State, t: Theme) -> El {
         .role("dialog")
         .label("Choose workspace icon")
         .focus_group()
-        .modal(true, |s: &mut State| s.toggle_create_workspace_icon_picker())
+        .modal(true, |s: &mut State| {
+            s.toggle_create_workspace_icon_picker()
+        })
         .child(
             row()
                 .w_full()
