@@ -875,7 +875,7 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
             .focus_group()
             .focus_return(anchor)
             .modal(true, |s: &mut State| close(s))
-            .transition(Transition::opacity())
+            .transition(super::motion::popover(Side::Bottom, Align::End))
             .children(editor.error.as_ref().map(|error| {
                 col()
                     .w_full()

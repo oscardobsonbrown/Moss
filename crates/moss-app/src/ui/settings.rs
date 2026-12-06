@@ -45,7 +45,7 @@ pub fn overlay(s: &State, t: Theme) -> El {
         .role("dialog")
         .label("Settings")
         .modal(true, |s: &mut State| s.close_settings())
-        .transition(Transition::opacity())
+        .transition(super::motion::modal())
         .child(
             row()
                 .w_full()
@@ -1092,7 +1092,7 @@ fn delete_workspace_dialog(s: &State, t: Theme) -> El {
         .focus_group()
         .focus_return("settings-delete-workspace")
         .modal(true, |s: &mut State| s.close_delete_workspace_confirm())
-        .transition(Transition::opacity())
+        .transition(super::motion::modal())
         .child(
             row()
                 .w_full()

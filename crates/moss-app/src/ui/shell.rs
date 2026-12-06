@@ -30,16 +30,23 @@ fn shell_icon(
         }))
 }
 
+pub(super) fn compose_button(key: &str, t: Theme) -> El {
+    shell_icon(key, "New page", &COMPOSE_ICON, true, t).on_press_tx(|s: &mut State, tx| {
+        s.begin_page(None);
+        tx.instant();
+    })
+}
+
 pub fn titlebar(s: &State, cx: &mut Cx<State>, t: Theme, sidebar_width: f32) -> El {
     let insets = cx.chrome_insets();
-    let collapsed = s.sidebar_collapsed();
+    let compact_header = s.sidebar_collapsed() || s.focus_mode.enabled;
     let back_enabled = s.navigation_position > 0 && !s.navigation_history.is_empty();
     let forward_enabled = s.navigation_position + 1 < s.navigation_history.len();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     insets.leading.to_bits().hash(&mut hasher);
     insets.trailing.to_bits().hash(&mut hasher);
     sidebar_width.to_bits().hash(&mut hasher);
-    collapsed.hash(&mut hasher);
+    compact_header.hash(&mut hasher);
     s.active.hash(&mut hasher);
     back_enabled.hash(&mut hasher);
     forward_enabled.hash(&mut hasher);
@@ -85,7 +92,7 @@ pub fn titlebar(s: &State, cx: &mut Cx<State>, t: Theme, sidebar_width: f32) -> 
                         .fill(if light { t.bg } else { t.selected })
                         .border(1., t.line)
                         .opacity(if i == s.active { 1. } else { 0. })
-                        .opacity_motion(Spring::new(0.15, 0.));
+                        .opacity_motion(super::motion::TAB_INDICATOR);
                     if light {
                         indicator.shadow(1., 3., Color::BLACK.alpha(0.08))
                     } else {
@@ -174,15 +181,8 @@ pub fn titlebar(s: &State, cx: &mut Cx<State>, t: Theme, sidebar_width: f32) -> 
             .center_y()
             .pl((sidebar_width + 8.).max(insets.leading + 8.))
             .pr(insets.trailing + 8.)
-            .children(collapsed.then(|| {
-                shell_icon("sidebar-compose", "New page", &COMPOSE_ICON, true, t).on_press_tx(
-                    |s: &mut State, tx| {
-                        s.begin_page(None);
-                        tx.instant();
-                    },
-                )
-            }))
-            .children(collapsed.then(|| {
+            .children(compact_header.then(|| compose_button("sidebar-compose", t)))
+            .children(compact_header.then(|| {
                 row().w(16.).h(28.).center().child(
                     el().key("sidebar-header-divider")
                         .size(1., 18.)
@@ -233,14 +233,14 @@ pub fn titlebar(s: &State, cx: &mut Cx<State>, t: Theme, sidebar_width: f32) -> 
                         ),
                     ),
             )
-            .children((!collapsed).then(|| {
+            .children((!compact_header).then(|| {
                 el().key("sidebar-header-divider")
                     .absolute(sidebar_width - 0.5, (super::CHROME_EDGE - 18.) / 2.)
                     .size(1., 18.)
                     .fill(t.line)
                     .role("separator")
             }))
-            .children((!collapsed).then(|| {
+            .children((!compact_header).then(|| {
                 row()
                     .key("sidebar-header")
                     .absolute(insets.leading + 8., (super::CHROME_EDGE - 28.) / 2.)
@@ -249,18 +249,12 @@ pub fn titlebar(s: &State, cx: &mut Cx<State>, t: Theme, sidebar_width: f32) -> 
                     .pr(8.)
                     .center_y()
                     .child(el().grow(1.))
-                    .child(
-                        shell_icon("sidebar-compose", "New page", &COMPOSE_ICON, true, t)
-                            .on_press_tx(|s: &mut State, tx| {
-                                s.begin_page(None);
-                                tx.instant();
-                            }),
-                    )
+                    .child(compose_button("sidebar-compose", t))
             }))
     })
 }
 pub fn sidebar(s: &State, t: Theme, width: f32) -> El {
-    let compact = s.sidebar_collapsed() && !s.sidebar_reveal.visible;
+    let compact = s.sidebar_compact();
     let theme_key = (
         t.dark,
         t.bg.r.to_bits(),
@@ -288,7 +282,7 @@ pub fn sidebar(s: &State, t: Theme, width: f32) -> El {
                     .color(t.faint)
                     .key("sidebar-search-icon")
                     .offset(if compact { -8. } else { 0. }, 0.)
-                    .offset_motion(tok::motion::SNAP_EXIT)
+                    .offset_motion(super::motion::SIDEBAR)
                     .w(20.),
             )
             .child(
@@ -297,23 +291,25 @@ pub fn sidebar(s: &State, t: Theme, width: f32) -> El {
                     .key("sidebar-search-label")
                     .grow(1.)
                     .opacity(if compact { 0. } else { 1. })
-                    .opacity_motion(tok::motion::SNAP_EXIT),
+                    .opacity_motion(super::motion::SIDEBAR),
             )
             .child(
                 t.label("⌘K", t.faint)
                     .key("sidebar-search-shortcut")
                     .opacity(if compact { 0. } else { 1. })
-                    .opacity_motion(tok::motion::SNAP_EXIT),
+                    .opacity_motion(super::motion::SIDEBAR),
             )
             .on_press(|s: &mut State| s.open_search())
     });
     let collapsed = s.sidebar_collapsed();
+    let focus_mode = s.focus_mode.enabled;
     let workspace_open = s.modal == Some(Modal::Workspace);
     let footer = rune::memo(
         "sidebar-footer",
         (
             compact,
             collapsed,
+            focus_mode,
             workspace_open,
             &s.workspace.id,
             &s.workspace.name,
@@ -321,12 +317,14 @@ pub fn sidebar(s: &State, t: Theme, width: f32) -> El {
             theme_key,
         ),
         || {
-            let toggle_key = if collapsed {
+            let toggle_key = if collapsed || focus_mode {
                 "sidebar-expand"
             } else {
                 "sidebar-collapse"
             };
-            let toggle_label = if collapsed {
+            let toggle_label = if focus_mode {
+                "Pin sidebar"
+            } else if collapsed {
                 "Expand sidebar"
             } else {
                 "Collapse sidebar"
@@ -355,7 +353,7 @@ pub fn sidebar(s: &State, t: Theme, width: f32) -> El {
                     el().key("sidebar-workspace-icon")
                         .size(20., 24.)
                         .offset(if compact { -8. } else { 0. }, 0.)
-                        .offset_motion(tok::motion::SNAP_EXIT)
+                        .offset_motion(super::motion::SIDEBAR)
                         .center()
                         .child(super::theme::sized_label(&s.workspace.icon, 16., t.text)),
                 )
@@ -368,14 +366,14 @@ pub fn sidebar(s: &State, t: Theme, width: f32) -> El {
                         .grow(1.)
                         .min_w(0.)
                         .opacity(if compact { 0. } else { 1. })
-                        .opacity_motion(tok::motion::SNAP_EXIT),
+                        .opacity_motion(super::motion::SIDEBAR),
                 )
                 .child(
                     rune::icon(&super::view_icons::TOOLBAR_CARET, 16.)
                         .key("sidebar-workspace-chevron")
                         .color(t.text)
                         .opacity(if compact { 0. } else { 1. })
-                        .opacity_motion(tok::motion::SNAP_EXIT),
+                        .opacity_motion(super::motion::SIDEBAR),
                 )
                 .on_press(|s: &mut State| {
                     if s.sidebar_collapsed() {
@@ -451,7 +449,7 @@ pub fn sidebar(s: &State, t: Theme, width: f32) -> El {
         )
         .child(footer)
 }
-pub fn content(s: &State, cx: &Cx<State>, t: Theme, width: f32) -> El {
+pub fn page_toolbar(s: &State, t: Theme) -> El {
     let mut toolbar_hasher = std::collections::hash_map::DefaultHasher::new();
     t.dark.hash(&mut toolbar_hasher);
     t.bg.r.to_bits().hash(&mut toolbar_hasher);
@@ -474,7 +472,7 @@ pub fn content(s: &State, cx: &Cx<State>, t: Theme, width: f32) -> El {
         false.hash(&mut toolbar_hasher);
     }
     let toolbar_version = toolbar_hasher.finish();
-    let top = rune::memo("page-toolbar", toolbar_version, || {
+    rune::memo("page-toolbar", toolbar_version, || {
         row()
             .key("page-toolbar")
             .h(super::PAGE_TOOLBAR_HEIGHT)
@@ -521,33 +519,126 @@ pub fn content(s: &State, cx: &Cx<State>, t: Theme, width: f32) -> El {
             }))
             .child(el().grow(1.))
             .children(s.tab().and_then(|tab| presence(s, &tab.page.id, "", t)))
-            .children(s.tab().map(|tab| {
-                let recording_here = s.recorder.is_recording_on(&tab.page.id);
-                let paused_here = s.recorder.is_paused_on(&tab.page.id);
-                shell_icon(
-                    "page-actions",
-                    "Actions",
-                    &super::phosphor::DOTS_THREE,
-                    true,
-                    t,
-                )
-                .children((recording_here || paused_here).then(|| {
-                    el().size(6., 6.)
-                        .radius(3.)
-                        .fill(if paused_here {
-                            rune::color::oklch(0.68, 0.14, 75.)
-                        } else {
-                            t.error
-                        })
-                        .pin(None, Some(4.), Some(4.), None)
-                        .inert()
-                }))
-                .on_press(|s: &mut State| {
-                    s.recorder.conflict_open = false;
-                    s.modal = Some(Modal::PageActions);
-                })
-            }))
-    });
+            .children(
+                s.tab()
+                    .map(|tab| page_actions_button(s, Some(&tab.page.id), t)),
+            )
+    })
+}
+
+fn page_actions_button(s: &State, page_id: Option<&str>, t: Theme) -> El {
+    let recording_here = page_id.is_some_and(|id| s.recorder.is_recording_on(id));
+    let paused_here = page_id.is_some_and(|id| s.recorder.is_paused_on(id));
+    shell_icon(
+        "page-actions",
+        "Actions",
+        &super::phosphor::DOTS_THREE,
+        true,
+        t,
+    )
+    .children((recording_here || paused_here).then(|| {
+        el().size(6., 6.)
+            .radius(3.)
+            .fill(if paused_here {
+                rune::color::oklch(0.68, 0.14, 75.)
+            } else {
+                t.error
+            })
+            .pin(None, Some(4.), Some(4.), None)
+            .inert()
+    }))
+    .on_press(|s: &mut State| {
+        s.recorder.conflict_open = false;
+        s.modal = Some(Modal::PageActions);
+    })
+}
+
+pub fn focus_tabs_chrome(s: &State, cx: &mut Cx<State>, t: Theme) -> Option<El> {
+    if !s.focus_mode.enabled || !s.focus_mode.tabs_visible {
+        return None;
+    }
+    let bar = col()
+        .key("focus-tabs-chrome")
+        .pin(Some(0.), Some(0.), Some(0.), None)
+        .w_full()
+        .fill(t.sidebar)
+        .shadow(
+            4.,
+            14.,
+            Color::BLACK.alpha(if t.dark { 0.36 } else { 0.08 }),
+        )
+        .transition(super::motion::chrome_slide(Edge::Top))
+        .on_hover_change(|s: &mut State, inside, tx| {
+            s.focus_tabs_hover(inside, tx);
+        })
+        .on_press_tx(|_: &mut State, tx| tx.live_only())
+        .on_key(|s: &mut State, event, tx| {
+            if event.key == Key::Escape {
+                if s.focus_mode.enabled && s.focus_mode.tabs_visible && s.modal.is_none() {
+                    s.dismiss_focus_reveal_by_key();
+                    tx.instant();
+                    return true;
+                }
+            } else if s.focus_mode.enabled && s.focus_mode.tabs_visible {
+                s.open_focus_tabs_for_keyboard();
+            }
+            false
+        })
+        .child(titlebar(s, cx, t, 0.))
+        .child(el().w_full().h(1.).fill(t.line).inert());
+    Some(if s.focus_mode.tabs_keyboard_open {
+        bar.modal(true, |s: &mut State| s.dismiss_focus_reveal_by_key())
+    } else {
+        bar
+    })
+}
+
+pub fn focus_actions_chrome(s: &State, t: Theme) -> Option<El> {
+    if !s.focus_mode.enabled || !s.focus_mode.actions_visible {
+        return None;
+    }
+    let controls = row()
+        .key("focus-actions-chrome")
+        .pin(None, Some(6.), Some(16.), None)
+        .h(28.)
+        .gap(6.)
+        .center_y()
+        .transition(super::motion::fade())
+        .on_hover_change(|s: &mut State, inside, tx| {
+            s.focus_actions_hover(inside, tx);
+        })
+        .on_key(|s: &mut State, event, tx| {
+            if event.key == Key::Escape {
+                if s.focus_mode.enabled
+                    && s.focus_mode.actions_visible
+                    && s.modal.is_none()
+                    && s.page_icon_picker.is_none()
+                    && s.page_cover.editor.is_none()
+                {
+                    s.dismiss_focus_reveal_by_key();
+                    tx.instant();
+                    return true;
+                }
+            } else if s.focus_mode.enabled && s.focus_mode.actions_visible {
+                s.open_focus_actions_for_keyboard();
+            }
+            false
+        })
+        .children(s.tab().and_then(|tab| presence(s, &tab.page.id, "", t)))
+        .child(page_actions_button(
+            s,
+            s.tab().map(|tab| tab.page.id.as_str()),
+            t,
+        ));
+    Some(if s.focus_mode.actions_keyboard_open {
+        controls.modal(true, |s: &mut State| s.dismiss_focus_reveal_by_key())
+    } else {
+        controls
+    })
+}
+
+pub fn content(s: &State, cx: &Cx<State>, t: Theme, width: f32) -> El {
+    let focus = s.focus_mode.enabled;
     let body = match s.tab() {
         Some(tab) if tab.choosing_type => super::page_creation::view(s, t, width),
         Some(tab) if tab.database.is_some() => super::database::view(s, t, width),
@@ -578,14 +669,19 @@ pub fn content(s: &State, cx: &Cx<State>, t: Theme, width: f32) -> El {
     } else {
         content.instant_changes()
     };
+    let corners = if focus {
+        [0., 0., 0., 0.]
+    } else {
+        [10., 0., 0., 0.]
+    };
     content
         .grow(1.)
         .min_w(0.)
         .h_full()
         .fill(t.bg)
-        .corners([10., 0., 0., 0.])
-        .clip_corners([10., 0., 0., 0.])
-        .child(top)
+        .corners(corners)
+        .clip_corners(corners)
+        .children((!focus).then(|| page_toolbar(s, t)))
         .child(body)
         .children(super::recorder::transcript_sheet(s, t))
         .children(s.error.as_ref().map(|err| {
@@ -696,6 +792,7 @@ pub fn presence(s: &State, page_id: &str, prefix: &str, t: Theme) -> Option<El> 
                             .fill(t.bg)
                             .border(1., t.line)
                             .radius(6.)
+                            .transition(super::motion::popover(Side::Bottom, Align::End))
                             .child(t.label(name, t.text))
                             .anchored(&key, Side::Bottom, Align::End, 4.)
                             .raise(),

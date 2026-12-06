@@ -95,6 +95,25 @@ pub fn overlay(s: &State, t: Theme) -> El {
                 }
             }),
         )
+        .child(
+            toggle_with_shortcut(
+                "page-actions-focus-mode",
+                &super::phosphor::FLOWER_LOTUS,
+                "Focus view",
+                Some("⌘⇧F"),
+                s.focus_mode.enabled,
+                t,
+            )
+            .h(34.)
+            .pl(5.)
+            .pr(8.)
+            .radius(5.)
+            .on_hover_change(|s: &mut State, inside, tx| s.appearance_hover_sibling(inside, tx))
+            .on_press_tx(|s: &mut State, tx| {
+                tx.instant();
+                s.toggle_focus_mode();
+            }),
+        )
         .children(s.tab().filter(|tab| tab.database.is_some()).map(|_| {
             col()
                 .w_full()
@@ -260,7 +279,8 @@ pub fn overlay(s: &State, t: Theme) -> El {
                 .as_ref()
                 .map(|e| label(e, t.text).wrap().padding(8.)),
         );
-    menu.children(appearance.then(|| appearance_panel(s, t)))
+    menu.transition(super::motion::popover(Side::Bottom, Align::End))
+        .children(appearance.then(|| appearance_panel(s, t)))
         .anchored("page-actions", Side::Bottom, Align::End, 6.)
 }
 fn appearance_panel(s: &State, t: Theme) -> El {
@@ -367,9 +387,21 @@ fn appearance_panel(s: &State, t: Theme) -> El {
                 }
             }),
         )
+        .transition(super::motion::popover(Side::Left, Align::Start))
         .anchored("appearance-menu-item", Side::Left, Align::Start, 6.)
 }
 fn toggle(key: &str, icon: &'static Icon, name: &str, on: bool, t: Theme) -> El {
+    toggle_with_shortcut(key, icon, name, None, on, t)
+}
+
+fn toggle_with_shortcut(
+    key: &str,
+    icon: &'static Icon,
+    name: &str,
+    shortcut: Option<&str>,
+    on: bool,
+    t: Theme,
+) -> El {
     row()
         .key(key)
         .w_full()
@@ -389,6 +421,11 @@ fn toggle(key: &str, icon: &'static Icon, name: &str, on: bool, t: Theme) -> El 
                 .child(rune::icon(icon, 18.).color(t.text)),
         )
         .child(label(name, t.text).grow(1.))
+        .children(shortcut.map(|hint| {
+            text(hint)
+                .font(TextStyle::new(11.5, 400.).family(Family::Mono))
+                .color(t.faint)
+        }))
         .child(
             el().size(30., 18.)
                 .radius(9.)

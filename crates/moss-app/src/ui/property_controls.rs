@@ -112,7 +112,7 @@ fn picker_view(s: &State, t: Theme) -> Option<El> {
         .radius(8.)
         .border(1., t.line)
         .shadow(4., 16., Color::BLACK.alpha(0.15))
-        .transition(Transition::opacity());
+        .transition(super::motion::popover(Side::Bottom, Align::Start));
     if p.option_editor.is_none() && !p.date_format_pane {
         panel = panel.child(row().w_full().child(input).instant_changes());
     }

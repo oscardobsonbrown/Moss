@@ -74,15 +74,13 @@ mod macos {
         let status = client.snapshot().status;
         let automatic = client.automatic();
         let action = match status {
-            Status::Ready(_) | Status::SaveFailed(_) => {
-                super::super::settings::action_button(
-                    "settings-restart-update",
-                    "Restart to install",
-                    true,
-                    t,
-                )
-                .on_press_tx(updater::restart)
-            }
+            Status::Ready(_) | Status::SaveFailed(_) => super::super::settings::action_button(
+                "settings-restart-update",
+                "Restart to install",
+                true,
+                t,
+            )
+            .on_press_tx(updater::restart),
             Status::Available(_) => super::super::settings::action_button(
                 "settings-download-update",
                 "Download update",
@@ -107,12 +105,14 @@ mod macos {
             .on_press_tx(|s, tx| check(s, tx, false)),
         };
         let feedback = match status {
-            Status::Checking => Some(
-                super::super::settings::description_text("Checking for updates…", t),
-            ),
-            Status::Current => Some(
-                super::super::settings::description_text("Moss is up to date.", t),
-            ),
+            Status::Checking => Some(super::super::settings::description_text(
+                "Checking for updates…",
+                t,
+            )),
+            Status::Current => Some(super::super::settings::description_text(
+                "Moss is up to date.",
+                t,
+            )),
             Status::CheckFailed => Some(
                 text("Couldn’t check for updates. Try again.")
                     .font(TextStyle::new(12.5, 400.).family(Family::Sans).lh(17.))
@@ -193,11 +193,10 @@ mod macos {
         super::super::theme::link_button("update-release-notes", "Release notes", t)
             .label("Release notes on GitHub")
             .on_press_tx(move |s: &mut State, tx| {
-                let url = s
-                    .updates
-                    .client
-                    .as_ref()
-                    .map_or_else(|| updater::release_url(version), |c| c.release_url_for(version));
+                let url = s.updates.client.as_ref().map_or_else(
+                    || updater::release_url(version),
+                    |c| c.release_url_for(version),
+                );
                 if let Err(error) = tx.open_url(&url) {
                     s.error = Some(error.to_string());
                 }
@@ -303,6 +302,7 @@ mod macos {
             col()
                 .key("software-update-toast")
                 .pin(None, None, Some(16.), Some(16.))
+                .transition(super::super::motion::toast())
                 .w(328.)
                 .padding(10.)
                 .gap(6.)

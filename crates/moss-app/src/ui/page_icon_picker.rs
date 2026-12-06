@@ -139,7 +139,7 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
         .focus_group()
         .focus_return(picker.anchor.clone())
         .modal(true, |s: &mut State| s.dismiss_page_icon_picker())
-        .transition(Transition::opacity())
+        .transition(super::motion::popover(Side::Bottom, Align::Start))
         .child(
             row()
                 .w_full()

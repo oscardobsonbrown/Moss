@@ -116,7 +116,7 @@ fn panel(key: &str, label: &str, t: Theme) -> El {
         .role("dialog")
         .label(label)
         .focus_group()
-        .transition(Transition::opacity())
+        .transition(super::motion::popover(Side::Bottom, Align::Start))
 }
 pub fn popup(s: &State, t: Theme) -> Option<El> {
     if s.place_picker().is_some() {

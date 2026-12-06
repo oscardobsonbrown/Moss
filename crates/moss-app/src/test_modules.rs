@@ -131,3 +131,6 @@ mod settings_ui_tests;
 
 #[path = "recorder_ui_tests.rs"]
 mod recorder_ui_tests;
+
+#[path = "focus_mode_tests.rs"]
+mod focus_mode_tests;

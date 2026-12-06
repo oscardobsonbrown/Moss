@@ -145,7 +145,7 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
             .label("Block commands")
             .focus_group()
             .modal(true, |s: &mut State| s.dismiss_block_commands())
-            .transition(Transition::opacity())
+            .transition(super::motion::popover(Side::Bottom, Align::Start))
             .child(input)
             .child(
                 t.label(

@@ -107,7 +107,7 @@ pub fn popup(s: &State, t: Theme) -> El {
         .focus_group()
         .focus_return("workspace-picker")
         .modal(true, |s: &mut State| s.modal = None)
-        .transition(Transition::opacity())
+        .transition(super::motion::popover(Side::Top, Align::Start))
         .child(
             col()
                 .w_full()
@@ -182,7 +182,7 @@ pub fn create_dialog(s: &State, t: Theme) -> El {
         .focus_group()
         .focus_return("workspace-picker")
         .modal(true, |s: &mut State| s.close_create_workspace())
-        .transition(Transition::opacity())
+        .transition(super::motion::modal())
         .child(
             row()
                 .w_full()

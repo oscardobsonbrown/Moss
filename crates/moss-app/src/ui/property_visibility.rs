@@ -195,6 +195,7 @@ pub fn overlay(s: &State, t: Theme) -> Option<El> {
             .role("dialog")
             .label("Property visibility")
             .modal(true, |s: &mut State| s.property_visibility = None)
+            .transition(super::motion::popover(Side::Bottom, Align::End))
             .child(
                 body.min_h(0.)
                     .shrink()

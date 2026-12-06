@@ -336,7 +336,11 @@ pub fn settings(s: &State, t: Theme) -> Option<El> {
             }),
         );
     }
-    Some(panel.anchored("gallery-settings-button", Side::Bottom, Align::End, 4.))
+    Some(
+        panel
+            .transition(super::motion::popover(Side::Bottom, Align::End))
+            .anchored("gallery-settings-button", Side::Bottom, Align::End, 4.),
+    )
 }
 
 fn save_setting(s: &mut State, key: &str, value: Value) -> bool {

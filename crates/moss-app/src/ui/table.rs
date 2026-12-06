@@ -553,7 +553,7 @@ fn drag_column(
     let item = item.offset(offset, 0.).offset_motion(if dragged {
         Anim::INSTANT
     } else {
-        tok::motion::SNAP_EXIT.into()
+        super::motion::REORDER.into()
     });
     if dragged {
         item.fill(background).raise()

@@ -502,5 +502,9 @@ fn undated_panel(s: &State, tab: &Tab, prop: &Property, prefix: &str, t: Theme) 
                 ),
         );
     }
-    Some(panel.anchored(format!("{prefix}-no-date"), Side::Bottom, Align::End, 4.))
+    Some(
+        panel
+            .transition(super::motion::popover(Side::Bottom, Align::End))
+            .anchored(format!("{prefix}-no-date"), Side::Bottom, Align::End, 4.),
+    )
 }

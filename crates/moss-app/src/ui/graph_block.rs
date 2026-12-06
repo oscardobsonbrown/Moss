@@ -1140,7 +1140,7 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
         .modal(true, |s: &mut State| {
             s.escape_graph_settings();
         })
-        .transition(Transition::opacity());
+        .transition(super::motion::popover(Side::Bottom, Align::End));
 
     if page == GraphPopoverPage::Main {
         let mut tabs = row()

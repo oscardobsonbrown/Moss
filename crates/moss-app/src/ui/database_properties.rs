@@ -1172,7 +1172,7 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
             })
             .focus_return(anchor.clone())
             .modal(true, |s: &mut State| s.close_database_property())
-            .transition(Transition::opacity())
+            .transition(super::motion::popover(Side::Bottom, Align::Start))
             .child(body)
             .anchored_fit(anchor, Side::Bottom, Align::Start, 4.),
     )

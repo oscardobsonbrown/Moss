@@ -24,6 +24,7 @@ mod emoji_catalog;
 #[cfg(test)]
 mod feature_perf_bench;
 mod filter_builder;
+mod focus_mode;
 mod fonts;
 mod graph_block;
 mod history;
@@ -177,6 +178,18 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if event.key == Key::Escape
+        && s.focus_mode.enabled
+        && s.focus_mode.has_reveal()
+        && s.modal.is_none()
+        && s.sidebar_page_menu.is_none()
+        && s.sidebar_section_menu.is_none()
+        && s.page_icon_picker.is_none()
+    {
+        s.dismiss_focus_reveal_by_key();
+        tx.instant();
+        return true;
+    }
+    if event.key == Key::Escape
         && s.sidebar_reveal.visible
         && s.modal.is_none()
         && s.sidebar_page_menu.is_none()
@@ -219,6 +232,11 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             'n' => {
                 tx.instant();
                 s.begin_page(None);
+                return true;
+            }
+            'f' if event.mods.shift => {
+                tx.instant();
+                s.toggle_focus_mode();
                 return true;
             }
             'r' if event.mods.shift => {
@@ -305,6 +323,7 @@ fn poll(s: &mut State, time: f64, tx: &mut Tx) -> bool {
     let recorder = recorder::poll(s, time, tx);
     let records = records::poll(s, time, tx);
     let sidebar = sidebar_reveal::poll(s, time, tx);
+    let focus = focus_mode::poll(s, time, tx);
     let sidebar_drag = sidebar_sections::poll(s, time, tx);
     let views = database_views::poll(s, time, tx);
     let graphs = graph_block::poll(s, time, tx);
@@ -319,6 +338,7 @@ fn poll(s: &mut State, time: f64, tx: &mut Tx) -> bool {
         || recorder
         || records
         || sidebar
+        || focus
         || sidebar_drag
         || views
         || graphs
@@ -435,6 +455,7 @@ fn main() {
             s.caret.set_window_focused(focused);
             if !focused {
                 s.close_sidebar_reveal();
+                s.close_focus_reveals();
             }
             if focused {
                 s.refresh_pages();
@@ -472,6 +493,7 @@ fn main() {
                         s.caret.set_window_focused(focused);
                         if !focused {
                             s.close_sidebar_reveal();
+                            s.close_focus_reveals();
                         }
                         if focused {
                             s.refresh_pages();
@@ -512,6 +534,7 @@ fn main() {
                         s.caret.set_window_focused(focused);
                         if !focused {
                             s.close_sidebar_reveal();
+                            s.close_focus_reveals();
                         }
                         if focused {
                             s.refresh_pages();

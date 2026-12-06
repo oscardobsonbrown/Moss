@@ -1148,7 +1148,7 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
         .modal(true, |s: &mut State| {
             s.escape_map_settings();
         })
-        .transition(Transition::opacity());
+        .transition(super::motion::popover(Side::Bottom, Align::End));
 
     if page == MapPopoverPage::Main {
         let mut tabs = row()

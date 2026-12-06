@@ -176,6 +176,7 @@ pub struct State {
     pub pages: Vec<Page>,
     pub sidebar_tree: crate::sidebar_tree::SidebarTree,
     pub sidebar_reveal: crate::sidebar_reveal::SidebarReveal,
+    pub focus_mode: crate::focus_mode::FocusMode,
     pub sidebar_keyboard_controls: bool,
     pub sidebar_sections: crate::sidebar_sections::SidebarSections,
     pub sidebar_section_menu: Option<crate::sidebar_section_menu::SidebarSectionMenu>,
@@ -331,6 +332,7 @@ impl State {
             pages,
             sidebar_tree: Default::default(),
             sidebar_reveal: Default::default(),
+            focus_mode: Default::default(),
             sidebar_keyboard_controls: false,
             sidebar_sections: Default::default(),
             sidebar_section_menu: None,
@@ -443,7 +445,20 @@ impl State {
             .copied()
             .unwrap_or(false)
     }
+    pub fn sidebar_compact(&self) -> bool {
+        !self.focus_mode.enabled && self.sidebar_collapsed() && !self.sidebar_reveal.visible
+    }
     pub fn toggle_sidebar(&mut self) {
+        if self.focus_mode.enabled {
+            self.set_focus_mode(false);
+            if self.sidebar_collapsed() {
+                self.prefs
+                    .collapsed_sidebars
+                    .insert(self.workspace.id.clone(), false);
+                self.save_preferences();
+            }
+            return;
+        }
         self.close_sidebar_reveal();
         let collapsed = !self.sidebar_collapsed();
         self.prefs
