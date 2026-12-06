@@ -101,6 +101,7 @@ pub enum Modal {
     Appearance,
     Trash,
     Workspace,
+    CreateWorkspace,
     Views,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -183,7 +184,7 @@ pub struct State {
     pub active: usize,
     pub navigation_history: Vec<String>,
     pub navigation_position: usize,
-    navigating_history: bool,
+    pub(crate) navigating_history: bool,
     pub prefs: Preferences,
     pub shared_preferences: std::sync::Arc<std::sync::Mutex<Preferences>>,
     pub(crate) prefs_dirty: bool,
@@ -209,6 +210,7 @@ pub struct State {
     pub new_name: TextEdit,
     pub error: Option<String>,
     pub(crate) loading: bool,
+    pub standby: bool,
     pub cell: TextEdit,
     pub editing_cell: Option<CellTarget>,
     pub selected_cell: Option<(String, Option<String>)>,
@@ -236,6 +238,7 @@ pub struct State {
     pub cell_picker: Option<crate::property_controls::CellPicker>,
     pub timeline_drag: Option<(chrono::NaiveDate, chrono::NaiveDate)>,
     pub handles: std::sync::Arc<std::sync::Mutex<BTreeMap<String, rune::AppHandle<State>>>>,
+    pub standby_handles: std::sync::Arc<std::sync::Mutex<Vec<rune::AppHandle<State>>>>,
 }
 impl State {
     pub fn data_path() -> PathBuf {
@@ -362,6 +365,7 @@ impl State {
             new_name: TextEdit::new(""),
             error: None,
             loading: true,
+            standby: false,
             cell: TextEdit::new(""),
             editing_cell: None,
             selected_cell: None,
@@ -389,6 +393,7 @@ impl State {
             cell_picker: None,
             timeline_drag: None,
             handles: Default::default(),
+            standby_handles: Default::default(),
         };
         s.refresh_sidebar_tree();
         s.refresh_sidebar_favorites();
@@ -500,7 +505,7 @@ impl State {
         self.prefs = shared.clone();
     }
     pub fn defer_save_preferences(&mut self) {
-        if self.loading {
+        if self.loading || self.standby {
             return;
         }
         self.sync_preferences_in_memory();
@@ -524,7 +529,7 @@ impl State {
         false
     }
     pub fn save_preferences(&mut self) {
-        if self.loading {
+        if self.loading || self.standby {
             return;
         }
         self.sync_preferences_in_memory();
@@ -925,22 +930,15 @@ impl State {
             if self.modal == Some(Modal::Search) && self.error.is_some() {
                 self.modal = None;
             }
+        } else if let Some(handle) = self.acquire_workspace_window(&hit.workspace_id) {
+            handle.update(move |s, tx| {
+                tx.instant();
+                s.open_page(&hit.page_id, new_tab);
+            });
+            handle.open();
+            self.modal = None;
         } else {
-            let handle = self
-                .handles
-                .lock()
-                .ok()
-                .and_then(|h| h.get(&hit.workspace_id).cloned());
-            if let Some(handle) = handle {
-                handle.update(move |s, tx| {
-                    tx.instant();
-                    s.open_page(&hit.page_id, new_tab);
-                });
-                handle.open();
-                self.modal = None;
-            } else {
-                self.error = Some("The workspace window is not available.".into());
-            }
+            self.error = Some("The workspace window is not available.".into());
         }
     }
     pub fn execute_record_button(&mut self, database_id: &str, record_id: &str, property_id: &str) {
@@ -1010,19 +1008,10 @@ impl State {
         self.open_trash();
     }
     pub fn switch_workspace(&mut self, id: &str) {
-        if id == self.workspace.id {
-            self.modal = None;
-            return;
+        if !self.open_workspace_window(id) {
+            self.error =
+                Some("This workspace window is not available. Restart Moss to open it.".into());
         }
-        if let Ok(handles) = self.handles.lock() {
-            if let Some(h) = handles.get(id) {
-                h.open();
-                self.modal = None;
-                return;
-            }
-        }
-        self.error =
-            Some("This workspace window is not available. Restart Moss to open it.".into());
     }
 }
 pub fn display_value(v: &Value) -> String {

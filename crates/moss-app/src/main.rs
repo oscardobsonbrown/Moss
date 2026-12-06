@@ -61,6 +61,7 @@ mod ui;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod updater;
 mod view_management;
+mod workspace_windows;
 use rune::*;
 use state::State;
 
@@ -254,10 +255,18 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.key == Key::Escape && s.modal.is_some() {
         tx.instant();
         if s.modal == Some(state::Modal::Settings) {
-            if s.settings.dropdown.is_some() {
+            if s.settings.delete_workspace_open {
+                s.close_delete_workspace_confirm();
+            } else if s.settings.dropdown.is_some() {
                 s.dismiss_settings_dropdown();
             } else {
                 s.close_settings();
+            }
+        } else if s.modal == Some(state::Modal::CreateWorkspace) {
+            if s.settings.create_workspace_icon_open {
+                s.toggle_create_workspace_icon_picker();
+            } else {
+                s.close_create_workspace();
             }
         } else {
             s.modal = None;
@@ -322,6 +331,9 @@ fn spec() -> AppSpec<State> {
     }
 }
 fn save_before_close(s: &mut State, _: &mut Tx) {
+    if s.standby {
+        return;
+    }
     if s.recorder.model_download.is_some() {
         s.cancel_whisper_download();
     }
@@ -369,6 +381,7 @@ fn main() {
     let workspaces = first.workspaces.clone();
     let first_id = first.workspace.id.clone();
     let handles = first.handles.clone();
+    let standby_handles = first.standby_handles.clone();
     let shared_preferences = first.shared_preferences.clone();
     let local_service = first.local_service.clone();
     let mcp_enabled = first.prefs.mcp_enabled;
@@ -378,6 +391,26 @@ fn main() {
         .keep_running()
         .font_smoothing(FontSmoothing::Off)
         .on_focus(|s, focused, _| {
+            if s.standby {
+                if focused {
+                    let target = s
+                        .shared_preferences
+                        .lock()
+                        .ok()
+                        .map(|p| p.workspace.clone())
+                        .filter(|id| !id.is_empty())
+                        .or_else(|| {
+                            s.store
+                                .list_workspaces()
+                                .ok()
+                                .and_then(|list| list.into_iter().next().map(|w| w.id))
+                        });
+                    if let Some(id) = target {
+                        let _ = s.bind_workspace(&id);
+                    }
+                }
+                return;
+            }
             s.caret.set_window_focused(focused);
             if !focused {
                 s.close_sidebar_reveal();
@@ -401,6 +434,7 @@ fn main() {
                     state.updates.client = Some(updater.client.clone());
                 }
                 state.handles = handles.clone();
+                state.standby_handles = standby_handles.clone();
                 state.shared_preferences = shared_preferences.clone();
                 state.local_service = local_service.clone();
                 let id = workspace.id.clone();
@@ -411,6 +445,9 @@ fn main() {
                     .windowless()
                     .font_smoothing(FontSmoothing::Off)
                     .on_focus(|s, focused, _| {
+                        if s.standby {
+                            return;
+                        }
                         s.caret.set_window_focused(focused);
                         if !focused {
                             s.close_sidebar_reveal();
@@ -426,6 +463,47 @@ fn main() {
                 handles.lock().unwrap().insert(id, handle);
             }
             Err(e) => eprintln!("Could not prepare workspace {}: {e}", workspace.name),
+        }
+    }
+    for slot in 0..workspace_windows::STANDBY_WINDOW_SLOTS {
+        match State::open_standby(
+            path.clone(),
+            shared_preferences.clone(),
+            handles.clone(),
+            standby_handles.clone(),
+            local_service.clone(),
+        ) {
+            Ok(mut state) => {
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                if let Some(updater) = &updater {
+                    state.updates.client = Some(updater.client.clone());
+                }
+                let standby = App::new(spec())
+                    .init(move || state)
+                    .titlebar(Titlebar::new(ui::CHROME_EDGE))
+                    .keep_running()
+                    .windowless()
+                    .font_smoothing(FontSmoothing::Off)
+                    .on_focus(|s, focused, _| {
+                        if s.standby {
+                            return;
+                        }
+                        s.caret.set_window_focused(focused);
+                        if !focused {
+                            s.close_sidebar_reveal();
+                        }
+                        if focused {
+                            s.refresh_pages();
+                            s.refresh_open_child_pages();
+                            s.save_preferences();
+                        }
+                    })
+                    .on_close(save_before_close);
+                let (handle, _) =
+                    app.window(WindowSpec::from_app(format!("standby-{slot}"), standby));
+                standby_handles.lock().unwrap().push(handle);
+            }
+            Err(e) => eprintln!("Could not prepare standby workspace window {slot}: {e}"),
         }
     }
     if mcp_enabled {

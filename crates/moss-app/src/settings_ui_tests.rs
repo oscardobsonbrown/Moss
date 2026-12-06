@@ -215,6 +215,97 @@ fn general_section_renames_workspace_updates_icon_and_copies_details() {
 }
 
 #[test]
+fn general_danger_zone_blocks_last_workspace_and_deletes_with_exact_name_confirmation() {
+    let (mut rt, path) = runtime((1200., 800.), false, 1.);
+    rt.state.open_settings();
+    rt.state.select_settings_section(SettingsSection::General);
+    rt.invalidate();
+    rt.frame(0.3);
+
+    // Single workspace cannot be deleted.
+    assert!(rt.find("settings-delete-workspace").is_some());
+    rt.state.open_delete_workspace_confirm();
+    assert!(!rt.state.settings.delete_workspace_open);
+
+    // Add a second workspace and per-workspace preferences for the first.
+    let deleted_id = rt.state.workspace.id.clone();
+    let deleted_name = rt.state.workspace.name.clone();
+    let second = rt
+        .state
+        .store
+        .create_workspace("Second Home", "🌿")
+        .unwrap();
+    crate::workspace_windows::create_starter_page(&mut rt.state.store, &second.id).unwrap();
+    rt.state.workspaces = rt.state.store.list_workspaces().unwrap();
+    rt.state.set_sidebar_width(320., 1200.);
+    rt.state.save_preferences();
+    rt.invalidate();
+    rt.frame(0.05);
+
+    // Open confirmation dialog via Settings > General Danger zone.
+    rt.state.open_delete_workspace_confirm();
+    rt.invalidate();
+    rt.frame(0.05);
+    assert!(rt.state.settings.delete_workspace_open);
+    assert!(rt.find("settings-delete-workspace-dialog").is_some());
+
+    // Wrong confirmation name is rejected.
+    rt.state
+        .settings
+        .delete_workspace_confirm
+        .replace_text("Wrong Name");
+    rt.invalidate();
+    rt.frame(0.05);
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    rt.frame(0.05);
+    assert!(rt.state.settings.delete_workspace_open);
+    assert!(rt.find("settings-delete-workspace-error").is_some());
+    assert_eq!(rt.state.workspaces.len(), 2);
+
+    // Escape closes only the confirmation dialog, keeping Settings open.
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    rt.frame(0.05);
+    assert!(!rt.state.settings.delete_workspace_open);
+    assert_eq!(rt.state.modal, Some(state::Modal::Settings));
+
+    // Reopen, enter exact name, and delete.
+    rt.state.open_delete_workspace_confirm();
+    rt.state
+        .settings
+        .delete_workspace_confirm
+        .replace_text(&deleted_name);
+    rt.invalidate();
+    rt.frame(0.05);
+    click(&mut rt, "settings-delete-workspace-submit");
+    rt.frame(0.05);
+
+    assert_eq!(rt.state.modal, None);
+    assert!(!rt.state.settings.delete_workspace_open);
+    assert_eq!(rt.state.workspace.id, second.id);
+    assert_eq!(rt.state.workspaces.len(), 1);
+    assert_eq!(rt.state.workspaces[0].id, second.id);
+    assert!(!rt.state.prefs.sidebar_widths.contains_key(&deleted_id));
+    assert!(!rt.state.prefs.tabs.contains_key(&deleted_id));
+    assert_eq!(rt.state.prefs.workspace, second.id);
+
+    // Persisted preferences on disk also removed the deleted workspace.
+    let saved: state::Preferences =
+        serde_json::from_slice(&std::fs::read(path.join("preferences.json")).unwrap()).unwrap();
+    assert!(!saved.sidebar_widths.contains_key(&deleted_id));
+    assert!(!saved.tabs.contains_key(&deleted_id));
+    assert_eq!(saved.workspace, second.id);
+
+    drop(rt);
+    std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
 fn connections_and_import_export_sections_render_all_controls() {
     let (mut rt, path) = runtime((1200., 800.), true, 1.);
     rt.state.open_settings();

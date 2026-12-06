@@ -10,6 +10,9 @@ pub fn overlay(s: &State, t: Theme) -> Option<El> {
     if modal == Modal::Workspace {
         return Some(super::workspace_picker::popup(s, t));
     }
+    if modal == Modal::CreateWorkspace {
+        return Some(super::workspace_picker::create_dialog(s, t));
+    }
     if modal == Modal::Settings {
         return Some(super::settings::overlay(s, t));
     }
@@ -39,6 +42,7 @@ pub fn overlay(s: &State, t: Theme) -> Option<El> {
         | Modal::Appearance
         | Modal::Views
         | Modal::Workspace
+        | Modal::CreateWorkspace
         | Modal::Settings => unreachable!(),
         Modal::Search => (
             if s.search_new_tab {

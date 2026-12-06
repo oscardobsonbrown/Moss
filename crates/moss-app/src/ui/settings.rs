@@ -63,10 +63,9 @@ pub fn overlay(s: &State, t: Theme) -> El {
                                 .key("settings-scroll")
                                 .w_full()
                                 .h_full()
-                                .my(12.)
                                 .px(content_px)
-                                .pt(20.)
-                                .pb(32.)
+                                .pt(32.)
+                                .pb(40.)
                                 .scroll(ScrollSpec {
                                     stick_bottom: false,
                                 })
@@ -83,6 +82,11 @@ pub fn overlay(s: &State, t: Theme) -> El {
         .fill(Color::BLACK.alpha(scrim_alpha))
         .center()
         .child(dialog)
+        .children(
+            s.settings
+                .delete_workspace_open
+                .then(|| delete_workspace_dialog(s, t).raise()),
+        )
 }
 
 fn close_button(t: Theme) -> El {
@@ -966,6 +970,210 @@ fn general_page(s: &State, t: Theme) -> El {
                 .color(t.blue)
                 .live_region(LiveRegion::Polite)
         }))
+        .child(section_header("Danger zone", true, t))
+        .child({
+            let can_delete = s.workspaces.len() > 1;
+            let copy = if can_delete {
+                "Permanently delete this workspace and all of its pages, databases, comments, and history. This cannot be undone."
+            } else {
+                "Create another workspace before deleting this one. Deleting a workspace permanently removes all pages, databases, comments, and history."
+            };
+            let button = destructive_button("settings-delete-workspace", "Delete workspace", false, !can_delete, t)
+                .on_press_tx(move |s: &mut State, tx| {
+                    if s.workspaces.len() <= 1 {
+                        return;
+                    }
+                    tx.instant();
+                    s.open_delete_workspace_confirm();
+                });
+            setting_row("Delete workspace", description_text(copy, t), button, t)
+        })
+}
+
+fn destructive_button(key: &'static str, title: &str, solid: bool, disabled: bool, t: Theme) -> El {
+    let (fill, border, ink, hover, press) = if solid {
+        (
+            if disabled {
+                t.error.alpha(0.35)
+            } else {
+                t.error
+            },
+            if disabled {
+                t.error.alpha(0.35)
+            } else {
+                t.error
+            },
+            Color::WHITE.alpha(if disabled { 0.7 } else { 1.0 }),
+            t.error.mix(Color::BLACK, 0.12),
+            t.error.mix(Color::BLACK, 0.2),
+        )
+    } else {
+        (
+            t.bg,
+            t.error.alpha(if disabled { 0.25 } else { 0.45 }),
+            t.error.alpha(if disabled { 0.45 } else { 1.0 }),
+            t.error.alpha(if t.dark { 0.16 } else { 0.08 }),
+            t.error.alpha(if t.dark { 0.24 } else { 0.14 }),
+        )
+    };
+    let mut button = row()
+        .key(key)
+        .role("button")
+        .label(title)
+        .focusable(!disabled)
+        .disabled(disabled)
+        .h(30.)
+        .px(12.)
+        .gap(6.)
+        .center()
+        .radius(6.)
+        .border(1., border)
+        .fill(fill)
+        .child(
+            text(title)
+                .font(TextStyle::new(13., 500.).family(Family::Sans).lh(18.))
+                .color(ink),
+        );
+    if !disabled {
+        button = button.hover(hover).press(press);
+    }
+    button
+}
+
+fn delete_workspace_dialog(s: &State, t: Theme) -> El {
+    let (pages, databases) = s.settings.delete_workspace_counts;
+    let page_word = if pages == 1 { "page" } else { "pages" };
+    let db_word = if databases == 1 {
+        "database"
+    } else {
+        "databases"
+    };
+    let summary = format!(
+        "This permanently deletes \"{}\" ({pages} {page_word}, {databases} {db_word}), including Trash, comments, and history. This cannot be undone.",
+        s.workspace.name
+    );
+    let matches_name = s.settings.delete_workspace_confirm.text.trim() == s.workspace.name;
+    let confirm_input = super::inputs::invalid(
+        super::inputs::field(
+            &s.settings.delete_workspace_confirm,
+            "settings-delete-workspace-confirm",
+            &s.workspace.name,
+            t,
+        )
+        .label("Confirm workspace name")
+        .on_edit(|s: &mut State| &mut s.settings.delete_workspace_confirm)
+        .on_input_change(|s: &mut State, tx| {
+            s.settings.delete_workspace_error = None;
+            tx.instant();
+        })
+        .on_submit(|s: &mut State, tx| {
+            tx.instant();
+            s.confirm_delete_workspace(tx);
+        }),
+        s.settings.delete_workspace_error.is_some(),
+        t,
+    );
+
+    let dialog = col()
+        .key("settings-delete-workspace-dialog")
+        .w(440.)
+        .padding(20.)
+        .gap(14.)
+        .fill(t.bg)
+        .radius(12.)
+        .border(1., t.line)
+        .shadow(
+            12.,
+            36.,
+            Color::BLACK.alpha(if t.dark { 0.5 } else { 0.22 }),
+        )
+        .role("dialog")
+        .label("Delete workspace")
+        .focus_group()
+        .focus_return("settings-delete-workspace")
+        .modal(true, |s: &mut State| s.close_delete_workspace_confirm())
+        .transition(Transition::opacity())
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .child(
+                    text("Delete workspace")
+                        .font(TextStyle::new(15., 600.).family(Family::Sans).lh(20.))
+                        .color(t.text)
+                        .grow(1.),
+                )
+                .child(
+                    row()
+                        .key("settings-delete-workspace-close")
+                        .role("button")
+                        .label("Close")
+                        .focusable(true)
+                        .size(26., 26.)
+                        .center()
+                        .radius(6.)
+                        .hover(t.hover)
+                        .press(t.selected)
+                        .child(rune::icon(&phosphor::X, 14.).color(t.muted))
+                        .on_press_tx(|s: &mut State, tx| {
+                            tx.instant();
+                            s.close_delete_workspace_confirm();
+                        }),
+                ),
+        )
+        .child(description_text(summary, t))
+        .child(
+            col()
+                .w_full()
+                .gap(6.)
+                .child(
+                    text(format!("Type \"{}\" to confirm", s.workspace.name))
+                        .font(TextStyle::new(12.5, 500.).family(Family::Sans).lh(17.))
+                        .color(t.text),
+                )
+                .child(confirm_input)
+                .children(s.settings.delete_workspace_error.as_ref().map(|err| {
+                    text(err)
+                        .key("settings-delete-workspace-error")
+                        .font(TextStyle::new(12., 400.).family(Family::Sans).lh(16.))
+                        .color(t.error)
+                        .wrap()
+                })),
+        )
+        .child(
+            row()
+                .w_full()
+                .pt(4.)
+                .gap(8.)
+                .center_y()
+                .child(el().grow(1.))
+                .child(
+                    action_button("settings-delete-workspace-cancel", "Cancel", false, t)
+                        .on_press_tx(|s: &mut State, tx| {
+                            tx.instant();
+                            s.close_delete_workspace_confirm();
+                        }),
+                )
+                .child(
+                    destructive_button(
+                        "settings-delete-workspace-submit",
+                        "Delete workspace",
+                        true,
+                        !matches_name,
+                        t,
+                    )
+                    .on_press_tx(|s: &mut State, tx| {
+                        tx.instant();
+                        s.confirm_delete_workspace(tx);
+                    }),
+                ),
+        );
+
+    el().key("settings-delete-workspace-scrim")
+        .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+        .fill(Color::BLACK.alpha(if t.dark { 0.42 } else { 0.24 }))
+        .center()
+        .child(dialog)
 }
 
 fn import_export_page(s: &State, t: Theme) -> El {
@@ -1005,6 +1213,19 @@ fn import_export_page(s: &State, t: Theme) -> El {
                     },
                 )
             }))
+            .children(
+                (!busy)
+                    .then(|| s.archive_transfer.imported_workspace_id.clone())
+                    .flatten()
+                    .map(|imported_id| {
+                        action_button("open-imported-workspace", "Open workspace", true, t)
+                            .on_press_tx(move |s: &mut State, tx| {
+                                tx.instant();
+                                s.close_settings();
+                                s.switch_workspace(&imported_id);
+                            })
+                    }),
+            )
     });
 
     col()

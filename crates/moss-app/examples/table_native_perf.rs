@@ -121,6 +121,8 @@ mod ui;
 mod updater;
 #[path = "../src/view_management.rs"]
 mod view_management;
+#[path = "../src/workspace_windows.rs"]
+mod workspace_windows;
 use rune::*;
 use state::State;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
