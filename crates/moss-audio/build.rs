@@ -41,16 +41,6 @@ fn main() {
             panic!("swiftc failed compiling MossAudioHelper.swift (status: {status})");
         }
 
-        // Copy helper beside Cargo target profile output for local dev runs.
-        if let Some(target_profile_dir) = out_dir.ancestors().nth(3) {
-            let dest = target_profile_dir.join("moss-audio-helper");
-            if let Err(err) = std::fs::copy(&helper_out, &dest) {
-                println!(
-                    "cargo:warning=could not copy moss-audio-helper to {}: {err}",
-                    dest.display()
-                );
-            }
-        }
         println!(
             "cargo:rustc-env=MOSS_AUDIO_HELPER_PATH={}",
             helper_out.display()
