@@ -102,6 +102,22 @@ fn focused(s: &State) -> Option<(u64, bool)> {
             &s.settings.icon_search,
         ),
         (
+            s.modal == Some(crate::state::Modal::Settings) && s.settings.delete_workspace_open,
+            "settings-delete-workspace-confirm",
+            &s.settings.delete_workspace_confirm,
+        ),
+        (
+            s.modal == Some(crate::state::Modal::CreateWorkspace),
+            "create-workspace-name",
+            &s.settings.create_workspace_name,
+        ),
+        (
+            s.modal == Some(crate::state::Modal::CreateWorkspace)
+                && s.settings.create_workspace_icon_open,
+            "create-workspace-icon-search",
+            &s.settings.create_workspace_icon_search,
+        ),
+        (
             s.modal.is_none() && s.tab().is_some_and(|tab| tab.database.is_some()),
             "filter",
             &s.filter,

@@ -34,6 +34,15 @@ pub struct SettingsState {
     pub whisper_downloading: bool,
     pub whisper_progress: Option<u8>,
     pub whisper_error: Option<String>,
+    pub delete_workspace_open: bool,
+    pub delete_workspace_confirm: TextEdit,
+    pub delete_workspace_error: Option<String>,
+    pub delete_workspace_counts: (u64, u64),
+    pub create_workspace_name: TextEdit,
+    pub create_workspace_icon: String,
+    pub create_workspace_icon_open: bool,
+    pub create_workspace_icon_search: TextEdit,
+    pub create_workspace_error: Option<String>,
 }
 
 impl Default for SettingsState {
@@ -53,6 +62,15 @@ impl Default for SettingsState {
             whisper_downloading: false,
             whisper_progress: None,
             whisper_error: None,
+            delete_workspace_open: false,
+            delete_workspace_confirm: TextEdit::new(""),
+            delete_workspace_error: None,
+            delete_workspace_counts: (0, 0),
+            create_workspace_name: TextEdit::new(""),
+            create_workspace_icon: String::new(),
+            create_workspace_icon_open: false,
+            create_workspace_icon_search: TextEdit::new(""),
+            create_workspace_error: None,
         }
     }
 }
@@ -63,6 +81,9 @@ impl State {
         self.settings.agent_feedback = None;
         self.settings.general_feedback = None;
         self.settings.workspace_name_error = None;
+        self.settings.delete_workspace_open = false;
+        self.settings.delete_workspace_confirm = TextEdit::new("");
+        self.settings.delete_workspace_error = None;
         self.settings.workspace_name = TextEdit::new(&self.workspace.name);
         self.refresh_settings_cache();
         self.modal = Some(Modal::Settings);
@@ -73,8 +94,12 @@ impl State {
         self.settings.agent_feedback = None;
         self.settings.general_feedback = None;
         self.settings.workspace_name_error = None;
+        self.settings.delete_workspace_open = false;
+        self.settings.delete_workspace_confirm = TextEdit::new("");
+        self.settings.delete_workspace_error = None;
         self.settings.workspace_name.focused = false;
         self.settings.icon_search.focused = false;
+        self.settings.delete_workspace_confirm.focused = false;
         if self.modal == Some(Modal::Settings) {
             self.modal = None;
         }
@@ -86,6 +111,10 @@ impl State {
         self.settings.agent_feedback = None;
         self.settings.general_feedback = None;
         self.settings.workspace_name_error = None;
+        self.settings.delete_workspace_open = false;
+        self.settings.delete_workspace_confirm = TextEdit::new("");
+        self.settings.delete_workspace_error = None;
+        self.settings.delete_workspace_confirm.focused = false;
         if section == SettingsSection::General {
             self.settings.workspace_name = TextEdit::new(&self.workspace.name);
             self.refresh_settings_cache();
@@ -220,6 +249,81 @@ impl State {
             .to_string();
         tx.copy(path);
         self.settings.general_feedback = Some("Data folder path copied.");
+    }
+
+    pub fn open_delete_workspace_confirm(&mut self) {
+        if self.workspaces.len() <= 1 {
+            return;
+        }
+        self.settings.dropdown = None;
+        self.settings.icon_search.focused = false;
+        self.settings.workspace_name.focused = false;
+        self.settings.delete_workspace_counts = self
+            .store
+            .workspace_counts(&self.workspace.id)
+            .unwrap_or((0, 0));
+        self.settings.delete_workspace_confirm = TextEdit::new("");
+        self.settings.delete_workspace_confirm.focused = true;
+        self.settings.delete_workspace_error = None;
+        self.settings.delete_workspace_open = true;
+    }
+
+    pub fn close_delete_workspace_confirm(&mut self) {
+        self.settings.delete_workspace_open = false;
+        self.settings.delete_workspace_confirm = TextEdit::new("");
+        self.settings.delete_workspace_confirm.focused = false;
+        self.settings.delete_workspace_error = None;
+    }
+
+    pub fn confirm_delete_workspace(&mut self, tx: &mut Tx) -> bool {
+        if self.workspaces.len() <= 1 {
+            self.settings.delete_workspace_error =
+                Some("Create another workspace before deleting this one.".into());
+            return false;
+        }
+        if self.archive_transfer.busy {
+            self.settings.delete_workspace_error =
+                Some("Wait for the archive transfer to finish before deleting this workspace.".into());
+            return false;
+        }
+        if self.recorder.session.is_some() {
+            self.settings.delete_workspace_error =
+                Some("Stop the active audio recording before deleting this workspace.".into());
+            return false;
+        }
+        if self.settings.delete_workspace_confirm.text.trim() != self.workspace.name {
+            self.settings.delete_workspace_error =
+                Some("Type the exact workspace name to confirm.".into());
+            return false;
+        }
+        let target_id = self.workspace.id.clone();
+        let fallback_id = match self
+            .workspaces
+            .iter()
+            .find(|w| w.id != target_id)
+            .map(|w| w.id.clone())
+        {
+            Some(id) => id,
+            None => {
+                self.settings.delete_workspace_error =
+                    Some("Create another workspace before deleting this one.".into());
+                return false;
+            }
+        };
+        if let Err(error) = self.store.delete_workspace(&target_id) {
+            self.settings.delete_workspace_error =
+                Some(format!("Could not delete workspace: {error}"));
+            return false;
+        }
+        self.purge_workspace_preferences(&target_id, &fallback_id);
+        if let Ok(list) = self.store.list_workspaces() {
+            self.workspaces = list;
+        }
+        self.broadcast_workspaces();
+        self.close_delete_workspace_confirm();
+        self.close_settings();
+        self.release_current_workspace_window(&target_id, &fallback_id, tx);
+        true
     }
 }
 

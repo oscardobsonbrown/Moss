@@ -151,6 +151,7 @@ fn workspace_menu_aligns_its_icon_and_text_columns_with_the_sidebar() {
                 "workspace-header-icon".to_owned(),
                 "workspace-settings-icon".to_owned(),
                 "workspace-trash-icon".to_owned(),
+                "workspace-create-icon".to_owned(),
                 format!("workspace-icon-{current}"),
             ] {
                 let slot = info(&rt, &key).target;
@@ -163,6 +164,7 @@ fn workspace_menu_aligns_its_icon_and_text_columns_with_the_sidebar() {
             for key in [
                 "workspace-settings-label".to_owned(),
                 "workspace-trash-label".to_owned(),
+                "workspace-create-label".to_owned(),
                 format!("workspace-name-{current}"),
             ] {
                 let label = info(&rt, &key).target;
@@ -269,5 +271,106 @@ fn workspace_menu_pointer_fades_and_keyboard_opens_instantly() {
         "keyboard open should be instant: {keyboard_opacity}"
     );
     drop(rt);
+    std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn create_workspace_dialog_validates_creates_and_persists() {
+    let (mut rt, path) = runtime(240., 1000., false);
+    let before = rt.state.workspaces.len();
+
+    click(&mut rt, "workspace-picker");
+    settle(&mut rt);
+    click(&mut rt, "workspace-create");
+    settle(&mut rt);
+    assert_eq!(rt.state.modal, Some(state::Modal::CreateWorkspace));
+    assert!(rt.find("create-workspace-dialog").is_some());
+
+    // Blank name is rejected with inline error.
+    click(&mut rt, "create-workspace-submit");
+    settle(&mut rt);
+    assert!(rt.find("create-workspace-error").is_some());
+    assert_eq!(rt.state.workspaces.len(), before);
+
+    // Icon picker opens and Escape closes only the icon picker first.
+    click(&mut rt, "create-workspace-icon");
+    settle(&mut rt);
+    assert!(rt.find("create-workspace-icon-picker").is_some());
+    escape(&mut rt);
+    settle(&mut rt);
+    assert!(rt.find("create-workspace-icon-picker").is_none());
+    assert_eq!(rt.state.modal, Some(state::Modal::CreateWorkspace));
+
+    // Select an icon and submit a valid name.
+    click(&mut rt, "create-workspace-icon");
+    settle(&mut rt);
+    click(&mut rt, "create-workspace-icon-choice-0-0");
+    settle(&mut rt);
+    let chosen_icon = rt.state.settings.create_workspace_icon.clone();
+    assert!(!chosen_icon.is_empty());
+
+    rt.state
+        .settings
+        .create_workspace_name
+        .replace_text("Research Lab");
+    rt.invalidate();
+    rt.frame(1. / 120.);
+    click(&mut rt, "create-workspace-submit");
+    settle(&mut rt);
+
+    assert_eq!(rt.state.modal, None);
+    assert_eq!(rt.state.workspaces.len(), before + 1);
+    let created = rt
+        .state
+        .workspaces
+        .iter()
+        .find(|w| w.name == "Research Lab")
+        .cloned()
+        .expect("new workspace missing");
+    assert_eq!(created.icon, chosen_icon);
+    assert!(!rt.state.store.list_pages(&created.id).unwrap().is_empty());
+
+    drop(rt);
+    std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn standby_window_bind_and_unbind_round_trip() {
+    let path = std::env::temp_dir().join(format!("moss-standby-{}", new_id()));
+    let mut primary = State::open(path.clone(), None).unwrap();
+    let created = primary.store.create_workspace("Lab", "🧪").unwrap();
+    crate::workspace_windows::create_starter_page(&mut primary.store, &created.id).unwrap();
+    primary.save_preferences();
+
+    let mut standby = State::open_standby(
+        path.clone(),
+        primary.shared_preferences.clone(),
+        primary.handles.clone(),
+        primary.standby_handles.clone(),
+        primary.local_service.clone(),
+    )
+    .unwrap();
+    assert!(standby.standby);
+    assert!(standby.tabs.is_empty());
+    // Saving preferences on a standby window must be a no-op.
+    standby.save_preferences();
+    assert_eq!(
+        standby.shared_preferences.lock().unwrap().workspace,
+        primary.workspace.id
+    );
+
+    standby.bind_workspace(&created.id).unwrap();
+    assert!(!standby.standby);
+    assert_eq!(standby.workspace.id, created.id);
+    assert_eq!(standby.workspace.name, "Lab");
+    assert_eq!(standby.tabs.len(), 1);
+
+    standby.unbind_to_standby();
+    assert!(standby.standby);
+    assert!(standby.tabs.is_empty());
+    assert!(standby.workspace.id.is_empty());
+
+    drop(standby);
+    drop(primary);
     std::fs::remove_dir_all(path).unwrap();
 }
