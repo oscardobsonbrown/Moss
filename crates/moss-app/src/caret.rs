@@ -70,7 +70,9 @@ fn focused(s: &State) -> Option<(u64, bool)> {
             &s.block_command_search,
         ),
         (
-            s.page_icon_picker.is_some(),
+            s.page_icon_picker
+                .as_ref()
+                .is_some_and(|p| p.tab == crate::page_personalization::PageIconTab::Emoji),
             "page-icon-search",
             &s.page_icon_search,
         ),
@@ -97,7 +99,8 @@ fn focused(s: &State) -> Option<(u64, bool)> {
         ),
         (
             s.modal == Some(crate::state::Modal::Settings)
-                && s.settings.dropdown == Some(crate::settings::SettingsDropdown::WorkspaceIcon),
+                && s.settings.dropdown == Some(crate::settings::SettingsDropdown::WorkspaceIcon)
+                && s.settings.icon_tab == crate::page_personalization::PageIconTab::Emoji,
             "settings-icon-search",
             &s.settings.icon_search,
         ),
@@ -113,7 +116,9 @@ fn focused(s: &State) -> Option<(u64, bool)> {
         ),
         (
             s.modal == Some(crate::state::Modal::CreateWorkspace)
-                && s.settings.create_workspace_icon_open,
+                && s.settings.create_workspace_icon_open
+                && s.settings.create_workspace_icon_tab
+                    == crate::page_personalization::PageIconTab::Emoji,
             "create-workspace-icon-search",
             &s.settings.create_workspace_icon_search,
         ),

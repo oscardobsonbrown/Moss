@@ -334,6 +334,7 @@ fn list(s: &State, tab: &Tab, db: &Database, t: Theme) -> El {
                     .center_y()
                     .px(10.)
                     .child(super::record_icon::view(
+                        s,
                         tab,
                         record,
                         format!("record-icon-list-{i}"),
@@ -351,6 +352,7 @@ fn list(s: &State, tab: &Tab, db: &Database, t: Theme) -> El {
             .center_y()
             .border(0.5, t.line)
             .child(super::record_icon::view(
+                s,
                 tab,
                 record,
                 format!("record-icon-list-{i}"),

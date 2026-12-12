@@ -660,9 +660,19 @@ fn validate(p: &Payload) -> Result<(), ArchiveError> {
 
 fn asset_ids(p: &Payload) -> Result<Vec<String>, ArchiveError> {
     let mut ids = std::collections::BTreeSet::new();
+    if p.workspace.icon.starts_with(crate::CUSTOM_ICON_PREFIX) {
+        let asset = crate::custom_icon_asset(&p.workspace.icon)
+            .ok_or_else(|| invalid("invalid workspace icon asset"))?;
+        ids.insert(asset.to_owned());
+    }
     for item in &p.pages {
         if let Some(crate::PageCover::Image { asset, .. }) = &item.page.cover {
             ids.insert(asset.clone());
+        }
+        if item.page.icon.starts_with(crate::CUSTOM_ICON_PREFIX) {
+            let asset = crate::custom_icon_asset(&item.page.icon)
+                .ok_or_else(|| invalid("invalid page icon asset"))?;
+            ids.insert(asset.to_owned());
         }
     }
     for block in &p.blocks {
@@ -692,6 +702,19 @@ fn asset_ids(p: &Payload) -> Result<Vec<String>, ArchiveError> {
                                 .ok_or_else(|| invalid("invalid history image asset"))?
                                 .to_owned(),
                         );
+                    }
+                }
+            }
+        } else if entry.entity_kind == "page" {
+            for snapshot in [entry.before.as_ref(), entry.after.as_ref()]
+                .into_iter()
+                .flatten()
+            {
+                if let Some(icon) = snapshot.get("icon").and_then(Value::as_str) {
+                    if icon.starts_with(crate::CUSTOM_ICON_PREFIX) {
+                        let asset = crate::custom_icon_asset(icon)
+                            .ok_or_else(|| invalid("invalid history icon asset"))?;
+                        ids.insert(asset.to_owned());
                     }
                 }
             }
@@ -732,6 +755,13 @@ fn validate_with_assets(p: &Payload, assets: &HashSet<&str>) -> Result<(), Archi
         }
     }
 
+    if p.workspace.icon.starts_with(crate::CUSTOM_ICON_PREFIX) {
+        let asset = crate::custom_icon_asset(&p.workspace.icon)
+            .ok_or_else(|| invalid("invalid workspace icon asset"))?;
+        if !assets.contains(asset) {
+            return Err(invalid("workspace icon asset missing"));
+        }
+    }
     for item in &p.pages {
         if let Some(cover) = &item.page.cover {
             if !crate::page_covers::valid_cover(cover) {
@@ -741,6 +771,13 @@ fn validate_with_assets(p: &Payload, assets: &HashSet<&str>) -> Result<(), Archi
                 if !assets.contains(asset.as_str()) {
                     return Err(invalid("cover asset missing"));
                 }
+            }
+        }
+        if item.page.icon.starts_with(crate::CUSTOM_ICON_PREFIX) {
+            let asset = crate::custom_icon_asset(&item.page.icon)
+                .ok_or_else(|| invalid("invalid page icon asset"))?;
+            if !assets.contains(asset) {
+                return Err(invalid("page icon asset missing"));
             }
         }
     }

@@ -222,6 +222,11 @@ impl Store {
     }
     pub fn create_workspace(&mut self, name: &str, icon: &str) -> Result<Workspace> {
         nonempty(name)?;
+        if icon.starts_with(crate::CUSTOM_ICON_PREFIX) {
+            let asset =
+                crate::custom_icon_asset(icon).ok_or_else(|| invalid("invalid workspace icon"))?;
+            self.read_cover_image(asset)?;
+        }
         let w = Workspace {
             id: new_id(),
             name: name.into(),
@@ -238,6 +243,11 @@ impl Store {
         nonempty(id)?;
         let trimmed = name.trim();
         nonempty(trimmed)?;
+        if icon.starts_with(crate::CUSTOM_ICON_PREFIX) {
+            let asset =
+                crate::custom_icon_asset(icon).ok_or_else(|| invalid("invalid workspace icon"))?;
+            self.read_cover_image(asset)?;
+        }
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;

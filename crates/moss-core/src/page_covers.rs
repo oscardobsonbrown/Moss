@@ -28,16 +28,16 @@ pub(crate) fn valid_cover(cover: &PageCover) -> bool {
         }
     }
 }
-pub(crate) fn validate_image(bytes: &[u8]) -> bool {
+pub(crate) fn decode_image(bytes: &[u8]) -> Option<image::DynamicImage> {
     if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
-        return false;
+        return None;
     }
     let format = match image::guess_format(bytes) {
         Ok(
             format
             @ (image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::WebP),
         ) => format,
-        _ => return false,
+        _ => return None,
     };
     let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
     let mut limits = image::Limits::default();
@@ -45,7 +45,10 @@ pub(crate) fn validate_image(bytes: &[u8]) -> bool {
     limits.max_image_height = Some(8192);
     limits.max_alloc = Some(128 * 1024 * 1024);
     reader.limits(limits);
-    reader.decode().is_ok()
+    reader.decode().ok()
+}
+pub(crate) fn validate_image(bytes: &[u8]) -> bool {
+    decode_image(bytes).is_some()
 }
 
 fn asset_directory(conn: &rusqlite::Connection) -> Result<PathBuf> {

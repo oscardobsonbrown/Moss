@@ -1,9 +1,9 @@
-use super::{icons, theme::Theme};
-use crate::state::Tab;
+use super::{custom_icon, icons, theme::Theme};
+use crate::state::{State, Tab};
 use moss_core::Record;
 use rune::*;
 
-pub fn view(tab: &Tab, record: &Record, key: impl Into<String>, t: Theme) -> El {
+pub fn view(s: &State, tab: &Tab, record: &Record, key: impl Into<String>, t: Theme) -> El {
     let custom = tab
         .record_icons
         .get(&record.id)
@@ -14,10 +14,16 @@ pub fn view(tab: &Tab, record: &Record, key: impl Into<String>, t: Theme) -> El 
         .get(&record.id)
         .copied()
         .unwrap_or(false);
-    appearance(custom, has_content, key, t)
+    appearance(s, custom, has_content, key, t)
 }
 
-pub fn appearance(custom: &str, has_content: bool, key: impl Into<String>, t: Theme) -> El {
+pub fn appearance(
+    s: &State,
+    custom: &str,
+    has_content: bool,
+    key: impl Into<String>,
+    t: Theme,
+) -> El {
     let (label, icon) = if custom.is_empty() {
         let icon = if has_content {
             &icons::PAGE_CONTENT
@@ -35,8 +41,8 @@ pub fn appearance(custom: &str, has_content: bool, key: impl Into<String>, t: Th
         )
     } else {
         (
-            format!("Page icon {custom}"),
-            t.sized_label(custom, 16., t.text),
+            custom_icon::a11y_label(custom),
+            custom_icon::render(s, custom, 16., t.text, t),
         )
     };
     row()
@@ -49,6 +55,7 @@ pub fn appearance(custom: &str, has_content: bool, key: impl Into<String>, t: Th
 }
 
 pub fn title_button(
+    s: &State,
     tab: &Tab,
     record: &Record,
     index: usize,
@@ -74,6 +81,7 @@ pub fn title_button(
         .label(title)
         .focusable(true)
         .child(view(
+            s,
             tab,
             record,
             format!("record-icon-{prefix}-{index}"),

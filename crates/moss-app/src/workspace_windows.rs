@@ -485,9 +485,17 @@ impl State {
         if self.settings.create_workspace_icon_open {
             self.settings.create_workspace_icon_search = TextEdit::new("");
             self.settings.create_workspace_icon_search.focused = true;
+            self.settings.create_workspace_icon_tab =
+                crate::page_personalization::PageIconTab::Emoji;
+            self.settings.create_workspace_icon_loading = false;
+            self.settings.create_workspace_icon_error = None;
+            self.settings.create_workspace_icon_generation = self.page_cover.next_generation();
+            self.settings.create_workspace_icon_custom_icons = self.collect_custom_icon_assets();
             self.settings.create_workspace_name.focused = false;
         } else {
             self.settings.create_workspace_icon_search.focused = false;
+            self.settings.create_workspace_icon_loading = false;
+            self.settings.create_workspace_icon_error = None;
             self.settings.create_workspace_name.focused = true;
         }
     }
@@ -496,6 +504,8 @@ impl State {
         self.settings.create_workspace_icon = icon.to_owned();
         self.settings.create_workspace_icon_open = false;
         self.settings.create_workspace_icon_search.focused = false;
+        self.settings.create_workspace_icon_loading = false;
+        self.settings.create_workspace_icon_error = None;
         self.settings.create_workspace_name.focused = true;
     }
 

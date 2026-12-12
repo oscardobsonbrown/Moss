@@ -44,6 +44,8 @@ pub struct CoverState {
 enum CoverResult {
     Loaded(String, Result<Vec<u8>, String>),
     Uploaded(String, u64, Option<PageCover>, Result<String, String>),
+    PageIconUploaded(String, u64, String, Result<(String, Vec<u8>), String>),
+    WorkspaceIconUploaded(bool, u64, Result<(String, Vec<u8>), String>),
     BlockUploaded(
         String,
         String,
@@ -56,6 +58,10 @@ enum BlockImageSource {
     Bytes(Vec<u8>),
 }
 impl CoverState {
+    pub(crate) fn next_generation(&mut self) -> u64 {
+        self.editor_generation = self.editor_generation.wrapping_add(1);
+        self.editor_generation
+    }
     pub fn set_waker(&mut self, wake: Waker) {
         self.image_tx.take();
         if let Some(worker) = self.image_worker.take() {
@@ -580,6 +586,180 @@ impl State {
             }
         });
     }
+    pub(crate) fn spawn_page_icon_upload(
+        &mut self,
+        page_id: &str,
+        generation: u64,
+        expected_icon: String,
+        path: PathBuf,
+    ) -> Result<(), String> {
+        let Some(sender) = self.page_cover.result_tx.clone() else {
+            return Err("Image worker is unavailable.".into());
+        };
+        let page_id = page_id.to_owned();
+        let db = self.path.join("workspace.sqlite3");
+        let wake = self.page_cover.wake.clone();
+        std::thread::spawn(move || {
+            let result = import_icon_file(&db, &path);
+            let _ = sender.send(CoverResult::PageIconUploaded(
+                page_id,
+                generation,
+                expected_icon,
+                result,
+            ));
+            if let Some(w) = wake {
+                w();
+            }
+        });
+        Ok(())
+    }
+    pub(crate) fn spawn_workspace_icon_upload(
+        &mut self,
+        create: bool,
+        generation: u64,
+        path: PathBuf,
+    ) -> Result<(), String> {
+        let Some(sender) = self.page_cover.result_tx.clone() else {
+            return Err("Image worker is unavailable.".into());
+        };
+        let db = self.path.join("workspace.sqlite3");
+        let wake = self.page_cover.wake.clone();
+        std::thread::spawn(move || {
+            let result = import_icon_file(&db, &path);
+            let _ = sender.send(CoverResult::WorkspaceIconUploaded(
+                create, generation, result,
+            ));
+            if let Some(w) = wake {
+                w();
+            }
+        });
+        Ok(())
+    }
+}
+fn import_icon_file(
+    db: &std::path::Path,
+    path: &std::path::Path,
+) -> Result<(String, Vec<u8>), String> {
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if meta.len() > 12 * 1024 * 1024 {
+        return Err("Image exceeds 12 MiB.".into());
+    }
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .map_err(|e| e.to_string())?
+        .take(12 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    Store::open_read_only(db)
+        .map_err(|e| e.to_string())?
+        .import_icon_image(&bytes)
+        .map_err(|e| e.to_string())
+}
+fn push_icon_asset(wanted: &mut Vec<String>, icon: &str) {
+    if let Some(asset) = moss_core::custom_icon_asset(icon) {
+        wanted.push(asset.to_owned());
+    }
+}
+fn collect_wanted_icon_assets(s: &State, wanted: &mut Vec<String>) {
+    push_icon_asset(wanted, &s.workspace.icon);
+    for ws in &s.workspaces {
+        push_icon_asset(wanted, &ws.icon);
+    }
+    if s.modal == Some(crate::state::Modal::CreateWorkspace) {
+        push_icon_asset(wanted, &s.settings.create_workspace_icon);
+        if s.settings.create_workspace_icon_open {
+            for asset in &s.settings.create_workspace_icon_custom_icons {
+                wanted.push(asset.clone());
+            }
+        }
+    }
+    if s.modal == Some(crate::state::Modal::Settings)
+        && s.settings.dropdown == Some(crate::settings::SettingsDropdown::WorkspaceIcon)
+    {
+        for asset in &s.settings.icon_custom_icons {
+            wanted.push(asset.clone());
+        }
+    }
+    for tab in &s.tabs {
+        push_icon_asset(wanted, &tab.page.icon);
+    }
+    for page in &s.pages {
+        push_icon_asset(wanted, &page.icon);
+    }
+    for row in &s.sidebar_tree.rows {
+        if let crate::sidebar_tree::SidebarRow::Page { page, .. } = row {
+            push_icon_asset(wanted, &page.icon);
+        }
+    }
+    for pages in s.sidebar_sections.pages.values() {
+        for page in pages {
+            push_icon_asset(wanted, &page.icon);
+        }
+    }
+    for rows in s.sidebar_sections.shortcut_rows.values() {
+        for row in rows {
+            push_icon_asset(wanted, &row.page.icon);
+        }
+    }
+    if let Some(drag) = &s.sidebar_sections.page_drag {
+        push_icon_asset(wanted, &drag.icon);
+    }
+    if let Some(menu) = &s.sidebar_page_menu {
+        push_icon_asset(wanted, &menu.page.icon);
+    }
+    if let Some(menu) = &s.sidebar_section_menu {
+        for page in &menu.pages {
+            push_icon_asset(wanted, &page.icon);
+        }
+    }
+    if let Some(peek) = &s.record_peek {
+        push_icon_asset(wanted, &peek.page.icon);
+    }
+    if let Some(picker) = &s.page_icon_picker {
+        for icon in &s.recent_page_icons {
+            push_icon_asset(wanted, icon);
+        }
+        for asset in &picker.custom_icons {
+            wanted.push(asset.clone());
+        }
+    }
+    if let Some(tab) = s.tab() {
+        if let Some(children) = &tab.child_pages {
+            for child in &children.items {
+                push_icon_asset(wanted, &child.page.icon);
+            }
+        }
+        for icon in tab.record_icons.values().take(64) {
+            push_icon_asset(wanted, icon);
+        }
+        if let Some(db) = tab.database.as_ref() {
+            if let Some(view) = db.views.get(tab.view) {
+                if view.kind == moss_core::ViewKind::Board {
+                    if let Some(projection) =
+                        s.database_views.board.projection_for(&db.id, &view.id)
+                    {
+                        for appearance in projection.appearance.values().take(64) {
+                            push_icon_asset(wanted, &appearance.icon);
+                        }
+                    }
+                } else if view.kind == moss_core::ViewKind::Calendar {
+                    if let Some(projection) =
+                        s.database_views.calendar.projection_for(&db.id, &view.id)
+                    {
+                        for appearance in projection.appearance.values().take(64) {
+                            push_icon_asset(wanted, &appearance.icon);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if s.modal == Some(crate::state::Modal::Trash) {
+        for page in s.trash.iter().take(64) {
+            push_icon_asset(wanted, &page.icon);
+        }
+    }
 }
 /// Reconcile only image assets; keep the editor's current text and other settings.
 pub(crate) fn sync_saved_image_assets(
@@ -711,6 +891,7 @@ pub fn poll(s: &mut State, _time: f64, _tx: &mut Tx) -> bool {
             }
         }
     }
+    collect_wanted_icon_assets(s, &mut wanted);
     let keep: BTreeSet<_> = wanted.iter().cloned().collect();
     for asset in wanted {
         if s.page_cover.images.contains_key(&asset)
@@ -749,7 +930,7 @@ pub fn poll(s: &mut State, _time: f64, _tx: &mut Tx) -> bool {
                 match result {
                     Ok(bytes) => {
                         if let Some(cache) = &s.page_cover.cache {
-                            if s.page_cover.images.len() >= 16 {
+                            if s.page_cover.images.len() >= 64 {
                                 if let Some(key) = s
                                     .page_cover
                                     .images
@@ -765,7 +946,7 @@ pub fn poll(s: &mut State, _time: f64, _tx: &mut Tx) -> bool {
                         }
                     }
                     Err(error) => {
-                        if s.page_cover.image_errors.len() >= 16 {
+                        if s.page_cover.image_errors.len() >= 32 {
                             if let Some(key) = s.page_cover.image_errors.keys().next().cloned() {
                                 s.page_cover.image_errors.remove(&key);
                             }
@@ -818,6 +999,75 @@ pub fn poll(s: &mut State, _time: f64, _tx: &mut Tx) -> bool {
                 }
                 Err(error) => s.error = Some(format!("Image is not imported: {error}")),
             },
+            CoverResult::PageIconUploaded(page_id, generation, expected_icon, result) => {
+                if s.page_icon_picker.as_ref().is_some_and(|p| {
+                    p.page_id == page_id
+                        && p.generation == generation
+                        && p.expected_icon == expected_icon
+                }) {
+                    if let Some(picker) = &mut s.page_icon_picker {
+                        picker.loading = false;
+                    }
+                    match result {
+                        Ok((asset, bytes)) => {
+                            if let Some(cache) = &s.page_cover.cache {
+                                s.page_cover.ready_images.remove(&asset);
+                                s.page_cover.image_errors.remove(&asset);
+                                s.page_cover.images.insert(asset.clone(), cache.load(bytes));
+                            }
+                            let icon = moss_core::format_custom_icon(&asset);
+                            s.choose_page_icon(&icon);
+                        }
+                        Err(error) => {
+                            if let Some(picker) = &mut s.page_icon_picker {
+                                picker.error = Some(format!("Icon is not imported: {error}"));
+                            }
+                        }
+                    }
+                }
+            }
+            CoverResult::WorkspaceIconUploaded(create, generation, result) => {
+                let matches = if create {
+                    s.modal == Some(crate::state::Modal::CreateWorkspace)
+                        && s.settings.create_workspace_icon_open
+                        && s.settings.create_workspace_icon_generation == generation
+                } else {
+                    s.modal == Some(crate::state::Modal::Settings)
+                        && s.settings.dropdown
+                            == Some(crate::settings::SettingsDropdown::WorkspaceIcon)
+                        && s.settings.icon_generation == generation
+                };
+                if create {
+                    s.settings.create_workspace_icon_loading = false;
+                } else {
+                    s.settings.icon_loading = false;
+                }
+                if matches {
+                    match result {
+                        Ok((asset, bytes)) => {
+                            if let Some(cache) = &s.page_cover.cache {
+                                s.page_cover.ready_images.remove(&asset);
+                                s.page_cover.image_errors.remove(&asset);
+                                s.page_cover.images.insert(asset.clone(), cache.load(bytes));
+                            }
+                            let icon = moss_core::format_custom_icon(&asset);
+                            if create {
+                                s.set_create_workspace_icon(&icon);
+                            } else {
+                                s.set_workspace_icon(&icon);
+                            }
+                        }
+                        Err(error) => {
+                            let message = format!("Icon is not imported: {error}");
+                            if create {
+                                s.settings.create_workspace_icon_error = Some(message);
+                            } else {
+                                s.settings.icon_error = Some(message);
+                            }
+                        }
+                    }
+                }
+            }
             CoverResult::Uploaded(page_id, generation, expected, result) => {
                 s.page_cover.loading = false;
                 if s.page_cover.editor.as_ref().is_some_and(|e| {

@@ -1,3 +1,4 @@
+use crate::page_personalization::PageIconTab;
 use crate::state::{Modal, State};
 use moss_core::Workspace;
 use rune::{TextEdit, Tx};
@@ -25,6 +26,11 @@ pub struct SettingsState {
     pub workspace_name: TextEdit,
     pub workspace_name_error: Option<String>,
     pub icon_search: TextEdit,
+    pub icon_tab: PageIconTab,
+    pub icon_loading: bool,
+    pub icon_error: Option<String>,
+    pub icon_generation: u64,
+    pub icon_custom_icons: Vec<String>,
     pub agent_feedback: Option<&'static str>,
     pub general_feedback: Option<&'static str>,
     pub codex_preview: Option<Result<String, &'static str>>,
@@ -42,6 +48,11 @@ pub struct SettingsState {
     pub create_workspace_icon: String,
     pub create_workspace_icon_open: bool,
     pub create_workspace_icon_search: TextEdit,
+    pub create_workspace_icon_tab: PageIconTab,
+    pub create_workspace_icon_loading: bool,
+    pub create_workspace_icon_error: Option<String>,
+    pub create_workspace_icon_generation: u64,
+    pub create_workspace_icon_custom_icons: Vec<String>,
     pub create_workspace_error: Option<String>,
 }
 
@@ -53,6 +64,11 @@ impl Default for SettingsState {
             workspace_name: TextEdit::new(""),
             workspace_name_error: None,
             icon_search: TextEdit::new(""),
+            icon_tab: PageIconTab::Emoji,
+            icon_loading: false,
+            icon_error: None,
+            icon_generation: 0,
+            icon_custom_icons: Vec::new(),
             agent_feedback: None,
             general_feedback: None,
             codex_preview: None,
@@ -70,6 +86,11 @@ impl Default for SettingsState {
             create_workspace_icon: String::new(),
             create_workspace_icon_open: false,
             create_workspace_icon_search: TextEdit::new(""),
+            create_workspace_icon_tab: PageIconTab::Emoji,
+            create_workspace_icon_loading: false,
+            create_workspace_icon_error: None,
+            create_workspace_icon_generation: 0,
+            create_workspace_icon_custom_icons: Vec::new(),
             create_workspace_error: None,
         }
     }
@@ -139,11 +160,18 @@ impl State {
         if self.settings.dropdown == Some(dropdown) {
             self.settings.dropdown = None;
             self.settings.icon_search.focused = false;
+            self.settings.icon_loading = false;
+            self.settings.icon_error = None;
         } else {
             self.settings.dropdown = Some(dropdown);
             if dropdown == SettingsDropdown::WorkspaceIcon {
                 self.settings.icon_search = TextEdit::new("");
                 self.settings.icon_search.focused = true;
+                self.settings.icon_tab = PageIconTab::Emoji;
+                self.settings.icon_loading = false;
+                self.settings.icon_error = None;
+                self.settings.icon_generation = self.page_cover.next_generation();
+                self.settings.icon_custom_icons = self.collect_custom_icon_assets();
             }
         }
     }
@@ -151,6 +179,50 @@ impl State {
     pub fn dismiss_settings_dropdown(&mut self) {
         self.settings.dropdown = None;
         self.settings.icon_search.focused = false;
+        self.settings.icon_loading = false;
+        self.settings.icon_error = None;
+    }
+
+    pub fn set_settings_icon_tab(&mut self, tab: PageIconTab) {
+        self.settings.icon_tab = tab;
+        self.settings.icon_error = None;
+        self.settings.icon_search.focused = tab == PageIconTab::Emoji;
+    }
+
+    pub fn set_create_workspace_icon_tab(&mut self, tab: PageIconTab) {
+        self.settings.create_workspace_icon_tab = tab;
+        self.settings.create_workspace_icon_error = None;
+        self.settings.create_workspace_icon_search.focused = tab == PageIconTab::Emoji;
+    }
+
+    pub fn upload_workspace_icon(&mut self, create: bool, generation: u64, path: PathBuf) {
+        let valid = if create {
+            self.modal == Some(Modal::CreateWorkspace)
+                && self.settings.create_workspace_icon_open
+                && self.settings.create_workspace_icon_generation == generation
+                && !self.settings.create_workspace_icon_loading
+        } else {
+            self.modal == Some(Modal::Settings)
+                && self.settings.dropdown == Some(SettingsDropdown::WorkspaceIcon)
+                && self.settings.icon_generation == generation
+                && !self.settings.icon_loading
+        };
+        if !valid {
+            return;
+        }
+        if let Err(error) = self.spawn_workspace_icon_upload(create, generation, path) {
+            if create {
+                self.settings.create_workspace_icon_error = Some(error);
+            } else {
+                self.settings.icon_error = Some(error);
+            }
+        } else if create {
+            self.settings.create_workspace_icon_loading = true;
+            self.settings.create_workspace_icon_error = None;
+        } else {
+            self.settings.icon_loading = true;
+            self.settings.icon_error = None;
+        }
     }
 
     pub fn save_workspace_name(&mut self) -> bool {

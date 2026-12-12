@@ -196,7 +196,7 @@ pub fn page_row(
                 let icon = if page.icon.is_empty() {
                     rune::icon(&super::icons::PAGE_BLANK, 16.).color(t.muted)
                 } else {
-                    super::theme::sized_label(&page.icon, 16., t.text)
+                    super::custom_icon::render(s, &page.icon, 16., t.text, t)
                 };
                 let slot = el()
                     .key(icon_key)
@@ -403,7 +403,11 @@ pub fn page_row(
         rune::memo(
             format!("sidebar-page-row-memo-{prefix}-{source}-{}", page.id),
             (
-                (&page.title, &page.icon),
+                (
+                    &page.title,
+                    &page.icon,
+                    super::custom_icon::memo_state(s, &page.icon),
+                ),
                 (has_children, expanded, depth, active),
                 (compact, width.to_bits(), s.sidebar_keyboard_controls),
                 (

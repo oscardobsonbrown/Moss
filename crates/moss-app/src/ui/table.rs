@@ -102,7 +102,13 @@ fn cell(
                     },
                 )
                 .children(page_icon.map(|tab| {
-                    super::record_icon::view(tab, record, format!("record-icon-table-{index}"), t)
+                    super::record_icon::view(
+                        s,
+                        tab,
+                        record,
+                        format!("record-icon-table-{index}"),
+                        t,
+                    )
                 }))
                 .child(input)
                 .children(title.then(|| el().w(70.))),
@@ -206,7 +212,7 @@ fn cell(
             .label(&text)
             .focusable(true)
             .children(page_icon.map(|tab| {
-                super::record_icon::view(tab, record, format!("record-icon-table-{index}"), t)
+                super::record_icon::view(s, tab, record, format!("record-icon-table-{index}"), t)
             }))
             .child(value)
             .children(title.then(|| {
@@ -481,11 +487,15 @@ pub(super) fn view(s: &State, tab: &Tab, db: &Database, t: Theme) -> Vec<El> {
                                     let line = if interactive {
                                         render()
                                     } else {
+                                        let record_icon = tab.record_icons.get(&record.id);
                                         let version = (
                                             layout_version,
                                             i,
                                             record_version,
-                                            tab.record_icons.get(&record.id),
+                                            record_icon,
+                                            record_icon
+                                                .map(|icon| super::custom_icon::memo_state(s, icon))
+                                                .unwrap_or(0),
                                             tab.record_has_content.get(&record.id),
                                         );
                                         rune::memo(
@@ -685,11 +695,15 @@ fn table_record(
         let mut item = if interactive {
             render()
         } else {
+            let record_icon = tab.record_icons.get(&record.id);
             let version = (
                 layout_version,
                 record_version,
                 width.to_bits(),
-                tab.record_icons.get(&record.id),
+                record_icon,
+                record_icon
+                    .map(|icon| super::custom_icon::memo_state(s, icon))
+                    .unwrap_or(0),
                 tab.record_has_content.get(&record.id),
             );
             rune::memo(
