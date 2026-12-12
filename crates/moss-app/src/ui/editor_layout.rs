@@ -321,7 +321,7 @@ pub fn decorate_for(s: &State, page_id: &str, id: &str, item: El, t: Theme, peek
         .editor_drag
         .as_ref()
         .filter(|d| d.page_id == page_id && d.peek == peek);
-    let moving = active.filter(|d| d.block_id == id);
+    let moving = active.filter(|d| d.block_ids.iter().any(|moving_id| moving_id == id));
     let target = active
         .and_then(|d| d.target.as_ref())
         .filter(|d| d.id == id)
@@ -345,10 +345,6 @@ pub fn decorate_for(s: &State, page_id: &str, id: &str, item: El, t: Theme, peek
         }
     });
     let prefix = if peek { "peek-editor" } else { "editor" };
-    let mut preview = col()
-        .key(format!("{prefix}-drag-preview-{id}"))
-        .w_full()
-        .child(item);
     let selected = s.editor_selection.as_ref().is_some_and(|selection| {
         selection.page_id == page_id
             && selection.peek == peek
@@ -363,29 +359,35 @@ pub fn decorate_for(s: &State, page_id: &str, id: &str, item: El, t: Theme, peek
                 })
             })
     });
+    let selection_tint = || {
+        el().key(format!("{prefix}-block-selection-{id}"))
+            .pin(Some(-2.), Some(-1.), Some(-2.), Some(-1.))
+            .radius(5.)
+            .fill(t.blue.alpha(0.16))
+            .inert()
+            .a11y_hidden()
+    };
+    let mut preview = col()
+        .key(format!("{prefix}-drag-preview-{id}"))
+        .w_full()
+        .child(item)
+        .children(selected.then(selection_tint));
     let mut slot = col()
         .key(format!("{prefix}-block-slot-{id}"))
         .w_full()
         .min_w(0.);
     if let Some(drag) = moving {
+        let shift_y = drag.shift_y.get(id).copied().unwrap_or(0.);
         preview = preview
-            .absolute(drag.delta[0], drag.delta[1])
+            .absolute(drag.delta[0], drag.delta[1] + shift_y)
             .opacity(0.7)
             .inert()
             .raise();
         slot = slot.h(0.);
     }
-    slot.children(selected.then(|| {
-        el().key(format!("{prefix}-block-selection-{id}"))
-            .pin(Some(-8.), Some(0.), Some(-8.), Some(0.))
-            .radius(6.)
-            .fill(t.blue.alpha(0.16))
-            .inert()
-            .a11y_hidden()
-    }))
-    .child(preview)
-    .children(marker)
-    .children(super::comments::markers(s, page_id, id, peek, t))
+    slot.child(preview)
+        .children(marker)
+        .children(super::comments::markers(s, page_id, id, peek, t))
 }
 pub const GRAPH_COLUMN_GAP: f32 = 12.;
 

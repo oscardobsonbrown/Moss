@@ -179,12 +179,18 @@ fn top_right_reveals_page_actions_separately_and_overflow_menu_exits_focus_view(
     assert!(rt.find("page-actions").is_some());
     assert!(rt.find("titlebar").is_none());
     assert_eq!(rect(&rt, "content"), content);
+    let actions = rect(&rt, "page-actions");
+    assert_eq!(actions, [1200. - 6. - 28., 6., 28., 28.]);
 
-    // Open overflow menu from the revealed pill and move pointer into the menu -> stays visible.
+    // Open overflow menu from the revealed control and move pointer into the menu -> stays visible.
     click(&mut rt, "page-actions");
     frames(&mut rt, 5);
     assert!(matches!(rt.state.modal, Some(state::Modal::PageActions)));
     let menu = rect(&rt, "page-actions-menu");
+    assert!(
+        menu[0] + menu[2] <= 1200. - 6. + 0.5,
+        "menu must stay inset from right edge: {menu:?}"
+    );
     rt.pointer_move(menu[0] + menu[2] / 2., menu[1] + menu[3] / 2.);
     frames(&mut rt, 25);
     assert!(rt.state.focus_mode.actions_visible);

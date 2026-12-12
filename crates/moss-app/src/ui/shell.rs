@@ -336,7 +336,6 @@ pub fn sidebar(s: &State, t: Theme, width: f32) -> El {
             let workspace_trigger = row()
                 .key("workspace-picker")
                 .h(40.)
-                .w_full()
                 .px(12.)
                 .gap(8.)
                 .center_y()
@@ -394,7 +393,6 @@ pub fn sidebar(s: &State, t: Theme, width: f32) -> El {
             let toggle_button = row()
                 .key(toggle_key)
                 .size(28., 28.)
-                .ml(if compact { 0. } else { 8. })
                 .center()
                 .radius(5.)
                 .hover(super::sidebar_actions::row_hover(t))
@@ -412,23 +410,56 @@ pub fn sidebar(s: &State, t: Theme, width: f32) -> El {
                     s.toggle_sidebar();
                     tx.instant();
                 });
-            col()
-                .w_full()
-                .gap(4.)
-                .child(if compact {
-                    row()
-                        .h(12.)
-                        .w(28.)
-                        .center()
-                        .child(el().key("rail-group-utilities").size(20., 1.).fill(t.line))
-                } else {
-                    el().h(12.)
-                })
-                .child(toggle_button)
-                .child(workspace_trigger)
-                .child(el().h(8.))
+            if compact {
+                col()
+                    .w_full()
+                    .gap(4.)
+                    .child(
+                        row()
+                            .h(12.)
+                            .w(28.)
+                            .center()
+                            .child(el().key("rail-group-utilities").size(20., 1.).fill(t.line)),
+                    )
+                    .child(toggle_button)
+                    .child(workspace_trigger.w_full())
+                    .child(el().h(8.))
+            } else {
+                col()
+                    .w_full()
+                    .gap(4.)
+                    .child(el().h(4.))
+                    .child(
+                        row()
+                            .w_full()
+                            .center_y()
+                            .gap(4.)
+                            .child(workspace_trigger.grow(1.).min_w(0.))
+                            .child(toggle_button),
+                    )
+                    .child(el().h(4.))
+            }
         },
     );
+    let scroll_fade_strength = |hidden: f32| -> f32 {
+        let k = (hidden / 24.).clamp(0., 1.);
+        k * k * (3. - 2. * k)
+    };
+    let scroll_pos = s.sidebar_sections.scroll.get();
+    let top_fade = Live::new(scroll_fade_strength(scroll_pos.offset[1]));
+    let bottom_fade = Live::new(scroll_fade_strength(
+        (scroll_pos.max[1] - scroll_pos.offset[1]).max(0.),
+    ));
+    let fade_stops = [
+        (0.00, t.sidebar.alpha(1.000)),
+        (0.14, t.sidebar.alpha(0.840)),
+        (0.28, t.sidebar.alpha(0.600)),
+        (0.42, t.sidebar.alpha(0.390)),
+        (0.56, t.sidebar.alpha(0.220)),
+        (0.70, t.sidebar.alpha(0.105)),
+        (0.85, t.sidebar.alpha(0.030)),
+        (1.00, t.sidebar.alpha(0.000)),
+    ];
     col()
         .key("sidebar")
         .motion(Spring::NONE)
@@ -443,19 +474,53 @@ pub fn sidebar(s: &State, t: Theme, width: f32) -> El {
         .child(el().h(18.))
         .child(
             col()
-                .key("sidebar-scroll")
-                .drawn_rect_into(&s.sidebar_sections.viewport_rect)
                 .grow(1.)
                 .min_h(0.)
                 .w_full()
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .on_scroll_offset({
-                    let scroll = s.sidebar_sections.scroll.clone();
-                    move |position| scroll.set(position)
-                })
-                .child(super::sidebar_sections::view(s, t, width)),
+                .child(
+                    col()
+                        .key("sidebar-scroll")
+                        .drawn_rect_into(&s.sidebar_sections.viewport_rect)
+                        .grow(1.)
+                        .min_h(0.)
+                        .w_full()
+                        .scroll(ScrollSpec {
+                            stick_bottom: false,
+                        })
+                        .scroll_margin(36.)
+                        .on_scroll_offset({
+                            let scroll = s.sidebar_sections.scroll.clone();
+                            let top_fade = top_fade.clone();
+                            let bottom_fade = bottom_fade.clone();
+                            move |position| {
+                                scroll.set(position);
+                                let top = (position.offset[1] / 24.).clamp(0., 1.);
+                                let bottom = ((position.max[1] - position.offset[1]).max(0.) / 24.)
+                                    .clamp(0., 1.);
+                                top_fade.set(top * top * (3. - 2. * top));
+                                bottom_fade.set(bottom * bottom * (3. - 2. * bottom));
+                            }
+                        })
+                        .child(super::sidebar_sections::view(s, t, width)),
+                )
+                .child(
+                    el().key("sidebar-scroll-fade-top")
+                        .pin(Some(0.), Some(0.), Some(0.), None)
+                        .h(44.)
+                        .linear_gradient(std::f32::consts::PI, fade_stops)
+                        .live_opacity(&top_fade)
+                        .inert()
+                        .a11y_hidden(),
+                )
+                .child(
+                    el().key("sidebar-scroll-fade-bottom")
+                        .pin(Some(0.), None, Some(0.), Some(0.))
+                        .h(44.)
+                        .linear_gradient(0., fade_stops)
+                        .live_opacity(&bottom_fade)
+                        .inert()
+                        .a11y_hidden(),
+                ),
         )
         .child(footer)
 }
@@ -610,7 +675,7 @@ pub fn focus_actions_chrome(s: &State, t: Theme) -> Option<El> {
     }
     let controls = row()
         .key("focus-actions-chrome")
-        .pin(None, Some(6.), Some(16.), None)
+        .pin(None, Some(6.), Some(6.), None)
         .h(28.)
         .gap(6.)
         .center_y()
@@ -636,11 +701,7 @@ pub fn focus_actions_chrome(s: &State, t: Theme) -> Option<El> {
             false
         })
         .children(s.tab().and_then(|tab| presence(s, &tab.page.id, "", t)))
-        .child(page_actions_button(
-            s,
-            s.tab().map(|tab| tab.page.id.as_str()),
-            t,
-        ));
+        .child(page_actions_button(s, s.tab().map(|tab| tab.page.id.as_str()), t).radius(14.));
     Some(if s.focus_mode.actions_keyboard_open {
         controls.modal(true, |s: &mut State| s.dismiss_focus_reveal_by_key())
     } else {

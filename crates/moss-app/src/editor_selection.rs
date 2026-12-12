@@ -189,11 +189,19 @@ mod tests {
                         .unwrap()
                         .0;
                     assert!(
-                        (highlight[0] - (slot[0] - 8.)).abs() < 1.,
+                        (highlight[0] - (slot[0] - 2.)).abs() < 1.,
                         "{highlight:?} {slot:?}"
                     );
                     assert!(
-                        (highlight[2] - (slot[2] + 16.)).abs() < 1.,
+                        (highlight[1] - (slot[1] - 1.)).abs() < 1.,
+                        "{highlight:?} {slot:?}"
+                    );
+                    assert!(
+                        (highlight[2] - (slot[2] + 4.)).abs() < 1.,
+                        "{highlight:?} {slot:?}"
+                    );
+                    assert!(
+                        (highlight[3] - (slot[3] + 2.)).abs() < 1.,
                         "{highlight:?} {slot:?}"
                     );
                     assert!(

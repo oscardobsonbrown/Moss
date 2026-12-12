@@ -2,7 +2,7 @@ use crate::state::{EditableBlock, State};
 use moss_core::Block;
 use rune::{Drag, Phase};
 use serde_json::json;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -24,6 +24,8 @@ pub struct Target {
 pub struct BlockDrag {
     pub page_id: String,
     pub block_id: String,
+    pub block_ids: Vec<String>,
+    pub shift_y: BTreeMap<String, f32>,
     pub target: Option<Target>,
     pub delta: [f32; 2],
     pub rect: [f32; 4],
@@ -111,10 +113,18 @@ pub fn normalize(blocks: &mut [EditableBlock]) {
         }
     }
 }
+#[cfg(test)]
 pub fn drop_target(point: [f32; 2], zones: &[DropZone], source: &str) -> Option<Target> {
+    drop_target_excluding(point, zones, &[source.to_owned()])
+}
+pub fn drop_target_excluding(
+    point: [f32; 2],
+    zones: &[DropZone],
+    excluded: &[String],
+) -> Option<Target> {
     let zone = zones
         .iter()
-        .filter(|z| z.id != source && z.rect[2] > 0. && z.rect[3] > 0.)
+        .filter(|z| !excluded.iter().any(|id| id == &z.id) && z.rect[2] > 0. && z.rect[3] > 0.)
         .filter(|z| {
             point[0] >= z.rect[0] - 25.
                 && point[0] <= z.rect[0] + z.rect[2] + 25.
@@ -436,35 +446,94 @@ impl State {
             return;
         }
         let zones = self.editor_drop_zones(peek);
-        let (page_id, blocks) = if peek {
+        let (page_id, blocks, any_focused) = if peek {
             let Some(p) = self.record_peek.as_ref() else {
                 return;
             };
-            (&p.page.id, &p.blocks)
+            (
+                p.page.id.clone(),
+                &p.blocks,
+                p.title.focused || p.blocks.iter().any(|b| b.edit.focused),
+            )
         } else {
             let Some(t) = self.tab() else { return };
-            (&t.page.id, &t.blocks)
+            (
+                t.page.id.clone(),
+                &t.blocks,
+                t.title.focused || t.blocks.iter().any(|b| b.edit.focused),
+            )
         };
         if !blocks.iter().any(|b| b.block.id == id) {
             return;
         }
-        let page_id = page_id.clone();
-        let rect = self
+        let existing = self
             .editor_drag
             .as_ref()
-            .filter(|d| d.block_id == id && d.page_id == page_id)
-            .map(|d| d.rect)
-            .or_else(|| zones.iter().find(|z| z.id == id).map(|z| z.rect))
-            .unwrap_or([drag.window_point()[0], drag.window_point()[1], 260., 30.]);
+            .filter(|d| d.block_id == id && d.page_id == page_id && d.peek == peek);
+        let (block_ids, shift_y, rect, clear_selection) = if let Some(active) = existing {
+            (
+                active.block_ids.clone(),
+                active.shift_y.clone(),
+                active.rect,
+                false,
+            )
+        } else {
+            let selected_ids = (!any_focused)
+                .then(|| {
+                    self.editor_selection.as_ref().filter(|sel| {
+                        sel.page_id == page_id
+                            && sel.peek == peek
+                            && sel.ids.len() > 1
+                            && sel.ids.iter().any(|sel_id| sel_id == id)
+                    })
+                })
+                .flatten()
+                .map(|sel| sel.ids.clone());
+            let clear_selection = selected_ids.is_none();
+            let seed_ids = selected_ids.unwrap_or_else(|| vec![id.to_owned()]);
+            let moving_indices = expanded_moving_indices(blocks, &seed_ids);
+            let block_ids: Vec<String> = moving_indices
+                .iter()
+                .map(|&idx| blocks[idx].block.id.clone())
+                .collect();
+            let visible = crate::ui::editor_layout::visible_block_mask(blocks);
+            let mut shift_y = BTreeMap::new();
+            let mut col_collapsed: BTreeMap<Option<(String, usize)>, f32> = BTreeMap::new();
+            for &idx in &moving_indices {
+                if !visible.get(idx).copied().unwrap_or(true) {
+                    continue;
+                }
+                let block = &blocks[idx].block;
+                let entry = col_collapsed.entry(column(block)).or_insert(0.);
+                shift_y.insert(block.id.clone(), *entry);
+                if let Some(zone) = zones.iter().find(|z| z.id == block.id) {
+                    *entry += zone.rect[3];
+                }
+            }
+            let rect = zones
+                .iter()
+                .find(|z| z.id == id)
+                .map(|z| z.rect)
+                .unwrap_or([drag.window_point()[0], drag.window_point()[1], 260., 30.]);
+            (block_ids, shift_y, rect, clear_selection)
+        };
+        if clear_selection {
+            self.editor_selection = None;
+        }
         self.editor_drag_suppress_press = true;
         let point = drag.window_point();
-        let target = Some(drop_target(point, &zones, id).unwrap_or_else(|| Target {
-            id: id.into(),
-            side: Side::Before,
-        }));
+        let fallback_id = block_ids.first().cloned().unwrap_or_else(|| id.into());
+        let target = Some(
+            drop_target_excluding(point, &zones, &block_ids).unwrap_or(Target {
+                id: fallback_id,
+                side: Side::Before,
+            }),
+        );
         self.editor_drag = Some(BlockDrag {
             page_id,
             block_id: id.into(),
+            block_ids,
+            shift_y,
             target,
             delta: [drag.dx, drag.dy],
             rect,
@@ -474,78 +543,140 @@ impl State {
             let active = self.editor_drag.take().unwrap();
             if let Some(target) = active.target {
                 if active.peek {
-                    self.move_peek_block(&active.block_id, &target);
+                    self.move_peek_blocks(&active.block_ids, &target);
                 } else {
-                    self.move_editor_block(&active.block_id, &target);
+                    self.move_editor_blocks(&active.block_ids, &target);
                 }
             }
         }
     }
+    #[cfg(test)]
     pub fn move_editor_block(&mut self, source: &str, target: &Target) -> bool {
+        self.move_editor_blocks(&[source.to_owned()], target)
+    }
+    pub fn move_editor_blocks(&mut self, sources: &[String], target: &Target) -> bool {
+        if !self
+            .tabs
+            .get(self.active)
+            .is_some_and(|tab| can_rearrange(&tab.blocks, sources, target))
+        {
+            return false;
+        }
         self.push_editor_undo(false);
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return false;
         };
-        if !rearrange(&mut tab.blocks, source, target) {
+        if !rearrange_blocks(&mut tab.blocks, sources, target) {
             return false;
         }
         self.save_blocks();
         true
     }
+    #[cfg(test)]
     pub fn move_peek_block(&mut self, source: &str, target: &Target) -> bool {
+        self.move_peek_blocks(&[source.to_owned()], target)
+    }
+    pub fn move_peek_blocks(&mut self, sources: &[String], target: &Target) -> bool {
+        if !self
+            .record_peek
+            .as_ref()
+            .is_some_and(|peek| can_rearrange(&peek.blocks, sources, target))
+        {
+            return false;
+        }
         self.push_editor_undo(true);
         let Some(peek) = self.record_peek.as_mut() else {
             return false;
         };
-        if !rearrange(&mut peek.blocks, source, target) {
+        if !rearrange_blocks(&mut peek.blocks, sources, target) {
             return false;
         }
         self.save_peek_blocks();
         true
     }
 }
-fn rearrange(blocks: &mut Vec<EditableBlock>, source: &str, target: &Target) -> bool {
-    let Some(from) = blocks.iter().position(|b| b.block.id == source) else {
+fn expanded_moving_indices(blocks: &[EditableBlock], sources: &[String]) -> BTreeSet<usize> {
+    let mut moving = BTreeSet::new();
+    for (idx, block) in blocks.iter().enumerate() {
+        if sources.iter().any(|id| id == &block.block.id) {
+            let end = crate::editor_commands::subtree_end(blocks, idx).max(idx + 1);
+            moving.extend(idx..end);
+        }
+    }
+    moving
+}
+fn can_rearrange(blocks: &[EditableBlock], sources: &[String], target: &Target) -> bool {
+    let moving = expanded_moving_indices(blocks, sources);
+    if moving.is_empty() {
         return false;
-    };
-    let subtree_end = crate::editor_commands::subtree_end(blocks, from).max(from + 1);
+    }
     if target.id == "@end" {
-        let mut group_items: Vec<EditableBlock> = blocks.drain(from..subtree_end).collect();
-        for item in &mut group_items {
-            if !set_column(&mut item.block, None) {
-                blocks.splice(from..from, group_items);
-                return false;
-            }
+        if moving.len() == blocks.len() && blocks.iter().all(|b| column(&b.block).is_none()) {
+            return false;
         }
-        let max_depth = blocks
-            .last()
-            .map_or(0, |b| crate::ui::editor_layout::max_child_depth(&b.block));
-        if group_items[0].block.depth > max_depth {
-            let delta = group_items[0].block.depth - max_depth;
-            for item in &mut group_items {
-                item.block.depth = item.block.depth.saturating_sub(delta);
-            }
-        }
-        blocks.extend(group_items);
-        normalize(blocks);
-        return true;
+        return !moving
+            .iter()
+            .any(|&i| !blocks[i].block.config.is_null() && !blocks[i].block.config.is_object());
     }
     let Some(to) = blocks.iter().position(|b| b.block.id == target.id) else {
         return false;
     };
-    // Refuse dropping a parent onto itself or one of its own nested children.
-    if to >= from && to < subtree_end {
+    if moving.contains(&to) {
         return false;
     }
-    if (from..subtree_end)
+    !moving
+        .iter()
+        .copied()
         .chain(std::iter::once(to))
         .any(|i| !blocks[i].block.config.is_null() && !blocks[i].block.config.is_object())
+}
+fn clamp_moved_depths(group_items: &mut [EditableBlock], max_root_depth: u32) {
+    if group_items.is_empty() {
+        return;
+    }
+    if crate::ui::editor_layout::is_indentable_kind(group_items[0].block.kind)
+        && group_items[0].block.depth > max_root_depth
     {
+        let delta = group_items[0].block.depth - max_root_depth;
+        for item in group_items.iter_mut() {
+            item.block.depth = item.block.depth.saturating_sub(delta);
+        }
+    }
+    for i in 1..group_items.len() {
+        if crate::ui::editor_layout::is_indentable_kind(group_items[i].block.kind) {
+            let max_depth = crate::ui::editor_layout::max_child_depth(&group_items[i - 1].block);
+            if group_items[i].block.depth > max_depth {
+                group_items[i].block.depth = max_depth;
+            }
+        }
+    }
+}
+fn rearrange_blocks(blocks: &mut Vec<EditableBlock>, sources: &[String], target: &Target) -> bool {
+    if !can_rearrange(blocks, sources, target) {
         return false;
     }
-    let mut group_items: Vec<EditableBlock> = blocks.drain(from..subtree_end).collect();
+    let moving = expanded_moving_indices(blocks, sources);
+    let mut group_items = Vec::with_capacity(moving.len());
+    let mut remaining = Vec::with_capacity(blocks.len() - moving.len());
+    for (idx, item) in blocks.drain(..).enumerate() {
+        if moving.contains(&idx) {
+            group_items.push(item);
+        } else {
+            remaining.push(item);
+        }
+    }
+    *blocks = remaining;
     for item in &mut group_items {
         set_column(&mut item.block, None);
+    }
+    if target.id == "@end" {
+        let max_depth = blocks
+            .last()
+            .map_or(0, |b| crate::ui::editor_layout::max_child_depth(&b.block));
+        clamp_moved_depths(&mut group_items, max_depth);
+        blocks.extend(group_items);
+        normalize(blocks);
+        return true;
     }
     let pos = blocks.iter().position(|b| b.block.id == target.id).unwrap();
     let target_column = column(&blocks[pos].block);
@@ -562,14 +693,7 @@ fn rearrange(blocks: &mut Vec<EditableBlock>, source: &str, target: &Target) -> 
             } else {
                 crate::ui::editor_layout::max_child_depth(&blocks[insert_at - 1].block)
             };
-            if crate::ui::editor_layout::is_indentable_kind(group_items[0].block.kind)
-                && group_items[0].block.depth > max_depth
-            {
-                let delta = group_items[0].block.depth - max_depth;
-                for item in &mut group_items {
-                    item.block.depth = item.block.depth.saturating_sub(delta);
-                }
-            }
+            clamp_moved_depths(&mut group_items, max_depth);
             blocks.splice(insert_at..insert_at, group_items);
         }
         Side::Left | Side::Right => {
@@ -585,11 +709,16 @@ fn rearrange(blocks: &mut Vec<EditableBlock>, source: &str, target: &Target) -> 
                     set_column(&mut block.block, Some((&g, i + 1)));
                 }
             }
-            let base_depth = group_items[0].block.depth;
+            let base_depth = group_items
+                .iter()
+                .map(|item| item.block.depth)
+                .min()
+                .unwrap_or(0);
             for item in &mut group_items {
                 set_column(&mut item.block, Some((&group, at)));
                 item.block.depth = item.block.depth.saturating_sub(base_depth);
             }
+            clamp_moved_depths(&mut group_items, 0);
             let insert = blocks
                 .iter()
                 .position(|b| column(&b.block).is_some_and(|(g, i)| g == group && i > at))
@@ -611,7 +740,7 @@ fn rearrange(blocks: &mut Vec<EditableBlock>, source: &str, target: &Target) -> 
 mod tests {
     use super::*;
     use moss_core::new_id;
-    fn fixture() -> (State, std::path::PathBuf, Vec<String>) {
+    pub(super) fn fixture() -> (State, std::path::PathBuf, Vec<String>) {
         let path = std::env::temp_dir().join(format!("moss-block-drag-{}", new_id()));
         let mut state = State::open(path.clone(), None).unwrap();
         state.new_page(false, None);
@@ -638,7 +767,7 @@ mod tests {
     }
     #[test]
     fn reorder_keeps_block_identity_and_persists() {
-        let (mut s, path, ids) = fixture();
+        let (mut s, path, ids) = super::tests::fixture();
         let page = s.tab().unwrap().page.id.clone();
         assert!(s.move_editor_block(
             &ids[0],
@@ -661,7 +790,7 @@ mod tests {
     }
     #[test]
     fn columns_persist_extend_and_collapse_when_a_column_is_moved_out() {
-        let (mut s, path, ids) = fixture();
+        let (mut s, path, ids) = super::tests::fixture();
         let page = s.tab().unwrap().page.id.clone();
         assert!(s.move_editor_block(
             &ids[1],
@@ -699,7 +828,7 @@ mod tests {
 
     #[test]
     fn moving_the_last_column_to_the_end_removes_column_layout() {
-        let (mut s, path, ids) = fixture();
+        let (mut s, path, ids) = super::tests::fixture();
         assert!(s.move_editor_block(
             &ids[1],
             &Target {
@@ -728,7 +857,7 @@ mod tests {
 
     #[test]
     fn can_insert_a_third_column_and_move_a_block_between_columns() {
-        let (mut s, path, ids) = fixture();
+        let (mut s, path, ids) = super::tests::fixture();
         assert!(s.move_editor_block(
             &ids[1],
             &Target {
@@ -774,7 +903,7 @@ mod tests {
 
     #[test]
     fn placing_a_block_in_a_resized_column_preserves_its_width() {
-        let (mut s, path, ids) = fixture();
+        let (mut s, path, ids) = super::tests::fixture();
         assert!(s.move_editor_block(
             &ids[1],
             &Target {
@@ -1480,6 +1609,309 @@ mod ui_tests {
         let peek = rt.state.record_peek.as_ref().unwrap();
         assert_eq!(column(&peek.blocks[0].block), column(&peek.blocks[1].block));
         drop(rt);
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn dragging_a_selected_block_moves_all_selected_blocks_together_and_preserves_spacing() {
+        for peek in [false, true] {
+            let path =
+                std::env::temp_dir().join(format!("moss-multi-drag-{}", moss_core::new_id()));
+            let mut s = State::open(path.clone(), None).unwrap();
+            s.new_page(peek, None);
+            if peek {
+                s.create_peek(Default::default());
+                s.record_peek.as_mut().unwrap().blocks[0]
+                    .edit
+                    .replace_text("First");
+                s.add_peek_block(0);
+                s.record_peek.as_mut().unwrap().blocks[1]
+                    .edit
+                    .replace_text("Second");
+                s.add_peek_block(1);
+                s.record_peek.as_mut().unwrap().blocks[2]
+                    .edit
+                    .replace_text("Third");
+                s.save_peek_blocks();
+            } else {
+                s.tabs[s.active].blocks[0].edit.replace_text("First");
+                s.append_editor_block();
+                s.tabs[s.active].blocks[1].edit.replace_text("Second");
+                s.append_editor_block();
+                s.tabs[s.active].blocks[2].edit.replace_text("Third");
+                s.save_blocks();
+            }
+            let (page, ids) = if peek {
+                let p = s.record_peek.as_ref().unwrap();
+                (
+                    p.page.id.clone(),
+                    p.blocks
+                        .iter()
+                        .map(|b| b.block.id.clone())
+                        .collect::<Vec<_>>(),
+                )
+            } else {
+                let t = s.tab().unwrap();
+                (
+                    t.page.id.clone(),
+                    t.blocks
+                        .iter()
+                        .map(|b| b.block.id.clone())
+                        .collect::<Vec<_>>(),
+                )
+            };
+            let mut rt = Runtime::with_text(
+                s,
+                crate::ui::view,
+                (1400., 1000.),
+                Env {
+                    system_dark: false,
+                    scale: 1.,
+                },
+                rune::text::TextSystem::new(crate::fonts::all(), crate::fonts::FAMILIES),
+            );
+            rt.on_key = Some(crate::key);
+            rt.frame(0.);
+            rt.frame(0.02);
+
+            let block_prefix = if peek { "peek-drag-block" } else { "block" };
+            let slot_prefix = if peek { "peek-editor" } else { "editor" };
+            let r0 = rt
+                .presented(&format!("{block_prefix}-{}", ids[0]))
+                .unwrap()
+                .0;
+            let r1 = rt
+                .presented(&format!("{block_prefix}-{}", ids[1]))
+                .unwrap()
+                .0;
+            let orig_gap = r1[1] - r0[1];
+
+            // Select the first two blocks via marquee drag.
+            let sel_start = [r0[0] + r0[2] + 10., r0[1] + r0[3] / 2.];
+            let sel_end = [r1[0] + r1[2] / 2., r1[1] + r1[3] / 2.];
+            rt.pointer_move(sel_start[0], sel_start[1]);
+            rt.pointer_down(sel_start[0], sel_start[1]);
+            rt.frame(0.02);
+            rt.pointer_move(sel_end[0], sel_end[1]);
+            rt.frame(0.02);
+            rt.pointer_up(sel_end[0], sel_end[1]);
+            rt.frame(0.02);
+            assert_eq!(rt.state.editor_selection.as_ref().unwrap().ids, ids[..2]);
+
+            // Drag the second selected block's handle past the third block.
+            let handle = rt
+                .presented(if peek {
+                    "peek-block-menu-1"
+                } else {
+                    "block-menu-1"
+                })
+                .unwrap()
+                .0;
+            let from = [handle[0] + handle[2] / 2., handle[1] + handle[3] / 2.];
+            rt.pointer_move(from[0], from[1]);
+            rt.frame(0.02);
+            rt.pointer_down(from[0], from[1]);
+            rt.pointer_move(from[0] + 12., from[1] + 18.);
+            rt.frame(0.02);
+
+            let active = rt.state.editor_drag.as_ref().expect("drag active");
+            assert_eq!(active.block_ids, ids[..2], "peek={peek}");
+            let p0 = rt
+                .elements()
+                .into_iter()
+                .find(|e| {
+                    e.key.as_deref() == Some(&format!("{slot_prefix}-drag-preview-{}", ids[0]))
+                })
+                .expect("preview 0");
+            let p1 = rt
+                .elements()
+                .into_iter()
+                .find(|e| {
+                    e.key.as_deref() == Some(&format!("{slot_prefix}-drag-preview-{}", ids[1]))
+                })
+                .expect("preview 1");
+            assert!((p0.opacity - 0.7).abs() < 0.01);
+            assert!((p1.opacity - 0.7).abs() < 0.01);
+            assert!(
+                ((p1.rect[1] - p0.rect[1]) - orig_gap).abs() < 1.,
+                "peek={peek}: dragged stack collapsed: p0={:?} p1={:?} orig_gap={orig_gap}",
+                p0.rect,
+                p1.rect
+            );
+
+            // Move to bottom half of third block and release.
+            let r2 = rt
+                .presented(&format!("{block_prefix}-{}", ids[2]))
+                .unwrap()
+                .0;
+            let dest = [r2[0] + r2[2] / 2., r2[1] + r2[3] - 2.];
+            rt.pointer_move(dest[0], dest[1]);
+            rt.frame(0.02);
+            let target = rt
+                .state
+                .editor_drag
+                .as_ref()
+                .unwrap()
+                .target
+                .as_ref()
+                .unwrap();
+            assert_eq!((&target.id, target.side), (&ids[2], Side::After));
+            rt.pointer_up(dest[0], dest[1]);
+            rt.frame(0.02);
+
+            let saved = rt.state.store.get_blocks(&page).unwrap();
+            assert_eq!(
+                saved.iter().map(|b| &b.id).collect::<Vec<_>>(),
+                vec![&ids[2], &ids[0], &ids[1]],
+                "peek={peek}"
+            );
+            assert_eq!(
+                rt.state.editor_selection.as_ref().unwrap().ids,
+                ids[..2],
+                "selection should persist after multi-block drop"
+            );
+
+            // Single Cmd+Z restores original order.
+            rt.key(rune::KeyEvent {
+                key: rune::Key::Command('z'),
+                mods: rune::Mods {
+                    cmd: true,
+                    ..Default::default()
+                },
+            });
+            rt.frame(0.02);
+            let restored = rt.state.store.get_blocks(&page).unwrap();
+            assert_eq!(
+                restored.iter().map(|b| &b.id).collect::<Vec<_>>(),
+                vec![&ids[0], &ids[1], &ids[2]],
+                "peek={peek}"
+            );
+
+            drop(rt);
+            std::fs::remove_dir_all(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn dragging_selected_blocks_to_side_creates_a_stacked_column_and_unselected_drag_moves_one() {
+        let (mut s, path, ids) = super::tests::fixture();
+        let page = s.tab().unwrap().page.id.clone();
+
+        // Moving [ids[1], ids[2]] to the right of ids[0] stacks both in column 1.
+        assert!(s.move_editor_blocks(
+            &ids[1..3],
+            &Target {
+                id: ids[0].clone(),
+                side: Side::Right,
+            }
+        ));
+        let saved = s.store.get_blocks(&page).unwrap();
+        assert_eq!(
+            saved.iter().map(|b| &b.id).collect::<Vec<_>>(),
+            vec![&ids[0], &ids[1], &ids[2]]
+        );
+        let (group, col0) = column(&saved[0]).unwrap();
+        assert_eq!(col0, 0);
+        assert_eq!(column(&saved[1]), Some((group.clone(), 1)));
+        assert_eq!(column(&saved[2]), Some((group, 1)));
+
+        // Dragging an unselected block while [ids[0], ids[1]] are selected moves only that block
+        // and clears the stale selection.
+        let mut rt = Runtime::with_text(
+            s,
+            crate::ui::view,
+            (1200., 900.),
+            Env {
+                system_dark: false,
+                scale: 1.,
+            },
+            rune::text::TextSystem::new(crate::fonts::all(), crate::fonts::FAMILIES),
+        );
+        rt.frame(0.);
+        rt.frame(0.02);
+        rt.state.editor_selection = Some(crate::editor_selection::Selection {
+            page_id: page.clone(),
+            peek: false,
+            ids: ids[..2].to_vec(),
+            start: [0., 0.],
+            end: [0., 0.],
+            dragging: false,
+        });
+        rt.state.tabs[rt.state.active].title.focused = false;
+        for b in &mut rt.state.tabs[rt.state.active].blocks {
+            b.edit.focused = false;
+        }
+        rt.frame(0.02);
+        let handle = rt.presented("block-menu-2").unwrap().0;
+        let target = rt.presented(&format!("block-{}", ids[0])).unwrap().0;
+        let from = [handle[0] + handle[2] / 2., handle[1] + handle[3] / 2.];
+        let to = [target[0] + target[2] / 2., target[1] + 2.];
+        rt.pointer_move(from[0], from[1]);
+        rt.frame(0.02);
+        rt.pointer_down(from[0], from[1]);
+        rt.pointer_move(to[0], to[1]);
+        rt.frame(0.02);
+        assert_eq!(
+            rt.state.editor_drag.as_ref().unwrap().block_ids,
+            vec![ids[2].clone()]
+        );
+        assert!(rt.state.editor_selection.is_none());
+        rt.pointer_up(to[0], to[1]);
+        rt.frame(0.02);
+        let saved = rt.state.store.get_blocks(&page).unwrap();
+        assert_eq!(
+            saved.iter().map(|b| &b.id).collect::<Vec<_>>(),
+            vec![&ids[2], &ids[0], &ids[1]]
+        );
+        drop(rt);
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn multi_block_drag_includes_nested_children_without_duplicates_and_blocks_self_drop() {
+        let (mut s, path, _) = super::tests::fixture();
+        let page = s.tab().unwrap().page.id.clone();
+        s.tabs[s.active].blocks[0].block.kind = moss_core::BlockKind::Toggle;
+        s.tabs[s.active].blocks[1].block.depth = 1;
+        s.append_editor_block();
+        s.tabs[s.active].blocks[3].edit.replace_text("fourth");
+        s.save_blocks();
+        let ids: Vec<_> = s
+            .tab()
+            .unwrap()
+            .blocks
+            .iter()
+            .map(|b| b.block.id.clone())
+            .collect();
+
+        // Dropping selected toggle + sibling onto the toggle's nested child is refused.
+        assert!(!s.move_editor_blocks(
+            &[ids[0].clone(), ids[2].clone()],
+            &Target {
+                id: ids[1].clone(),
+                side: Side::After,
+            }
+        ));
+
+        // Moving selected toggle (with nested child ids[1]) + ids[2] after ids[3] moves all three
+        // in document order without duplicating ids[1].
+        assert!(s.move_editor_blocks(
+            &[ids[0].clone(), ids[2].clone()],
+            &Target {
+                id: ids[3].clone(),
+                side: Side::After,
+            }
+        ));
+        let saved = s.store.get_blocks(&page).unwrap();
+        assert_eq!(
+            saved.iter().map(|b| &b.id).collect::<Vec<_>>(),
+            vec![&ids[3], &ids[0], &ids[1], &ids[2]]
+        );
+        assert_eq!(saved[1].depth, 0);
+        assert_eq!(saved[2].depth, 1);
+        assert_eq!(saved[3].depth, 0);
+
+        drop(s);
         std::fs::remove_dir_all(path).unwrap();
     }
 }
