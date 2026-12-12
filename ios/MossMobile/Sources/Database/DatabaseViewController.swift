@@ -74,7 +74,7 @@ public final class DatabaseViewController: UIViewController {
 
     private func setupTopBar() {
         topBar.translatesAutoresizingMaskIntoConstraints = false
-        topBar.configure(title: page.displayTitle, subtitle: payload.breadcrumb.last?.title ?? "Private")
+        topBar.configure(title: page.displayTitle, subtitle: payload.breadcrumb.last?.title ?? "Private", icon: page.icon)
         topBar.onBack = { [weak self] in
             self?.navigationController?.popViewController(animated: true)
         }

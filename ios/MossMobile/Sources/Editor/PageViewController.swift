@@ -80,7 +80,7 @@ public final class PageViewController: UIViewController {
     private func setupTopBar() {
         topBar.translatesAutoresizingMaskIntoConstraints = false
         let parentSub = payload.breadcrumb.last?.title ?? "Private"
-        topBar.configure(title: page.displayTitle, subtitle: parentSub)
+        topBar.configure(title: page.displayTitle, subtitle: parentSub, icon: page.icon)
         topBar.onBack = { [weak self] in
             self?.flushSave()
             self?.navigationController?.popViewController(animated: true)
@@ -228,7 +228,7 @@ public final class PageViewController: UIViewController {
             coverView.isHidden = true
         }
 
-        topBar.configure(title: page.displayTitle, subtitle: payload.breadcrumb.last?.title ?? "Private")
+        topBar.configure(title: page.displayTitle, subtitle: payload.breadcrumb.last?.title ?? "Private", icon: page.icon)
         resizeTableHeaderIfNeeded()
         updateCoverTopBleed()
         tableView.reloadData()
@@ -548,7 +548,7 @@ extension PageViewController: UITextViewDelegate {
         guard textView === titleTextView else { return }
         page.title = textView.text ?? ""
         titlePlaceholder.isHidden = !page.title.isEmpty
-        topBar.configure(title: page.displayTitle, subtitle: payload.breadcrumb.last?.title ?? "Private")
+        topBar.configure(title: page.displayTitle, subtitle: payload.breadcrumb.last?.title ?? "Private", icon: page.icon)
         resizeTableHeaderIfNeeded()
         _ = try? coordinator.bridge.updatePage(pageId: page.id, title: page.title)
         coordinator.notifyDataChanged()

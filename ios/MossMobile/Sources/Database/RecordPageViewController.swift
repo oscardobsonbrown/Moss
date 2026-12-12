@@ -78,7 +78,7 @@ public final class RecordPageViewController: UIViewController {
 
     private func setupTopBar() {
         topBar.translatesAutoresizingMaskIntoConstraints = false
-        topBar.configure(title: record.displayTitle, subtitle: database.name)
+        topBar.configure(title: record.displayTitle, subtitle: database.name, icon: page.icon)
         topBar.onBack = { [weak self] in
             self?.flushSave()
             self?.navigationController?.popViewController(animated: true)
@@ -532,7 +532,7 @@ extension RecordPageViewController: UITextViewDelegate {
         guard textView === titleField else { return }
         let newTitle = textView.text ?? ""
         titlePlaceholder.isHidden = !newTitle.isEmpty
-        topBar.configure(title: newTitle.isEmpty ? "New page" : newTitle, subtitle: database.name)
+        topBar.configure(title: newTitle.isEmpty ? "New page" : newTitle, subtitle: database.name, icon: page.icon)
         resizeHeaderIfNeeded()
         try? coordinator.bridge.updateRecord(recordId: record.id, title: newTitle)
         coordinator.notifyDataChanged()

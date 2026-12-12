@@ -9,6 +9,8 @@ public final class MossPageTopBar: UIView {
     private let veilLayer = CAGradientLayer()
     private let backButton: UIButton
     private let titleStack = UIStackView()
+    private let titleRow = UIStackView()
+    private let iconLabel = UILabel()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
     private let moreButton: UIButton
@@ -51,10 +53,21 @@ public final class MossPageTopBar: UIView {
 
         backButton.addAction(UIAction { [weak self] _ in self?.onBack?() }, for: .touchUpInside)
 
+        iconLabel.font = MossTheme.uiFont(size: 15)
+        iconLabel.setContentHuggingPriority(.required, for: .horizontal)
+        iconLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        iconLabel.isHidden = true
+
         titleLabel.font = MossTheme.uiFont(size: 16, weight: .semibold)
         titleLabel.textColor = MossTheme.ink
         titleLabel.textAlignment = .center
         titleLabel.lineBreakMode = .byTruncatingTail
+
+        titleRow.axis = .horizontal
+        titleRow.spacing = 5
+        titleRow.alignment = .center
+        titleRow.addArrangedSubview(iconLabel)
+        titleRow.addArrangedSubview(titleLabel)
 
         subtitleLabel.font = MossTheme.uiFont(size: 11.5, weight: .regular)
         subtitleLabel.textColor = MossTheme.secondaryInk
@@ -66,7 +79,7 @@ public final class MossPageTopBar: UIView {
         titleStack.alignment = .center
         titleStack.alpha = 0
         titleStack.translatesAutoresizingMaskIntoConstraints = false
-        titleStack.addArrangedSubview(titleLabel)
+        titleStack.addArrangedSubview(titleRow)
         titleStack.addArrangedSubview(subtitleLabel)
 
         moreButton.accessibilityIdentifier = "moss.page.more"
@@ -118,7 +131,10 @@ public final class MossPageTopBar: UIView {
         edgeInteraction = interaction
     }
 
-    public func configure(title: String, subtitle: String?) {
+    public func configure(title: String, subtitle: String?, icon: String? = nil) {
+        let trimmedIcon = icon?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        iconLabel.text = trimmedIcon
+        iconLabel.isHidden = trimmedIcon.isEmpty
         titleLabel.text = title
         subtitleLabel.text = subtitle
         subtitleLabel.isHidden = (subtitle == nil || subtitle?.isEmpty == true)
