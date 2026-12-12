@@ -364,15 +364,19 @@ public final class MossTimelineViewRenderer: UIView {
 
             let bar = UIButton(type: .custom)
             bar.frame = CGRect(x: barX, y: barY, width: barW, height: rowHeight - 16)
-            bar.backgroundColor = MossTheme.optionBackground(item.color)
-            bar.layer.cornerRadius = 7
-            bar.layer.borderWidth = 1
-            bar.layer.borderColor = MossTheme.optionDot(item.color).withAlphaComponent(0.55).cgColor
-            bar.setTitle("  \(item.title)", for: .normal)
-            bar.setTitleColor(MossTheme.optionInk(item.color), for: .normal)
-            bar.titleLabel?.font = MossTheme.uiFont(size: 12, weight: .semibold)
+            var barCfg = UIButton.Configuration.filled()
+            barCfg.baseBackgroundColor = MossTheme.optionBackground(item.color)
+            barCfg.baseForegroundColor = MossTheme.optionInk(item.color)
+            barCfg.cornerStyle = .fixed
+            barCfg.background.cornerRadius = 7
+            barCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 7, bottom: 6, trailing: 7)
+            barCfg.titleLineBreakMode = .byTruncatingTail
+            var barAttr = AttributedString(item.title)
+            barAttr.font = MossTheme.uiFont(size: 12, weight: .semibold)
+            barCfg.attributedTitle = barAttr
+            bar.configuration = barCfg
             bar.contentHorizontalAlignment = .leading
-            bar.titleLabel?.lineBreakMode = .byTruncatingTail
+            bar.clipsToBounds = true
             bar.addAction(UIAction { [weak self] _ in
                 MossHaptics.tap()
                 self?.actions.onOpenRecord(item.recordId)
