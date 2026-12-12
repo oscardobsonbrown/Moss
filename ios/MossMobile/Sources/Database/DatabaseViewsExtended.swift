@@ -191,7 +191,10 @@ public final class MossCalendarViewRenderer: UIView {
             var cfg = UIButton.Configuration.filled()
             cfg.baseBackgroundColor = MossTheme.card
             cfg.baseForegroundColor = MossTheme.ink
-            cfg.cornerStyle = .medium
+            cfg.cornerStyle = .fixed
+            cfg.background.cornerRadius = 10
+            cfg.background.strokeColor = MossTheme.hairline
+            cfg.background.strokeWidth = 1
             cfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12)
             var attr = AttributedString("\(ev.title)")
             attr.font = MossTheme.uiFont(size: 14.5, weight: .medium)
@@ -202,9 +205,6 @@ public final class MossCalendarViewRenderer: UIView {
             cfg.attributedSubtitle = sub
             rowBtn.configuration = cfg
             rowBtn.contentHorizontalAlignment = .leading
-            rowBtn.layer.borderWidth = 1
-            rowBtn.layer.borderColor = MossTheme.hairline.cgColor
-            rowBtn.layer.cornerRadius = 10
             rowBtn.addAction(UIAction { [weak self] _ in
                 MossHaptics.tap()
                 self?.actions.onOpenRecord(ev.recordId)
@@ -497,6 +497,7 @@ public final class MossChartCanvasView: UIView {
         layer.cornerCurve = .continuous
         layer.borderWidth = 1
         layer.borderColor = MossTheme.hairline.cgColor
+        clipsToBounds = true
     }
 
     @available(*, unavailable)
@@ -793,7 +794,10 @@ public final class MossMapViewRenderer: UIView, MKMapViewDelegate {
             var cfg = UIButton.Configuration.filled()
             cfg.baseBackgroundColor = MossTheme.card
             cfg.baseForegroundColor = MossTheme.ink
-            cfg.cornerStyle = .large
+            cfg.cornerStyle = .fixed
+            cfg.background.cornerRadius = 12
+            cfg.background.strokeColor = MossTheme.hairline
+            cfg.background.strokeWidth = 1
             cfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12)
             var attr = AttributedString(pin.title)
             attr.font = MossTheme.uiFont(size: 13.5, weight: .semibold)
@@ -804,9 +808,6 @@ public final class MossMapViewRenderer: UIView, MKMapViewDelegate {
             cfg.attributedSubtitle = sub
             card.configuration = cfg
             card.contentHorizontalAlignment = .leading
-            card.layer.borderWidth = 1
-            card.layer.borderColor = MossTheme.hairline.cgColor
-            card.layer.cornerRadius = 12
             card.widthAnchor.constraint(equalToConstant: 224).isActive = true
             card.addAction(UIAction { [weak self] _ in
                 MossHaptics.tap()
@@ -909,16 +910,16 @@ public final class MossDashboardViewRenderer: UIView {
             var cfg = UIButton.Configuration.filled()
             cfg.baseBackgroundColor = MossTheme.card
             cfg.baseForegroundColor = MossTheme.ink
-            cfg.cornerStyle = .medium
+            cfg.cornerStyle = .fixed
+            cfg.background.cornerRadius = 10
+            cfg.background.strokeColor = MossTheme.hairline
+            cfg.background.strokeWidth = 1
             cfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12)
             var attr = AttributedString(rec.displayTitle)
             attr.font = MossTheme.uiFont(size: 14.5, weight: .medium)
             cfg.attributedTitle = attr
             btn.configuration = cfg
             btn.contentHorizontalAlignment = .leading
-            btn.layer.borderWidth = 1
-            btn.layer.borderColor = MossTheme.hairline.cgColor
-            btn.layer.cornerRadius = 10
             btn.addAction(UIAction { [weak self] _ in
                 MossHaptics.tap()
                 self?.actions.onOpenRecord(rec.id)

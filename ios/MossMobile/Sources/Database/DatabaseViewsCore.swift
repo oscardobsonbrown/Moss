@@ -532,15 +532,15 @@ private final class GalleryCardCell: UICollectionViewCell {
                 var cfg = UIButton.Configuration.filled()
                 cfg.baseBackgroundColor = MossTheme.elevated
                 cfg.baseForegroundColor = MossTheme.ink
-                cfg.cornerStyle = .medium
+                cfg.cornerStyle = .fixed
+                cfg.background.cornerRadius = 8
+                cfg.background.strokeColor = MossTheme.hairline
+                cfg.background.strokeWidth = 1
                 cfg.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 11, bottom: 5, trailing: 11)
                 var attr = AttributedString(cell.display.isEmpty ? cell.propertyName : cell.display)
                 attr.font = MossTheme.uiFont(size: 13, weight: .medium)
                 cfg.attributedTitle = attr
                 let btn = UIButton(configuration: cfg)
-                btn.layer.borderWidth = 1
-                btn.layer.borderColor = MossTheme.hairline.cgColor
-                btn.layer.cornerRadius = 8
                 btn.addAction(UIAction { _ in onButtonTap(pid) }, for: .touchUpInside)
                 propsStack.addArrangedSubview(btn)
             } else if !cell.display.isEmpty {

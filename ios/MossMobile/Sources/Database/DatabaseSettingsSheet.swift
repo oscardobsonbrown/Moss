@@ -604,15 +604,15 @@ private final class LayoutSettingsVC: UIViewController {
         cfg.image = MossIcons.phosphor(MossIcons.iconName(for: kind), size: 20)
         cfg.imagePlacement = .top
         cfg.imagePadding = 6
-        cfg.cornerStyle = .medium
+        cfg.cornerStyle = .fixed
+        cfg.background.cornerRadius = 12
+        cfg.background.strokeColor = selected ? MossTheme.accent : MossTheme.hairline
+        cfg.background.strokeWidth = selected ? 1.5 : 1
         var attr = AttributedString(kind.label)
         attr.font = MossTheme.uiFont(size: 12.5, weight: .medium)
         cfg.attributedTitle = attr
         let btn = UIButton(configuration: cfg)
         btn.heightAnchor.constraint(equalToConstant: 68).isActive = true
-        btn.layer.cornerRadius = 12
-        btn.layer.borderWidth = selected ? 1.5 : 1
-        btn.layer.borderColor = selected ? MossTheme.accent.cgColor : MossTheme.hairline.cgColor
         btn.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             MossHaptics.tick()
@@ -626,15 +626,15 @@ private final class LayoutSettingsVC: UIViewController {
         var cfg = UIButton.Configuration.filled()
         cfg.baseBackgroundColor = selected ? MossTheme.accent.withAlphaComponent(0.18) : MossTheme.groupedRowBg
         cfg.baseForegroundColor = selected ? MossTheme.accent : MossTheme.ink
-        cfg.cornerStyle = .medium
+        cfg.cornerStyle = .fixed
+        cfg.background.cornerRadius = 12
+        cfg.background.strokeColor = selected ? MossTheme.accent : MossTheme.hairline
+        cfg.background.strokeWidth = selected ? 1.5 : 1
         var attr = AttributedString(title)
         attr.font = MossTheme.uiFont(size: 14, weight: .semibold)
         cfg.attributedTitle = attr
         let btn = UIButton(configuration: cfg)
         btn.heightAnchor.constraint(equalToConstant: 64).isActive = true
-        btn.layer.cornerRadius = 12
-        btn.layer.borderWidth = selected ? 1.5 : 1
-        btn.layer.borderColor = selected ? MossTheme.accent.cgColor : MossTheme.hairline.cgColor
         btn.addAction(UIAction { _ in
             MossHaptics.tick()
             onTap()
