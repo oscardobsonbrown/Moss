@@ -32,15 +32,12 @@ fn sidebar_controls_and_history_work_at_narrow_and_wide_sizes() {
             );
             let collapse = rt.presented("sidebar-collapse").unwrap().0;
             let workspace = rt.presented("workspace-picker").unwrap().0;
-            let workspace_icon = rt.presented("sidebar-workspace-icon").unwrap().0;
             assert!(
                 collapse[1] > search[1]
-                    && collapse[1] + collapse[3] <= workspace[1]
-                    && (collapse[0] + collapse[2] / 2.
-                        - (workspace_icon[0] + workspace_icon[2] / 2.))
-                        .abs()
+                    && collapse[0] >= workspace[0] + workspace[2]
+                    && (collapse[1] + collapse[3] / 2. - (workspace[1] + workspace[3] / 2.)).abs()
                         < 1.,
-                "collapse button must sit above the workspace picker aligned with its icon: {collapse:?} {workspace:?} {workspace_icon:?}"
+                "collapse button must sit beside the workspace picker vertically centered: {collapse:?} {workspace:?}"
             );
             assert!(rt.find("settings-button").is_none());
             assert!(rt.find("trash-button").is_none());
@@ -48,9 +45,15 @@ fn sidebar_controls_and_history_work_at_narrow_and_wide_sizes() {
             assert!(rt.state.sidebar_collapsed());
             assert!(rt.find("sidebar").is_some());
             let expand = rt.presented("sidebar-expand").unwrap().0;
+            let collapsed_workspace = rt.presented("workspace-picker").unwrap().0;
+            let collapsed_icon = rt.presented("sidebar-workspace-icon").unwrap().0;
             assert!(
-                expand[1] > search[1],
-                "expand button must stay in the collapsed sidebar footer: {expand:?} {search:?}"
+                expand[1] > search[1]
+                    && expand[1] + expand[3] <= collapsed_workspace[1]
+                    && (expand[0] + expand[2] / 2. - (collapsed_icon[0] + collapsed_icon[2] / 2.))
+                        .abs()
+                        < 1.,
+                "expand button must stay above the workspace icon in the collapsed sidebar footer: {expand:?} {collapsed_workspace:?} {collapsed_icon:?}"
             );
             click(&mut rt, "sidebar-expand");
             assert!(rt.find("sidebar").is_some());
