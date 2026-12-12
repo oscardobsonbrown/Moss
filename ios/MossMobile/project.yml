@@ -1,6 +1,6 @@
 name: MossMobile
 options:
-  bundleIdPrefix: sh.moss
+  bundleIdPrefix: app.moss
   deploymentTarget:
     iOS: "26.0"
   xcodeVersion: "26.0"
@@ -14,6 +14,7 @@ settings:
     SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
     SWIFT_APPROACHABLE_CONCURRENCY: YES
     CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: M6Y3SK2FW8
     CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]: NO
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
@@ -53,7 +54,7 @@ targets:
         NSPhotoLibraryUsageDescription: "Moss attaches local photos to pages and database items."
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: sh.moss.mobile
+        PRODUCT_BUNDLE_IDENTIFIER: app.moss.mobile
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_INCLUDE_PATHS: "$(PROJECT_DIR)/Vendor/MossMobileFFI/include"
         HEADER_SEARCH_PATHS:
@@ -79,7 +80,7 @@ targets:
       - target: MossMobile
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: sh.moss.mobile.tests
+        PRODUCT_BUNDLE_IDENTIFIER: app.moss.mobile.tests
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_INCLUDE_PATHS: "$(PROJECT_DIR)/Vendor/MossMobileFFI/include"
         LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]:
@@ -99,7 +100,7 @@ targets:
       - target: MossMobile
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: sh.moss.mobile.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: app.moss.mobile.uitests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: MossMobile
         SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated

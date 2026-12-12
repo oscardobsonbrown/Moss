@@ -305,12 +305,15 @@
 				LastUpgradeCheck = 2600;
 				TargetAttributes = {
 					4CB3ACC974536410CE41E889 = {
+						DevelopmentTeam = M6Y3SK2FW8;
 						ProvisioningStyle = Automatic;
 					};
 					85B219A0E6039D4ACF2BB3B1 = {
+						DevelopmentTeam = M6Y3SK2FW8;
 						ProvisioningStyle = Automatic;
 					};
 					8F9A9F40FFE5C215843CFA7A = {
+						DevelopmentTeam = M6Y3SK2FW8;
 						ProvisioningStyle = Automatic;
 						TestTargetID = 85B219A0E6039D4ACF2BB3B1;
 					};
@@ -459,6 +462,7 @@
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = M6Y3SK2FW8;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
@@ -505,7 +509,7 @@
 					"-lc++",
 					"-lz",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = sh.moss.mobile.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = app.moss.mobile.tests;
 				SDKROOT = iphoneos;
 				SWIFT_INCLUDE_PATHS = "$(PROJECT_DIR)/Vendor/MossMobileFFI/include";
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -551,6 +555,7 @@
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = M6Y3SK2FW8;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
@@ -612,7 +617,7 @@
 					"-lc++",
 					"-lz",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = sh.moss.mobile;
+				PRODUCT_BUNDLE_IDENTIFIER = app.moss.mobile;
 				SDKROOT = iphoneos;
 				SWIFT_INCLUDE_PATHS = "$(PROJECT_DIR)/Vendor/MossMobileFFI/include";
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -629,7 +634,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = sh.moss.mobile.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = app.moss.mobile.uitests;
 				SDKROOT = iphoneos;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -665,7 +670,7 @@
 					"-lc++",
 					"-lz",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = sh.moss.mobile;
+				PRODUCT_BUNDLE_IDENTIFIER = app.moss.mobile;
 				SDKROOT = iphoneos;
 				SWIFT_INCLUDE_PATHS = "$(PROJECT_DIR)/Vendor/MossMobileFFI/include";
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -692,7 +697,7 @@
 					"-lc++",
 					"-lz",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = sh.moss.mobile.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = app.moss.mobile.tests;
 				SDKROOT = iphoneos;
 				SWIFT_INCLUDE_PATHS = "$(PROJECT_DIR)/Vendor/MossMobileFFI/include";
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -710,7 +715,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = sh.moss.mobile.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = app.moss.mobile.uitests;
 				SDKROOT = iphoneos;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
 				TARGETED_DEVICE_FAMILY = "1,2";

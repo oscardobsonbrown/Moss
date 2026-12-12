@@ -1,7 +1,7 @@
 import UIKit
 
 public extension Notification.Name {
-    static let mossDataDidChange = Notification.Name("sh.moss.mobile.dataDidChange")
+    static let mossDataDidChange = Notification.Name("app.moss.mobile.dataDidChange")
 }
 
 /// Hosts the custom-chrome UINavigationController with native interactive left-edge swipe-back
