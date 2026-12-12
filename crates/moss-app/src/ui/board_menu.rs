@@ -409,7 +409,7 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
         .focus_group()
         .focus_return(&anchor)
         .modal(true, close)
-        .transition(Transition::opacity())
+        .transition(super::motion::popover(Side::Bottom, Align::Start))
         .child(body)
         .children(
             s.database_views

@@ -77,6 +77,7 @@ impl State {
             pages: vec![],
             sidebar_tree: Default::default(),
             sidebar_reveal: Default::default(),
+            focus_mode: Default::default(),
             sidebar_keyboard_controls: false,
             sidebar_sections: Default::default(),
             sidebar_section_menu: None,

@@ -237,7 +237,7 @@ pub fn conflict_popup(s: &State, t: Theme) -> Option<El> {
             .label("Active recording conflict")
             .focus_group()
             .modal(true, |s: &mut State| s.recorder.conflict_open = false)
-            .transition(Transition::opacity())
+            .transition(super::motion::popover(Side::Bottom, Align::End))
             .child(
                 text(format!(
                     "Recorder is active on \"{owner_title}\". Only one note records at a time."
@@ -838,6 +838,7 @@ pub fn floating_pill(s: &State, t: Theme, sidebar_width: f32, right_inset: f32) 
         col()
             .key("recorder-hud-layer")
             .pin(Some(sidebar_width), None, Some(right_inset), Some(18.))
+            .transition(super::motion::toast())
             .center()
             .gap(8.)
             .children(error_banner)

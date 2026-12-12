@@ -9,11 +9,16 @@ pub fn side(s: &State, cx: &Cx<State>, t: Theme, width: f32, right_inset: f32) -
     if peek.mode != PeekMode::Side {
         return None;
     }
+    let top_inset = if s.focus_mode.enabled {
+        0.
+    } else {
+        super::CHROME_EDGE
+    };
     Some(
         super::side_sheet::sheet(
             "record-peek-side",
             width,
-            super::CHROME_EDGE,
+            top_inset,
             right_inset,
             Some("record-peek-divider"),
             "Record side peek",
@@ -43,6 +48,7 @@ pub fn center(s: &State, cx: &Cx<State>, t: Theme) -> Option<El> {
         el().key("record-peek-scrim")
             .pin(Some(0.), Some(0.), Some(0.), Some(0.))
             .fill(Color::BLACK.alpha(0.28))
+            .transition(super::motion::scrim())
             .center()
             .on_press(|s: &mut State| {
                 s.dismiss_cell_picker();
@@ -60,6 +66,7 @@ pub fn center(s: &State, cx: &Cx<State>, t: Theme) -> Option<El> {
                     .shadow(12., 40., Color::BLACK.alpha(0.18))
                     .role("dialog")
                     .label("Record page")
+                    .transition(super::motion::modal())
                     .modal(true, |s: &mut State| {
                         s.dismiss_cell_picker();
                         s.close_peek();

@@ -64,6 +64,7 @@ icons! {
     FILE => "file",
     FILE_TEXT => "file-text",
     FLAG => "flag",
+    FLOWER_LOTUS => "flower-lotus",
     FUNCTION => "function",
     FUNNEL_SIMPLE => "funnel-simple",
     GEAR_SIX => "gear-six",

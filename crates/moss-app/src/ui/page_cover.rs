@@ -715,7 +715,11 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
             }
         })
     };
-    Some(panel.anchored(&editor.anchor, Side::Bottom, Align::End, 6.))
+    Some(
+        panel
+            .transition(super::motion::popover(Side::Bottom, Align::End))
+            .anchored(&editor.anchor, Side::Bottom, Align::End, 6.),
+    )
 }
 
 #[cfg(test)]

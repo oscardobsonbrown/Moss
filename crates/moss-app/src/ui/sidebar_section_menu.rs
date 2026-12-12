@@ -362,7 +362,7 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
             .label(title)
             .focus_return(&current.anchor)
             .modal(true, |s: &mut State| s.sidebar_section_menu = None)
-            .transition(Transition::opacity())
+            .transition(super::motion::popover(Side::Right, Align::Start))
             .anchored_fit(&current.anchor, Side::Right, Align::Start, 4.)
             .child(t.label(title, t.muted).px(10.).py(4.))
             .child(body)

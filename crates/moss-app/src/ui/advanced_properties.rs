@@ -404,7 +404,7 @@ pub fn relation_picker(s: &State, t: Theme) -> Option<El> {
             .label("Related records")
             .focus_return(anchor.clone())
             .modal(true, |s: &mut State| s.dismiss_cell_picker())
-            .transition(Transition::opacity())
+            .transition(super::motion::popover(Side::Bottom, Align::Start))
             .child(input)
             .child(label("Selected", t.muted).px(8.))
             .child(selected)

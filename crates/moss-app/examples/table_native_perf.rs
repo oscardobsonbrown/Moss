@@ -44,6 +44,8 @@ mod editor_undo;
 mod emoji_catalog;
 #[path = "../src/filter_builder.rs"]
 mod filter_builder;
+#[path = "../src/focus_mode.rs"]
+mod focus_mode;
 #[path = "../src/fonts.rs"]
 mod fonts;
 #[path = "../src/graph_block.rs"]

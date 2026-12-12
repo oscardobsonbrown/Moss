@@ -81,7 +81,7 @@ pub fn page_row(
     t: Theme,
 ) -> El {
     let active = s.tab().is_some_and(|tab| tab.page.id == page.id);
-    let compact = s.sidebar_collapsed() && !s.sidebar_reveal.visible;
+    let compact = s.sidebar_compact();
     let build = || {
         let id = page.id.clone();
         let title = if page.title.is_empty() {
@@ -202,7 +202,7 @@ pub fn page_row(
                     .key(icon_key)
                     .size(20., 20.)
                     .offset(if compact { -8. } else { 0. }, 0.)
-                    .offset_motion(tok::motion::SNAP_EXIT)
+                    .offset_motion(super::motion::SIDEBAR)
                     .center()
                     .radius(4.)
                     .hover(if compact {
@@ -322,7 +322,7 @@ pub fn page_row(
                     .focus_selected(active)
                     .focusable(!compact)
                     .opacity(if compact { 0. } else { 1. })
-                    .opacity_motion(tok::motion::SNAP_EXIT)
+                    .opacity_motion(super::motion::SIDEBAR)
                     .child(
                         text(title)
                             .font(TextStyle::new(14., 400.).family(Family::Sans))
@@ -353,7 +353,7 @@ pub fn page_row(
                     .gap(0.)
                     .center_y()
                     .opacity(if compact { 0. } else { 1. })
-                    .opacity_motion(tok::motion::SNAP_EXIT)
+                    .opacity_motion(super::motion::SIDEBAR)
                     .child(track_row_press(
                         action(s, menu_key, "Page actions", &MORE, t)
                             .help("Remove, rename and more...")

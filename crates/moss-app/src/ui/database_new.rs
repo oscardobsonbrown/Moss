@@ -148,7 +148,7 @@ pub fn menu(s: &State, t: Theme) -> Option<El> {
             .focus_group()
             .focus_return("db-new-options")
             .modal(true, |s: &mut State| s.database_new_open = false)
-            .transition(Transition::opacity())
+            .transition(super::motion::popover(Side::Bottom, Align::End))
             .child(body.instant_changes())
             .anchored_fit("db-new-options", Side::Bottom, Align::End, 4.),
     )

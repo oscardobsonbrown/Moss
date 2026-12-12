@@ -31,7 +31,7 @@ pub fn overlay(s: &State, t: Theme) -> Option<El> {
                 .role("dialog")
                 .label("Database views")
                 .modal(true, |s: &mut State| s.modal = None)
-                .transition(Transition::opacity())
+                .transition(super::motion::popover(Side::Bottom, Align::End))
                 .child(views(s, t).instant_changes())
                 .children(s.error.as_ref().map(|err| label(err, t.text).wrap()))
                 .anchored_fit("db-views", Side::Bottom, Align::End, 4.),
@@ -59,6 +59,7 @@ pub fn overlay(s: &State, t: Theme) -> Option<El> {
         el().key("modal-scrim")
             .pin(Some(0.), Some(0.), Some(0.), Some(0.))
             .fill(Color::BLACK.alpha(0.18))
+            .transition(super::motion::scrim())
             .center()
             .child(
                 col()
@@ -74,7 +75,7 @@ pub fn overlay(s: &State, t: Theme) -> Option<El> {
                     .role("dialog")
                     .label(name)
                     .modal(true, |s: &mut State| s.modal = None)
-                    .transition(Transition::opacity())
+                    .transition(super::motion::modal())
                     .child(
                         row()
                             .w_full()

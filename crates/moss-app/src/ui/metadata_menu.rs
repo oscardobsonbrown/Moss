@@ -232,7 +232,7 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
             .focus_group()
             .focus_return(state.anchor.clone())
             .modal(true, |s: &mut State| s.metadata_menu = None)
-            .transition(Transition::opacity())
+            .transition(super::motion::popover(Side::Bottom, Align::Start))
             .child(body)
             .anchored_fit(state.anchor.clone(), Side::Bottom, Align::Start, 2.),
     )
