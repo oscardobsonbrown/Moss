@@ -19,9 +19,9 @@ public final class PageViewController: UIViewController {
 
     // Header subviews
     private let headerContainer = UIView()
-    private let coverView = UIView()
-    private let coverGradient = CAGradientLayer()
-    private var coverHeightConstraint: NSLayoutConstraint?
+    private let coverAnchorView = UIView()
+    private var coverAnchorHeightConstraint: NSLayoutConstraint?
+    private let coverView = CoverBannerView()
     private let iconButton = UIButton(type: .system)
     private var iconTopConstraint: NSLayoutConstraint?
     private var titleTopToIconConstraint: NSLayoutConstraint?
@@ -73,8 +73,8 @@ public final class PageViewController: UIViewController {
 
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        coverGradient.frame = coverView.bounds
         resizeTableHeaderIfNeeded()
+        updateCoverTopBleed()
     }
 
     private func setupTopBar() {
@@ -125,11 +125,18 @@ public final class PageViewController: UIViewController {
 
     private func setupHeader() {
         headerContainer.backgroundColor = .clear
+        headerContainer.clipsToBounds = false
 
-        coverView.translatesAutoresizingMaskIntoConstraints = false
+        coverAnchorView.translatesAutoresizingMaskIntoConstraints = false
+        coverAnchorView.backgroundColor = .clear
+        coverAnchorView.isUserInteractionEnabled = false
+        headerContainer.addSubview(coverAnchorView)
+
+        // Placed directly in tableView so negative-y top bleed is never clipped by tableHeaderView
+        // while still participating in tableView's scroll and topEdgeEffect progressive blur.
         coverView.clipsToBounds = true
-        coverView.layer.addSublayer(coverGradient)
-        headerContainer.addSubview(coverView)
+        coverView.isUserInteractionEnabled = false
+        tableView.insertSubview(coverView, at: 0)
 
         iconButton.translatesAutoresizingMaskIntoConstraints = false
         iconButton.titleLabel?.font = MossTheme.uiFont(size: 46)
@@ -153,22 +160,22 @@ public final class PageViewController: UIViewController {
         titlePlaceholder.isUserInteractionEnabled = false
         headerContainer.addSubview(titlePlaceholder)
 
-        let covH = coverView.heightAnchor.constraint(equalToConstant: 0)
-        coverHeightConstraint = covH
+        let covH = coverAnchorView.heightAnchor.constraint(equalToConstant: 0)
+        coverAnchorHeightConstraint = covH
 
-        let iconTop = iconButton.topAnchor.constraint(equalTo: coverView.bottomAnchor, constant: 10)
+        let iconTop = iconButton.topAnchor.constraint(equalTo: coverAnchorView.bottomAnchor, constant: 10)
         iconTopConstraint = iconTop
 
         let titleToIcon = titleTextView.topAnchor.constraint(equalTo: iconButton.bottomAnchor, constant: 6)
         titleTopToIconConstraint = titleToIcon
 
-        let titleToCover = titleTextView.topAnchor.constraint(equalTo: coverView.bottomAnchor, constant: 4)
+        let titleToCover = titleTextView.topAnchor.constraint(equalTo: coverAnchorView.bottomAnchor, constant: 4)
         titleTopToCoverConstraint = titleToCover
 
         NSLayoutConstraint.activate([
-            coverView.topAnchor.constraint(equalTo: headerContainer.topAnchor),
-            coverView.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor),
-            coverView.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor),
+            coverAnchorView.topAnchor.constraint(equalTo: headerContainer.topAnchor),
+            coverAnchorView.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor),
+            coverAnchorView.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor),
             covH,
 
             iconTop,
@@ -211,19 +218,38 @@ public final class PageViewController: UIViewController {
         }
 
         if let cover = page.cover {
-            coverHeightConstraint?.constant = 136
+            coverAnchorHeightConstraint?.constant = 136
+            coverView.isHidden = false
             let start = UIColor(hexString: cover.start ?? cover.color ?? "#334155") ?? UIColor(hex: 0x334155)
             let end = UIColor(hexString: cover.end ?? cover.color ?? "#0F172A") ?? UIColor(hex: 0x0F172A)
-            coverGradient.colors = [start.cgColor, end.cgColor]
-            coverGradient.startPoint = CGPoint(x: 0, y: 0)
-            coverGradient.endPoint = CGPoint(x: 1, y: 1)
+            coverView.setGradient(start: start, end: end)
         } else {
-            coverHeightConstraint?.constant = 0
+            coverAnchorHeightConstraint?.constant = 0
+            coverView.isHidden = true
         }
 
         topBar.configure(title: page.displayTitle, subtitle: payload.breadcrumb.last?.title ?? "Private")
         resizeTableHeaderIfNeeded()
+        updateCoverTopBleed()
         tableView.reloadData()
+    }
+
+    private func updateCoverTopBleed() {
+        guard page.cover != nil else { return }
+        let width = tableView.bounds.width
+        guard width > 0 else { return }
+        let topInset = max(tableView.adjustedContentInset.top, view.safeAreaInsets.top)
+        let coverBottomY: CGFloat = 136
+        let coverTopY = min(-topInset, tableView.contentOffset.y)
+        let targetFrame = CGRect(
+            x: 0,
+            y: coverTopY,
+            width: width,
+            height: max(0, coverBottomY - coverTopY)
+        )
+        if coverView.frame != targetFrame {
+            coverView.frame = targetFrame
+        }
     }
 
     private func resizeTableHeaderIfNeeded() {
@@ -644,6 +670,7 @@ extension PageViewController: UITableViewDataSource, UITableViewDelegate {
     }
 
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        updateCoverTopBleed()
         let y = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
         let threshold: CGFloat = if page.cover != nil {
             page.icon.isEmpty ? 150 : 196
@@ -714,5 +741,19 @@ extension PageViewController: PHPickerViewControllerDelegate {
                 self.tableView.reloadData()
             }
         }
+    }
+}
+
+private final class CoverBannerView: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+
+    private var gradientLayer: CAGradientLayer {
+        layer as! CAGradientLayer
+    }
+
+    func setGradient(start: UIColor, end: UIColor) {
+        gradientLayer.colors = [start.cgColor, end.cgColor]
+        gradientLayer.startPoint = CGPoint(x: 0, y: 0)
+        gradientLayer.endPoint = CGPoint(x: 1, y: 1)
     }
 }

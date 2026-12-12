@@ -10,168 +10,183 @@ final class MossMobileUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
-        pause(1.0)
+        pause(0.4)
 
-        // 1. Horizontal swipe Home <-> Meetings (morphing Liquid Glass top pill)
-        app.swipeLeft(velocity: .slow)
-        pause(0.9)
-        app.swipeRight(velocity: .slow)
-        pause(0.8)
+        // 1. Horizontal swipe Home <-> Meetings at natural thumb speed
+        app.swipeLeft(velocity: .fast)
+        pause(0.35)
+        app.swipeRight(velocity: .fast)
+        pause(0.35)
 
-        // 2. Expand Command Centre in Private tree & collapse
-        let privateExpand = app.cells.containing(.staticText, identifier: "Command Centre").allElementsBoundByIndex.last
-        if let row = privateExpand, row.exists {
-            let caret = row.buttons.firstMatch
-            if caret.exists {
-                caret.tap()
-                pause(0.9)
-                caret.tap()
-                pause(0.6)
-            }
-        }
-
-        // 3. Open Fieldform document page -> scroll to reveal sticky header -> Actions sheet -> Serif font -> Back
+        // 2. Open Fieldform document -> natural scroll under progressive blur header -> Actions sheet -> Back
         let fieldform = app.staticTexts["Fieldform"].firstMatch
         if fieldform.waitForExistence(timeout: 3) {
             fieldform.tap()
-            pause(0.9)
-            app.swipeUp(velocity: .slow)
-            pause(0.7)
-            app.swipeDown(velocity: .slow)
-            pause(0.6)
+            pause(0.4)
+            app.swipeUp(velocity: .default)
+            pause(0.35)
+            app.swipeDown(velocity: .default)
+            pause(0.3)
 
-            // Open Page Actions sheet
             let moreBtn = app.buttons["moss.page.more"]
             if moreBtn.exists {
                 moreBtn.tap()
-                pause(0.9)
+                pause(0.4)
                 let serif = app.staticTexts["Serif"]
                 if serif.exists {
                     serif.tap()
-                    pause(0.7)
+                    pause(0.3)
                 }
                 let def = app.staticTexts["Default"]
                 if def.exists {
                     def.tap()
-                    pause(0.5)
+                    pause(0.25)
                 }
-                // Pull down sheet to dismiss
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.48))
-                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92)))
-                pause(0.7)
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+                    .press(
+                        forDuration: 0.02,
+                        thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92)),
+                        withVelocity: .fast,
+                        thenHoldForDuration: 0
+                    )
+                pause(0.3)
             }
 
-            // Pop back to Home via Back button
             let back = app.buttons["Back"]
             if back.exists {
                 back.tap()
-                pause(0.8)
+                pause(0.35)
             }
         }
 
-        // 4. Open Wishlist Database (Gallery view) -> scroll cards
+        // 3. Expand Command Centre in Private tree if Wishlist is not already visible
+        if !app.staticTexts["Wishlist"].firstMatch.exists {
+            let cmdRow = app.cells.containing(.staticText, identifier: "Command Centre").allElementsBoundByIndex.last
+            if let row = cmdRow, row.exists {
+                let caret = row.buttons.firstMatch
+                if caret.exists {
+                    caret.tap()
+                    pause(0.4)
+                }
+            }
+        }
+
+        // 4. Open Wishlist Database -> scroll views -> View Settings -> Record Page -> Home jump
         let wishlist = app.staticTexts["Wishlist"].firstMatch
         if wishlist.waitForExistence(timeout: 3) {
             wishlist.tap()
-            pause(0.9)
-            app.swipeUp(velocity: .slow)
-            pause(0.7)
-            app.swipeDown(velocity: .slow)
-            pause(0.6)
+            pause(0.4)
 
-            // 5. Open View Settings -> Property visibility -> Layout -> back -> dismiss
-            let settingsBtn = app.buttons["moss.db.settings"]
-            if settingsBtn.exists {
-                settingsBtn.tap()
-                pause(0.9)
-                let propVis = app.staticTexts["Property visibility"]
-                if propVis.waitForExistence(timeout: 2) {
-                    propVis.tap()
-                    pause(0.9)
-                    app.buttons.firstMatch.tap()
-                    pause(0.6)
-                }
-                let layoutRow = app.staticTexts["Layout"]
-                if layoutRow.waitForExistence(timeout: 2) {
-                    layoutRow.tap()
-                    pause(1.0)
-                    app.buttons.firstMatch.tap()
-                    pause(0.5)
-                }
-                // Dismiss Settings sheet
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.14))
-                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92)))
-                pause(0.7)
-            }
-
-            // 6. Switch views via View Switcher: Details (Table) -> Board -> Timeline -> Spend Chart -> Overview (Dashboard)
-            for viewName in ["Details", "Board", "Timeline", "Spend Chart", "Overview"] {
+            for viewName in ["Details", "Gallery", "Board", "Timeline", "Spend Chart", "Overview"] {
                 let switcher = app.buttons["moss.db.viewSwitcher"]
                 if switcher.waitForExistence(timeout: 2) {
                     switcher.tap()
-                    pause(0.6)
+                    pause(0.25)
                     let target = app.staticTexts[viewName].firstMatch
                     if target.waitForExistence(timeout: 2) {
                         target.tap()
-                        pause(1.0)
+                        pause(0.4)
+                        if viewName == "Details" || viewName == "Gallery" {
+                            app.swipeUp(velocity: .default)
+                            pause(0.3)
+                            app.swipeDown(velocity: .default)
+                            pause(0.25)
+                        }
                     }
                 }
             }
 
-            // Switch back to Details (Table) and open Running Shoes record
+            let settingsBtn = app.buttons["moss.db.settings"]
+            if settingsBtn.exists {
+                settingsBtn.tap()
+                pause(0.35)
+                let propVis = app.staticTexts["Property visibility"]
+                if propVis.waitForExistence(timeout: 2) {
+                    propVis.tap()
+                    pause(0.35)
+                    app.buttons.firstMatch.tap()
+                    pause(0.25)
+                }
+                let layoutRow = app.staticTexts["Layout"]
+                if layoutRow.waitForExistence(timeout: 2) {
+                    layoutRow.tap()
+                    pause(0.35)
+                    app.buttons.firstMatch.tap()
+                    pause(0.25)
+                }
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.14))
+                    .press(
+                        forDuration: 0.02,
+                        thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92)),
+                        withVelocity: .fast,
+                        thenHoldForDuration: 0
+                    )
+                pause(0.3)
+            }
+
             let switcher = app.buttons["moss.db.viewSwitcher"]
             if switcher.exists {
                 switcher.tap()
-                pause(0.5)
+                pause(0.25)
                 let details = app.staticTexts["Details"].firstMatch
                 if details.waitForExistence(timeout: 2) {
                     details.tap()
-                    pause(0.8)
+                    pause(0.35)
                 }
             }
 
             let runningShoes = app.staticTexts["Running Shoes"].firstMatch
-            if runningShoes.exists {
+            if runningShoes.waitForExistence(timeout: 2) {
                 runningShoes.tap()
-                pause(1.0)
+                pause(0.4)
                 let moreProps = app.buttons.matching(NSPredicate(format: "label CONTAINS 'more properties'")).firstMatch
                 if moreProps.exists {
                     moreProps.tap()
-                    pause(0.8)
+                    pause(0.35)
                 }
-                // Tap bottom-left Home icon to jump straight back to Home!
                 let homeBtn = app.buttons["moss.bottom.home"]
                 if homeBtn.exists {
                     homeBtn.tap()
-                    pause(0.9)
+                    pause(0.35)
                 }
             }
         }
 
-        // 7. Tap bottom Search pill -> type "HYPRA" -> dismiss
+        // 5. Tap bottom Search pill -> type "HYPRA" -> dismiss
         let searchBtn = app.buttons["moss.bottom.search"]
         if searchBtn.waitForExistence(timeout: 2) {
             searchBtn.tap()
-            pause(0.7)
+            pause(0.35)
             let field = app.textFields.firstMatch
             if field.waitForExistence(timeout: 2) {
                 field.typeText("HYPRA")
-                pause(0.9)
+                pause(0.4)
             }
             let done = app.buttons["Done"]
             if done.exists {
                 done.tap()
-                pause(0.7)
+                pause(0.3)
             }
         }
 
-        // 8. Tap top-left Workspace Liquid Glass popover menu
+        // 6. Top-left Workspace popover -> Settings -> Back
         let wsBtn = app.buttons["moss.top.workspace"]
         if wsBtn.exists {
             wsBtn.tap()
-            pause(1.1)
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
-            pause(0.6)
+            pause(0.4)
+            let settingsItem = app.buttons["Settings"].firstMatch
+            if settingsItem.waitForExistence(timeout: 2) {
+                settingsItem.tap()
+                pause(0.45)
+                let back = app.buttons["Back"]
+                if back.exists {
+                    back.tap()
+                    pause(0.3)
+                }
+            } else {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+                pause(0.25)
+            }
         }
     }
 
