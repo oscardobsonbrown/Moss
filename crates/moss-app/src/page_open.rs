@@ -194,12 +194,21 @@ impl State {
                 });
             let page_links =
                 crate::page_blocks::load_links(&self.store, &self.workspace.id, &blocks)?;
+            let ancestors = if page.parent_id.is_some() {
+                self.store.page_ancestors(&self.workspace.id, &page.id)?
+            } else {
+                Vec::new()
+            };
             let mut tab = Tab {
                 choosing_type,
                 saved_blocks,
                 block_rects: crate::state::RectSlots::default(),
+                scroll: std::rc::Rc::new(std::cell::Cell::new(rune::ScrollPos::default())),
+                toolbar_backdrop: rune::Live::new(0.),
+                toolbar_over_cover: rune::Live::new(1.),
                 title: TextEdit::new(&page.title),
                 page,
+                ancestors,
                 blocks: blocks
                     .into_iter()
                     .map(|block| {
@@ -291,6 +300,29 @@ impl State {
                 self.defer_save_preferences();
             }
             Err(e) => self.error = Some(e.to_string()),
+        }
+    }
+
+    pub(crate) fn sync_page_breadcrumb(&mut self, page: &Page) {
+        for tab in &mut self.tabs {
+            for ancestor in &mut tab.ancestors {
+                if ancestor.id == page.id {
+                    ancestor.title = page.title.clone();
+                    ancestor.icon = page.icon.clone();
+                }
+            }
+        }
+    }
+
+    pub(crate) fn refresh_tab_ancestors(&mut self) {
+        for tab in &mut self.tabs {
+            tab.ancestors = if tab.page.parent_id.is_some() {
+                self.store
+                    .page_ancestors(&self.workspace.id, &tab.page.id)
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
         }
     }
 }

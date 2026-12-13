@@ -144,6 +144,7 @@ impl State {
             }
             self.update_child_page(&page);
         }
+        self.refresh_tab_ancestors();
         self.refresh_sidebar_tree();
         if let Some(parent) = parent {
             if !self

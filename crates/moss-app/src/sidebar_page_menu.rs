@@ -83,6 +83,7 @@ impl State {
                 cached.updated_at = page.updated_at.clone();
             }
         }
+        self.sync_page_breadcrumb(&page);
         self.sidebar_favorites.update_page(&page);
         self.sidebar_tree.update_page(&page);
         self.sidebar_sections.update_page(&page);
@@ -168,6 +169,7 @@ impl State {
                 if let Some(item) = self.pages.iter_mut().find(|p| p.id == id) {
                     *item = page.clone();
                 }
+                self.sync_page_breadcrumb(&page);
                 self.sidebar_tree.update_page(&page);
                 self.sidebar_favorites.update_page(&page);
                 self.sidebar_sections.update_page(&page);

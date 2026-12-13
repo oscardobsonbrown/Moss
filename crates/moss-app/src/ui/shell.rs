@@ -524,19 +524,213 @@ pub fn sidebar(s: &State, t: Theme, width: f32) -> El {
         )
         .child(footer)
 }
-pub fn page_toolbar(s: &State, t: Theme) -> El {
+fn toolbar_icon(
+    icon: &'static Icon,
+    size: f32,
+    base: Color,
+    cover: Option<(Color, &Live<f32>, &Live<f32>)>,
+) -> El {
+    let Some((over, over_live, base_live)) = cover else {
+        return rune::icon(icon, size).color(base);
+    };
+    el().size(size, size)
+        .child(
+            rune::icon(icon, size)
+                .color(over)
+                .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                .live_opacity(over_live),
+        )
+        .child(
+            rune::icon(icon, size)
+                .color(base)
+                .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                .live_opacity(base_live)
+                .inert()
+                .a11y_hidden(),
+        )
+}
+
+fn toolbar_title(title: &str, base: Color, cover: Option<(Color, &Live<f32>, &Live<f32>)>) -> El {
+    let Some((over, over_live, base_live)) = cover else {
+        return label(title, base).truncate().min_w(0.);
+    };
+    row()
+        .min_w(0.)
+        .child(
+            label(title, over)
+                .truncate()
+                .min_w(0.)
+                .live_opacity(over_live),
+        )
+        .child(
+            label(title, base)
+                .truncate()
+                .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                .live_opacity(base_live)
+                .inert()
+                .a11y_hidden(),
+        )
+}
+
+fn toolbar_separator(base: Color, cover: Option<(Color, &Live<f32>, &Live<f32>)>) -> El {
+    let Some((over, over_live, base_live)) = cover else {
+        return super::theme::sized_label("/", 13., base)
+            .px(2.)
+            .a11y_hidden();
+    };
+    row()
+        .px(2.)
+        .a11y_hidden()
+        .child(
+            super::theme::sized_label("/", 13., over)
+                .live_opacity(over_live)
+                .a11y_hidden(),
+        )
+        .child(
+            super::theme::sized_label("/", 13., base)
+                .pin(Some(2.), Some(0.), None, None)
+                .live_opacity(base_live)
+                .inert()
+                .a11y_hidden(),
+        )
+}
+
+fn breadcrumb_ancestor_button(
+    s: &State,
+    ancestor: &moss_core::BreadcrumbItem,
+    t: Theme,
+    button_hover: Color,
+    cover_colors: Option<super::page_cover::CoverToolbarColors>,
+    over_muted: Option<(Color, &Live<f32>, &Live<f32>)>,
+) -> El {
+    let title = if ancestor.title.is_empty() {
+        "Untitled"
+    } else {
+        ancestor.title.as_str()
+    };
+    let target_id = ancestor.id.clone();
+    row()
+        .key(format!("breadcrumb-ancestor-{}", ancestor.id))
+        .h(26.)
+        .px(5.)
+        .gap(5.)
+        .center_y()
+        .radius(5.)
+        .hover(button_hover)
+        .role("button")
+        .label(format!("Open {title}"))
+        .focusable(true)
+        .child(
+            el().size(18., 18.)
+                .center()
+                .child(if ancestor.icon.is_empty() {
+                    toolbar_icon(&super::icons::PAGE_BLANK, 15., t.muted, over_muted)
+                } else {
+                    super::custom_icon::render(
+                        s,
+                        &ancestor.icon,
+                        15.,
+                        cover_colors.map_or(t.muted, |c| c.muted),
+                        t,
+                    )
+                }),
+        )
+        .child(
+            toolbar_title(title, t.muted, over_muted)
+                .max_w(160.)
+                .min_w(0.),
+        )
+        .on_press_tx(move |s: &mut State, tx| {
+            s.open_page(&target_id, false);
+            tx.instant();
+        })
+}
+
+pub fn breadcrumb_overflow_popup(s: &State, t: Theme) -> Option<El> {
+    let tab = s.tab()?;
+    if tab.ancestors.len() < 3 {
+        return None;
+    }
+    let hidden = &tab.ancestors[1..tab.ancestors.len() - 1];
+    let items = hidden.iter().map(|ancestor| {
+        let title = if ancestor.title.is_empty() {
+            "Untitled"
+        } else {
+            ancestor.title.as_str()
+        };
+        let target_id = ancestor.id.clone();
+        let icon = if ancestor.icon.is_empty() {
+            rune::icon(&super::icons::PAGE_BLANK, 16.).color(t.muted)
+        } else {
+            super::custom_icon::render(s, &ancestor.icon, 16., t.text, t)
+        };
+        super::menu::row_item(
+            format!("breadcrumb-overflow-item-{}", ancestor.id),
+            title,
+            icon,
+            t,
+        )
+        .on_press_tx(move |s: &mut State, tx| {
+            s.open_page(&target_id, false);
+            tx.instant();
+        })
+    });
+    Some(
+        col()
+            .key("breadcrumb-overflow-menu")
+            .w(240.)
+            .max_h(320.)
+            .padding(6.)
+            .gap(2.)
+            .fill(t.menu)
+            .radius(8.)
+            .border(1., t.line)
+            .shadow(4., 16., Color::BLACK.alpha(0.16))
+            .role("menu")
+            .label("Hidden breadcrumb levels")
+            .focus_group()
+            .focus_return("breadcrumb-overflow")
+            .modal(true, |s: &mut State| s.modal = None)
+            .transition(super::motion::popover(Side::Bottom, Align::Start))
+            .child(
+                col()
+                    .w_full()
+                    .min_h(0.)
+                    .scroll(ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .gap(2.)
+                    .children(items),
+            )
+            .anchored_fit("breadcrumb-overflow", Side::Bottom, Align::Start, 4.),
+    )
+}
+
+pub(super) fn page_toolbar(
+    s: &State,
+    t: Theme,
+    cover_tone: Option<super::page_cover::CoverToolbarTone>,
+) -> El {
     let mut toolbar_hasher = std::collections::hash_map::DefaultHasher::new();
     t.dark.hash(&mut toolbar_hasher);
     t.bg.r.to_bits().hash(&mut toolbar_hasher);
     t.text_scale.to_bits().hash(&mut toolbar_hasher);
     t.scale.to_bits().hash(&mut toolbar_hasher);
     s.presence_open.hash(&mut toolbar_hasher);
+    s.active.hash(&mut toolbar_hasher);
+    (s.modal == Some(Modal::BreadcrumbOverflow)).hash(&mut toolbar_hasher);
+    cover_tone.hash(&mut toolbar_hasher);
     if let Some(tab) = s.tab() {
         true.hash(&mut toolbar_hasher);
         tab.page.id.hash(&mut toolbar_hasher);
         tab.page.icon.hash(&mut toolbar_hasher);
         super::custom_icon::memo_state(s, &tab.page.icon).hash(&mut toolbar_hasher);
         tab.title.text.hash(&mut toolbar_hasher);
+        tab.ancestors.len().hash(&mut toolbar_hasher);
+        for ancestor in &tab.ancestors {
+            ancestor.hash(&mut toolbar_hasher);
+            super::custom_icon::memo_state(s, &ancestor.icon).hash(&mut toolbar_hasher);
+        }
         s.agent_presence.get(&tab.page.id).hash(&mut toolbar_hasher);
         s.recorder
             .is_recording_on(&tab.page.id)
@@ -549,17 +743,103 @@ pub fn page_toolbar(s: &State, t: Theme) -> El {
     }
     let toolbar_version = toolbar_hasher.finish();
     rune::memo("page-toolbar", toolbar_version, || {
-        row()
+        let cover_colors = cover_tone.map(super::page_cover::cover_toolbar_colors);
+        let button_hover = cover_colors.map_or(t.hover, |c| c.hover);
+        let overflow_open = s.modal == Some(Modal::BreadcrumbOverflow);
+        let mut bar = row()
             .key("page-toolbar")
             .h(super::PAGE_TOOLBAR_HEIGHT)
             .w_full()
             .px(16.)
             .center_y()
-            .gap(6.)
-            .children(s.tab().map(|tab| {
-                let id = tab.page.id.clone();
-                let anchor = format!("page-toolbar-icon-{id}");
-                let key = anchor.clone();
+            .gap(6.);
+        if let (Some(tab), Some(_)) = (s.tab(), cover_colors) {
+            bar = bar.pin(Some(0.), Some(0.), Some(0.), None).child(
+                el().key("page-toolbar-backdrop")
+                    .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                    .fill(t.bg)
+                    .live_opacity(&tab.toolbar_backdrop)
+                    .on_press_tx(|_: &mut State, tx| tx.instant())
+                    .a11y_hidden(),
+            );
+        }
+        bar.children(s.tab().map(|tab| {
+            let id = tab.page.id.clone();
+            let anchor = format!("page-toolbar-icon-{id}");
+            let key = anchor.clone();
+            let over_muted =
+                cover_colors.map(|c| (c.muted, &tab.toolbar_over_cover, &tab.toolbar_backdrop));
+            let over_sep = cover_colors.map(|c| {
+                (
+                    c.muted.alpha(c.muted.a * 0.65),
+                    &tab.toolbar_over_cover,
+                    &tab.toolbar_backdrop,
+                )
+            });
+            let over_text =
+                cover_colors.map(|c| (c.text, &tab.toolbar_over_cover, &tab.toolbar_backdrop));
+            let mut crumbs = row().gap(2.).center_y().min_w(0.);
+            if tab.ancestors.len() >= 3 {
+                crumbs = crumbs
+                    .child(breadcrumb_ancestor_button(
+                        s,
+                        &tab.ancestors[0],
+                        t,
+                        button_hover,
+                        cover_colors,
+                        over_muted,
+                    ))
+                    .child(toolbar_separator(t.faint, over_sep))
+                    .child(
+                        row()
+                            .key("breadcrumb-overflow")
+                            .size(26., 26.)
+                            .center()
+                            .radius(5.)
+                            .hover(button_hover)
+                            .role("button")
+                            .label("Show hidden breadcrumb levels")
+                            .expanded(overflow_open)
+                            .focusable(true)
+                            .child(toolbar_icon(
+                                &super::phosphor::DOTS_THREE,
+                                16.,
+                                t.muted,
+                                over_muted,
+                            ))
+                            .on_press(|s: &mut State| {
+                                s.modal = if s.modal == Some(Modal::BreadcrumbOverflow) {
+                                    None
+                                } else {
+                                    Some(Modal::BreadcrumbOverflow)
+                                };
+                            }),
+                    )
+                    .child(toolbar_separator(t.faint, over_sep))
+                    .child(breadcrumb_ancestor_button(
+                        s,
+                        tab.ancestors.last().unwrap(),
+                        t,
+                        button_hover,
+                        cover_colors,
+                        over_muted,
+                    ))
+                    .child(toolbar_separator(t.faint, over_sep));
+            } else {
+                for ancestor in &tab.ancestors {
+                    crumbs = crumbs
+                        .child(breadcrumb_ancestor_button(
+                            s,
+                            ancestor,
+                            t,
+                            button_hover,
+                            cover_colors,
+                            over_muted,
+                        ))
+                        .child(toolbar_separator(t.faint, over_sep));
+                }
+            }
+            crumbs.child(
                 row()
                     .gap(6.)
                     .center_y()
@@ -569,64 +849,99 @@ pub fn page_toolbar(s: &State, t: Theme) -> El {
                             .size(24., 26.)
                             .center()
                             .radius(4.)
-                            .hover(t.hover)
+                            .hover(button_hover)
                             .role("button")
                             .label("Change page icon")
                             .focusable(true)
                             .child(if tab.page.icon.is_empty() {
-                                rune::icon(&super::icons::PAGE_BLANK, 16.).color(t.muted)
+                                toolbar_icon(&super::icons::PAGE_BLANK, 16., t.muted, over_muted)
                             } else {
-                                super::custom_icon::render(s, &tab.page.icon, 16., t.text, t)
+                                super::custom_icon::render(
+                                    s,
+                                    &tab.page.icon,
+                                    16.,
+                                    cover_colors.map_or(t.text, |c| c.text),
+                                    t,
+                                )
                             })
                             .on_press(move |s: &mut State| s.open_page_icon_picker(&id, &anchor)),
                     )
-                    .child(
-                        label(
-                            if tab.title.text.is_empty() {
-                                "Untitled"
-                            } else {
-                                &tab.title.text
-                            },
-                            t.text,
-                        )
-                        .truncate()
-                        .min_w(0.),
-                    )
-            }))
-            .child(el().grow(1.))
-            .children(s.tab().and_then(|tab| presence(s, &tab.page.id, "", t)))
-            .children(
-                s.tab()
-                    .map(|tab| page_actions_button(s, Some(&tab.page.id), t)),
+                    .child(toolbar_title(
+                        if tab.title.text.is_empty() {
+                            "Untitled"
+                        } else {
+                            &tab.title.text
+                        },
+                        t.text,
+                        over_text,
+                    )),
             )
+        }))
+        .child(el().grow(1.))
+        .children(s.tab().and_then(|tab| presence(s, &tab.page.id, "", t)))
+        .children(s.tab().map(|tab| {
+            let cover = cover_colors.map(|c| {
+                (
+                    c.muted,
+                    c.hover,
+                    &tab.toolbar_over_cover,
+                    &tab.toolbar_backdrop,
+                )
+            });
+            page_actions_button(s, Some(&tab.page.id), cover, t)
+        }))
     })
 }
 
-fn page_actions_button(s: &State, page_id: Option<&str>, t: Theme) -> El {
+fn page_actions_button(
+    s: &State,
+    page_id: Option<&str>,
+    cover: Option<(Color, Color, &Live<f32>, &Live<f32>)>,
+    t: Theme,
+) -> El {
     let recording_here = page_id.is_some_and(|id| s.recorder.is_recording_on(id));
     let paused_here = page_id.is_some_and(|id| s.recorder.is_paused_on(id));
-    shell_icon(
-        "page-actions",
-        "Actions",
-        &super::phosphor::DOTS_THREE,
-        true,
-        t,
-    )
-    .children((recording_here || paused_here).then(|| {
-        el().size(6., 6.)
-            .radius(3.)
-            .fill(if paused_here {
-                rune::color::oklch(0.68, 0.14, 75.)
-            } else {
-                t.error
-            })
-            .pin(None, Some(4.), Some(4.), None)
-            .inert()
-    }))
-    .on_press(|s: &mut State| {
-        s.recorder.conflict_open = false;
-        s.modal = Some(Modal::PageActions);
-    })
+    let button = if let Some((muted, hover, over_live, base_live)) = cover {
+        row()
+            .key("page-actions")
+            .size(28., 28.)
+            .center()
+            .radius(5.)
+            .hover(hover)
+            .role("button")
+            .label("Actions")
+            .focusable(true)
+            .child(toolbar_icon(
+                &super::phosphor::DOTS_THREE,
+                18.,
+                t.muted,
+                Some((muted, over_live, base_live)),
+            ))
+    } else {
+        shell_icon(
+            "page-actions",
+            "Actions",
+            &super::phosphor::DOTS_THREE,
+            true,
+            t,
+        )
+    };
+    button
+        .children((recording_here || paused_here).then(|| {
+            el().size(6., 6.)
+                .radius(3.)
+                .fill(if paused_here {
+                    rune::color::oklch(0.68, 0.14, 75.)
+                } else {
+                    t.error
+                })
+                .pin(None, Some(4.), Some(4.), None)
+                .inert()
+        }))
+        .on_press(|s: &mut State| {
+            s.recorder.conflict_open = false;
+            s.modal = Some(Modal::PageActions);
+        })
 }
 
 pub fn focus_tabs_chrome(s: &State, cx: &mut Cx<State>, t: Theme) -> Option<El> {
@@ -701,7 +1016,9 @@ pub fn focus_actions_chrome(s: &State, t: Theme) -> Option<El> {
             false
         })
         .children(s.tab().and_then(|tab| presence(s, &tab.page.id, "", t)))
-        .child(page_actions_button(s, s.tab().map(|tab| tab.page.id.as_str()), t).radius(14.));
+        .child(
+            page_actions_button(s, s.tab().map(|tab| tab.page.id.as_str()), None, t).radius(14.),
+        );
     Some(if s.focus_mode.actions_keyboard_open {
         controls.modal(true, |s: &mut State| s.dismiss_focus_reveal_by_key())
     } else {
@@ -746,6 +1063,26 @@ pub fn content(s: &State, cx: &Cx<State>, t: Theme, width: f32) -> El {
     } else {
         [10., 0., 0., 0.]
     };
+    let cover_tone = (!focus)
+        .then(|| {
+            s.tab()
+                .filter(|tab| !tab.choosing_type)
+                .and_then(|tab| super::page_cover::active_cover(s, &tab.page))
+                .map(|cover| super::page_cover::cover_toolbar_tone(cover, t))
+        })
+        .flatten();
+    if let (Some(tab), Some(_)) = (s.tab(), cover_tone) {
+        let progress = if tab.database.is_some() {
+            0.
+        } else {
+            super::page_cover::toolbar_scroll_progress(
+                tab.scroll.get().offset[1],
+                super::page_cover::banner_height_for(s, "document"),
+            )
+        };
+        tab.toolbar_backdrop.set(progress);
+        tab.toolbar_over_cover.set(1. - progress);
+    }
     content
         .grow(1.)
         .min_w(0.)
@@ -753,8 +1090,9 @@ pub fn content(s: &State, cx: &Cx<State>, t: Theme, width: f32) -> El {
         .fill(t.bg)
         .corners(corners)
         .clip_corners(corners)
-        .children((!focus).then(|| page_toolbar(s, t)))
+        .children((!focus && cover_tone.is_none()).then(|| page_toolbar(s, t, None)))
         .child(body)
+        .children((!focus && cover_tone.is_some()).then(|| page_toolbar(s, t, cover_tone)))
         .children(super::recorder::transcript_sheet(s, t))
         .children(s.error.as_ref().map(|err| {
             row()

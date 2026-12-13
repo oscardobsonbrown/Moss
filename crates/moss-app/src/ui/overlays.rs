@@ -16,6 +16,9 @@ pub fn overlay(s: &State, t: Theme) -> Option<El> {
     if modal == Modal::Settings {
         return Some(super::settings::overlay(s, t));
     }
+    if modal == Modal::BreadcrumbOverflow {
+        return super::shell::breadcrumb_overflow_popup(s, t);
+    }
     if modal == Modal::Views {
         return Some(
             col()
@@ -43,7 +46,8 @@ pub fn overlay(s: &State, t: Theme) -> Option<El> {
         | Modal::Views
         | Modal::Workspace
         | Modal::CreateWorkspace
-        | Modal::Settings => unreachable!(),
+        | Modal::Settings
+        | Modal::BreadcrumbOverflow => unreachable!(),
         Modal::Search => (
             if s.search_new_tab {
                 "Open in new tab"
