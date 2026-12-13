@@ -695,7 +695,10 @@ pub fn view(s: &State, cx: &Cx<State>, t: Theme, available_width: f32) -> El {
         content = content.max_w(860.);
     }
     let viewport = format!("editor-selection-viewport-{}", tab.page.id);
-    let scroll = col()
+    let overlay_toolbar =
+        !s.focus_mode.enabled && super::page_cover::active_cover(s, &tab.page).is_some();
+    let cover_height = super::page_cover::banner_height_for(s, "document");
+    let mut scroll = col()
         .key(format!("document-scroll-{}", tab.page.id))
         .grow(1.)
         .min_h(0.)
@@ -704,6 +707,26 @@ pub fn view(s: &State, cx: &Cx<State>, t: Theme, available_width: f32) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
+        .on_scroll_offset({
+            let scroll = tab.scroll.clone();
+            let backdrop = tab.toolbar_backdrop.clone();
+            let over_cover = tab.toolbar_over_cover.clone();
+            move |position| {
+                scroll.set(position);
+                if overlay_toolbar {
+                    let progress = super::page_cover::toolbar_scroll_progress(
+                        position.offset[1],
+                        cover_height,
+                    );
+                    backdrop.set(progress);
+                    over_cover.set(1. - progress);
+                }
+            }
+        });
+    if overlay_toolbar {
+        scroll = scroll.scroll_margin(super::PAGE_TOOLBAR_HEIGHT);
+    }
+    let scroll = scroll
         .on_drag(move |s: &mut State, drag, tx| {
             s.select_editor_blocks(&selection_page, false, drag, tx);
         })

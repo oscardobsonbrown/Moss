@@ -725,6 +725,9 @@ fn collect_wanted_icon_assets(s: &State, wanted: &mut Vec<String>) {
         }
     }
     if let Some(tab) = s.tab() {
+        for ancestor in &tab.ancestors {
+            push_icon_asset(wanted, &ancestor.icon);
+        }
         if let Some(children) = &tab.child_pages {
             for child in &children.items {
                 push_icon_asset(wanted, &child.page.icon);

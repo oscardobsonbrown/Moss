@@ -29,10 +29,14 @@ pub struct EditableBlock {
 }
 pub struct Tab {
     pub page: Page,
+    pub ancestors: Vec<BreadcrumbItem>,
     pub title: TextEdit,
     pub blocks: Vec<EditableBlock>,
     pub(crate) saved_blocks: Vec<Block>,
     pub block_rects: RectSlots,
+    pub scroll: std::rc::Rc<std::cell::Cell<rune::ScrollPos>>,
+    pub toolbar_backdrop: rune::Live<f32>,
+    pub toolbar_over_cover: rune::Live<f32>,
     pub choosing_type: bool,
     pub child_pages: Option<PageChildren>,
     pub page_links: BTreeMap<String, Page>,
@@ -105,6 +109,7 @@ pub enum Modal {
     Workspace,
     CreateWorkspace,
     Views,
+    BreadcrumbOverflow,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Preferences {
@@ -811,6 +816,7 @@ impl State {
         self.sidebar_tree.update_page(&tab.page);
         let updated_page = (!tab.dirty_title).then(|| tab.page.clone());
         if let Some(page) = updated_page {
+            self.sync_page_breadcrumb(&page);
             self.sidebar_favorites.update_page(&page);
             self.sidebar_sections.update_page(&page);
             self.update_child_page(&page);

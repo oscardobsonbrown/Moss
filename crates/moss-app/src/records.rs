@@ -452,6 +452,13 @@ impl State {
                     tab.title.replace_text(&record.title);
                 }
             }
+            if let Some(page_id) = record.page_id.as_deref() {
+                for ancestor in &mut tab.ancestors {
+                    if ancestor.id == page_id {
+                        ancestor.title = record.title.clone();
+                    }
+                }
+            }
         }
         if let Some(peek) = &mut self.record_peek {
             if peek.record.id == record.id {
