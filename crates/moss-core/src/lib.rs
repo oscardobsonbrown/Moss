@@ -60,6 +60,7 @@ mod view_query;
 pub use archive::ArchiveError;
 pub use model::*;
 pub use navigation::{BreadcrumbItem, PageChild, PageChildren, PageCursor, PagePosition};
+pub use page_covers::{MAX_IMAGE_BYTES, ValidatedImage};
 pub use page_icons::{CUSTOM_ICON_PREFIX, custom_icon_asset, format_custom_icon};
 pub use record_icons::{RecordPageAppearance, blocks_have_content};
 pub use record_paging::{PageDirection, RecordCursor};

@@ -115,7 +115,7 @@ struct MovePage {
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 struct BlockInput {
-    /// Block type: "paragraph", "heading1", "heading2", "heading3", "bulleted_list", "numbered_list", "todo", "toggle", "quote", "callout", "code", "divider", "child_page", or "bookmark".
+    /// Block type: "paragraph", "heading1", "heading2", "heading3", "bulleted_list", "numbered_list", "todo", "toggle", "quote", "callout", "code", "divider", "child_page", "bookmark", or "image".
     kind: String,
     /// Plain text content for text/heading/list/todo/toggle/quote/callout/code blocks.
     text: Option<String>,
@@ -127,14 +127,34 @@ struct BlockInput {
     page_id: Option<String>,
     /// Target http:// or https:// URL for "bookmark" blocks.
     url: Option<String>,
+    /// Absolute local filesystem path to a PNG, JPEG, or WebP image file (up to 12 MiB) for "image" blocks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_path: Option<String>,
+    /// Optional caption text for "image" blocks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    caption: Option<String>,
 }
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct AppendBlocks {
     workspace_id: String,
     /// Target document or record page ID.
     page_id: String,
-    /// Ordered list of blocks to append or insert (1 to 200 blocks).
+    /// Ordered list of blocks to append or insert (1 to 200 blocks; up to 20 images / 64 MiB total).
     blocks: Vec<BlockInput>,
+    /// Optional block_id to insert immediately after. Omit or pass null to append at the end.
+    after_block_id: Option<String>,
+    /// Optional stored_blocks array from read_page for optimistic concurrency checks.
+    expected_blocks: Option<Value>,
+}
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct UploadImage {
+    workspace_id: String,
+    /// Target document or record page ID.
+    page_id: String,
+    /// Absolute local filesystem path to a PNG, JPEG, or WebP image file (up to 12 MiB).
+    file_path: String,
+    /// Optional caption text stored on the image block.
+    caption: Option<String>,
     /// Optional block_id to insert immediately after. Omit or pass null to append at the end.
     after_block_id: Option<String>,
     /// Optional stored_blocks array from read_page for optimistic concurrency checks.
@@ -598,7 +618,7 @@ impl Bridge {
         self.call(p.workspace_id, "read_page", args).await
     }
     #[tool(
-        description = "Append or insert blocks (paragraph, headings, lists, todo, toggle, quote, callout, code, divider, child_page, bookmark) on a document or record page. Active edits on the page are guarded."
+        description = "Append or insert blocks (paragraph, headings, lists, todo, toggle, quote, callout, code, divider, child_page, bookmark, image) on a document or record page. Image blocks ingest local PNG/JPEG/WebP files (up to 12 MiB) into Moss native asset storage. Active edits on the page are guarded."
     )]
     async fn append_blocks(&self, Parameters(p): Parameters<AppendBlocks>) -> CallToolResult {
         self.call(
@@ -607,6 +627,23 @@ impl Bridge {
             json!({
                 "page_id": p.page_id,
                 "blocks": p.blocks,
+                "after_block_id": p.after_block_id,
+                "expected_blocks": p.expected_blocks,
+            }),
+        )
+        .await
+    }
+    #[tool(
+        description = "Upload a local PNG, JPEG, or WebP image file (up to 12 MiB) into Moss native asset storage and insert it as an image block on a document or record page. Active edits on the page are guarded."
+    )]
+    async fn upload_image(&self, Parameters(p): Parameters<UploadImage>) -> CallToolResult {
+        self.call(
+            p.workspace_id,
+            "upload_image",
+            json!({
+                "page_id": p.page_id,
+                "file_path": p.file_path,
+                "caption": p.caption,
                 "after_block_id": p.after_block_id,
                 "expected_blocks": p.expected_blocks,
             }),
