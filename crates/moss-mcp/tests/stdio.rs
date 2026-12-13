@@ -606,3 +606,217 @@ fn starts_without_socket_and_connects_when_service_appears() {
     backend.join().unwrap();
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn stdio_exposes_and_routes_database_record_and_block_tools() {
+    let root = PathBuf::from("/tmp").join(format!("mcp-db-{}", uuid::Uuid::new_v4().simple()));
+    fs::create_dir_all(root.join("mcp")).unwrap();
+    fs::write(root.join("mcp/token"), "db-secret").unwrap();
+    let listener = UnixListener::bind(root.join("mcp/service.sock")).unwrap();
+
+    let backend = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut line = String::new();
+        while reader.read_line(&mut line).unwrap() > 0 {
+            let req: Request = serde_json::from_str(&line).unwrap();
+            assert_eq!(req.token, "db-secret");
+            assert_eq!(req.workspace_id, "ws-1");
+            let reply = Response::ok(json!({
+                "method": req.method,
+                "args": req.args,
+            }));
+            writeln!(stream, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+            line.clear();
+        }
+    });
+
+    let mut client = McpClient::spawn(&root);
+    let list = client.exchange(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
+    let tools = list["result"]["tools"].as_array().unwrap();
+    for name in [
+        "list_workspaces",
+        "create_page",
+        "create_database",
+        "add_property",
+        "add_property_option",
+        "create_record",
+        "move_page",
+        "append_blocks",
+        "rename_page",
+        "list_trash",
+        "trash_page",
+        "restore_page",
+        "find_pages",
+        "read_page",
+        "edit_block",
+        "edit_cell",
+        "list_comments",
+        "create_comment",
+        "reply_comment",
+        "resolve_comment",
+        "page_history",
+        "status",
+    ] {
+        assert!(
+            tools.iter().any(|t| t["name"] == name),
+            "missing tool {name}"
+        );
+    }
+
+    let cases = [
+        (
+            10,
+            "create_database",
+            json!({
+                "workspace_id": "ws-1",
+                "parent_id": "parent-1",
+                "title": "Weekly Meal Plans",
+                "properties": [
+                    {"name": "Date", "kind": "date"},
+                    {"name": "Recipes", "kind": "multi_select", "options": ["Pasta", "Salad"]}
+                ]
+            }),
+        ),
+        (
+            11,
+            "add_property",
+            json!({
+                "workspace_id": "ws-1",
+                "page_id": "db-1",
+                "name": "Calories",
+                "kind": "number"
+            }),
+        ),
+        (
+            12,
+            "add_property_option",
+            json!({
+                "workspace_id": "ws-1",
+                "page_id": "db-1",
+                "property_id": "prop-recipes",
+                "name": "Salmon Bowl",
+                "color": "blue"
+            }),
+        ),
+        (
+            13,
+            "create_record",
+            json!({
+                "workspace_id": "ws-1",
+                "page_id": "db-1",
+                "title": "Week 1",
+                "values": {
+                    "prop-date": "2026-12-14",
+                    "prop-recipes": ["Pasta", "Salmon Bowl"]
+                }
+            }),
+        ),
+        (
+            14,
+            "move_page",
+            json!({
+                "workspace_id": "ws-1",
+                "page_id": "db-1",
+                "expected_parent_id": "parent-1",
+                "parent_id": null
+            }),
+        ),
+        (
+            15,
+            "append_blocks",
+            json!({
+                "workspace_id": "ws-1",
+                "page_id": "rec-page-1",
+                "blocks": [
+                    {"kind": "heading2", "text": "Ingredients"},
+                    {"kind": "bulleted_list", "text": "Salmon"}
+                ]
+            }),
+        ),
+        (
+            16,
+            "read_page",
+            json!({
+                "workspace_id": "ws-1",
+                "page_id": "db-1",
+                "limit": 25,
+                "offset": 5
+            }),
+        ),
+    ];
+
+    for (id, name, arguments) in cases {
+        let resp = client.exchange(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}
+        }));
+        assert!(!is_tool_error(&resp), "{name} failed: {resp}");
+        let payload: Value = serde_json::from_str(tool_result_text(&resp)).unwrap();
+        assert_eq!(payload["method"], name);
+        if name == "read_page" {
+            assert_eq!(payload["args"]["limit"], 25);
+            assert_eq!(payload["args"]["offset"], 5);
+        }
+    }
+
+    client.close();
+    backend.join().unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn new_mutating_tools_are_not_replayed_after_mid_request_eof() {
+    let root = PathBuf::from("/tmp").join(format!("mcp-mut-eof-{}", uuid::Uuid::new_v4().simple()));
+    fs::create_dir_all(root.join("mcp")).unwrap();
+    fs::write(root.join("mcp/token"), "mut-secret").unwrap();
+    let listener = UnixListener::bind(root.join("mcp/service.sock")).unwrap();
+
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let attempts_server = attempts.clone();
+    let backend = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        writeln!(
+            stream,
+            "{}",
+            serde_json::to_string(&Response::ok(json!({"workspaces": []}))).unwrap()
+        )
+        .unwrap();
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let req: Request = serde_json::from_str(&line).unwrap();
+        assert_eq!(req.method, "create_record");
+        attempts_server.fetch_add(1, Ordering::SeqCst);
+    });
+
+    let mut client = McpClient::spawn(&root);
+    let ws = client.exchange(json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {"name": "list_workspaces", "arguments": {}}
+    }));
+    assert!(!is_tool_error(&ws), "{ws}");
+
+    let rec = client.exchange(json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": {
+            "name": "create_record",
+            "arguments": {"workspace_id": "ws-1", "page_id": "db-1", "title": "Once"}
+        }
+    }));
+    assert!(is_tool_error(&rec), "{rec}");
+    assert!(tool_result_text(&rec).contains("outcome is unknown"));
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+
+    client.close();
+    backend.join().unwrap();
+    fs::remove_dir_all(root).unwrap();
+}

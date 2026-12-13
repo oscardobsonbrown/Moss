@@ -6,9 +6,10 @@ use rmcp::{
     schemars, tool, tool_router,
     transport::stdio,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     io,
     path::{Path, PathBuf},
     sync::Arc,
@@ -29,6 +30,15 @@ struct Scope {
     page_id: String,
 }
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct ReadPage {
+    workspace_id: String,
+    page_id: String,
+    /// Optional max number of records to return when reading a database page (default 200, max 500).
+    limit: Option<u32>,
+    /// Optional record offset when reading a database page (default 0).
+    offset: Option<u64>,
+}
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct WorkspaceScope {
     workspace_id: String,
 }
@@ -37,6 +47,98 @@ struct CreatePage {
     workspace_id: String,
     parent_id: Option<String>,
     title: String,
+}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+struct PropertySpec {
+    /// Display name for the database property/column.
+    name: String,
+    /// Property type: "text", "number", "date", "select", "multi_select", "status", "checkbox", "url", "email", "phone", or "place".
+    kind: String,
+    /// Optional initial option/tag names for "select" or "multi_select" properties.
+    options: Option<Vec<String>>,
+}
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct CreateDatabase {
+    workspace_id: String,
+    /// Optional parent page ID. Omit or pass null to create at the workspace root.
+    parent_id: Option<String>,
+    /// Title of the new table database page.
+    title: String,
+    /// Optional display name for the required title column (defaults to "Name").
+    title_property_name: Option<String>,
+    /// Optional initial columns/properties to create alongside the title column.
+    properties: Option<Vec<PropertySpec>>,
+}
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct AddProperty {
+    workspace_id: String,
+    /// The database page ID (page with kind="database").
+    page_id: String,
+    /// Display name for the new property/column.
+    name: String,
+    /// Property type: "text", "number", "date", "select", "multi_select", "status", "checkbox", "url", "email", "phone", or "place".
+    kind: String,
+    /// Optional initial option/tag names for "select" or "multi_select" properties.
+    options: Option<Vec<String>>,
+}
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct AddPropertyOption {
+    workspace_id: String,
+    /// The database page ID (page with kind="database").
+    page_id: String,
+    /// Target property ID (must be a select, multi_select, or status property).
+    property_id: String,
+    /// Option or tag label to add.
+    name: String,
+    /// Optional tag color: "default", "gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", or "red".
+    color: Option<String>,
+}
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct CreateRecord {
+    workspace_id: String,
+    /// The database page ID (page with kind="database").
+    page_id: String,
+    /// Record title (stored in the database's title column).
+    title: String,
+    /// Optional initial cell values keyed by property_id (e.g. ISO date string "YYYY-MM-DD", array of strings for multi_select, string for select/text, number, or bool).
+    values: Option<BTreeMap<String, Value>>,
+}
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct MovePage {
+    workspace_id: String,
+    /// Page ID of the document or database to move. Record pages cannot be moved out of their database.
+    page_id: String,
+    /// Expected current parent_id (null if currently at workspace root) for optimistic concurrency.
+    expected_parent_id: Option<String>,
+    /// New parent page ID (must be a live document or record page, or null for workspace root).
+    parent_id: Option<String>,
+}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+struct BlockInput {
+    /// Block type: "paragraph", "heading1", "heading2", "heading3", "bulleted_list", "numbered_list", "todo", "toggle", "quote", "callout", "code", "divider", "child_page", or "bookmark".
+    kind: String,
+    /// Plain text content for text/heading/list/todo/toggle/quote/callout/code blocks.
+    text: Option<String>,
+    /// Checked state for "todo" blocks (defaults to false).
+    checked: Option<bool>,
+    /// Indentation level for indentable text and list blocks (0-6, defaults to 0).
+    depth: Option<u32>,
+    /// Target page_id for "child_page" blocks (links to a live document, database, or record page in the same workspace).
+    page_id: Option<String>,
+    /// Target http:// or https:// URL for "bookmark" blocks.
+    url: Option<String>,
+}
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct AppendBlocks {
+    workspace_id: String,
+    /// Target document or record page ID.
+    page_id: String,
+    /// Ordered list of blocks to append or insert (1 to 200 blocks).
+    blocks: Vec<BlockInput>,
+    /// Optional block_id to insert immediately after. Omit or pass null to append at the end.
+    after_block_id: Option<String>,
+    /// Optional stored_blocks array from read_page for optimistic concurrency checks.
+    expected_blocks: Option<Value>,
 }
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct RenamePage {
@@ -356,6 +458,87 @@ impl Bridge {
         .await
     }
     #[tool(
+        description = "Create a Moss table database under a live parent page or workspace root, optionally with initial properties/columns (e.g. date, select, multi_select tags, text, number)."
+    )]
+    async fn create_database(&self, Parameters(p): Parameters<CreateDatabase>) -> CallToolResult {
+        self.call(
+            p.workspace_id,
+            "create_database",
+            json!({
+                "parent_id": p.parent_id,
+                "title": p.title,
+                "title_property_name": p.title_property_name,
+                "properties": p.properties,
+            }),
+        )
+        .await
+    }
+    #[tool(
+        description = "Add a property/column to a Moss database (text, number, date, select, multi_select, status, checkbox, url, email, phone, or place). Active property editors are guarded."
+    )]
+    async fn add_property(&self, Parameters(p): Parameters<AddProperty>) -> CallToolResult {
+        self.call(
+            p.workspace_id,
+            "add_property",
+            json!({
+                "page_id": p.page_id,
+                "name": p.name,
+                "kind": p.kind,
+                "options": p.options,
+            }),
+        )
+        .await
+    }
+    #[tool(
+        description = "Add a selectable option/tag to a select, multi_select, or status property on a database. Idempotent if the option already exists."
+    )]
+    async fn add_property_option(
+        &self,
+        Parameters(p): Parameters<AddPropertyOption>,
+    ) -> CallToolResult {
+        self.call(
+            p.workspace_id,
+            "add_property_option",
+            json!({
+                "page_id": p.page_id,
+                "property_id": p.property_id,
+                "name": p.name,
+                "color": p.color,
+            }),
+        )
+        .await
+    }
+    #[tool(
+        description = "Create a record/row in a Moss database with a title and optional initial property values keyed by property_id. Ensures a linked record page so blocks can be appended to record.page_id."
+    )]
+    async fn create_record(&self, Parameters(p): Parameters<CreateRecord>) -> CallToolResult {
+        self.call(
+            p.workspace_id,
+            "create_record",
+            json!({
+                "page_id": p.page_id,
+                "title": p.title,
+                "values": p.values,
+            }),
+        )
+        .await
+    }
+    #[tool(
+        description = "Move a document or database to a new parent page (or workspace root if parent_id is null) when its current parent_id equals expected_parent_id. Record pages cannot be moved, and pages cannot be moved under a database; use create_record for database rows."
+    )]
+    async fn move_page(&self, Parameters(p): Parameters<MovePage>) -> CallToolResult {
+        self.call(
+            p.workspace_id,
+            "move_page",
+            json!({
+                "page_id": p.page_id,
+                "expected_parent_id": p.expected_parent_id,
+                "parent_id": p.parent_id,
+            }),
+        )
+        .await
+    }
+    #[tool(
         description = "Rename a document or database if its saved title equals expected_title. Active title edits are guarded."
     )]
     async fn rename_page(&self, Parameters(p): Parameters<RenamePage>) -> CallToolResult {
@@ -402,11 +585,33 @@ impl Bridge {
             .await
     }
     #[tool(
-        description = "Read a Moss page, visible content, stored blocks and editing status. Use stored_blocks as the expected value when editing."
+        description = "Read a Moss page, visible content, stored blocks and editing status. For database pages, also returns database schema (properties and options) and bounded records with cell values. For record pages, also returns the linked record and parent database schema. Use stored_blocks as the expected value when editing."
     )]
-    async fn read_page(&self, Parameters(p): Parameters<Scope>) -> CallToolResult {
-        self.call(p.workspace_id, "read_page", json!({"page_id":p.page_id}))
-            .await
+    async fn read_page(&self, Parameters(p): Parameters<ReadPage>) -> CallToolResult {
+        let mut args = json!({"page_id": p.page_id});
+        if let Some(limit) = p.limit {
+            args["limit"] = json!(limit);
+        }
+        if let Some(offset) = p.offset {
+            args["offset"] = json!(offset);
+        }
+        self.call(p.workspace_id, "read_page", args).await
+    }
+    #[tool(
+        description = "Append or insert blocks (paragraph, headings, lists, todo, toggle, quote, callout, code, divider, child_page, bookmark) on a document or record page. Active edits on the page are guarded."
+    )]
+    async fn append_blocks(&self, Parameters(p): Parameters<AppendBlocks>) -> CallToolResult {
+        self.call(
+            p.workspace_id,
+            "append_blocks",
+            json!({
+                "page_id": p.page_id,
+                "blocks": p.blocks,
+                "after_block_id": p.after_block_id,
+                "expected_blocks": p.expected_blocks,
+            }),
+        )
+        .await
     }
     #[tool(
         description = "Change a plain text block if its full stored block equals expected. A block being edited or a page with unsaved edits is guarded."
