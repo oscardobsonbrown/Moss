@@ -29,6 +29,7 @@ impl State {
         handles: Arc<Mutex<BTreeMap<String, rune::AppHandle<State>>>>,
         standby_handles: Arc<Mutex<Vec<rune::AppHandle<State>>>>,
         local_service: Arc<Mutex<Option<crate::local_service::LocalService>>>,
+        sync: Arc<Mutex<crate::sync::DesktopSync>>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         std::fs::create_dir_all(&path)?;
         let mut store = Store::open(path.join("workspace.sqlite3"))?;
@@ -60,6 +61,10 @@ impl State {
             table_window_jobs: Default::default(),
             live_quotes: Default::default(),
             local_service,
+            sync,
+            sync_last_local_changes: 0,
+            sync_push_due_at: None,
+            sync_seen_remote_gen: 0,
             agent_presence: Default::default(),
             presence_open: None,
             comments: Default::default(),

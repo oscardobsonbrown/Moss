@@ -58,6 +58,7 @@ mod sidebar_sections;
 mod sidebar_tree;
 mod simple_table;
 mod state;
+mod sync;
 mod table_columns;
 mod table_summaries;
 mod table_window;
@@ -319,6 +320,7 @@ fn poll(s: &mut State, time: f64, tx: &mut Tx) -> bool {
     let updater = s.updates.poll(tx, s.modal == Some(state::Modal::Settings));
     #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
     let updater = false;
+    let sync_changed = sync::poll(s, time, tx);
     let history = history::poll(s, time, tx);
     let recorder = recorder::poll(s, time, tx);
     let records = records::poll(s, time, tx);
@@ -334,6 +336,7 @@ fn poll(s: &mut State, time: f64, tx: &mut Tx) -> bool {
     let appearance = page_appearance::poll(s, time, tx);
     let quotes = live_quotes::poll(s, time);
     updater
+        || sync_changed
         || history
         || recorder
         || records
@@ -364,6 +367,9 @@ fn spec() -> AppSpec<State> {
             s.page_cover.set_waker(wake.clone());
             s.live_quotes.set_waker(wake.clone());
             s.recorder.set_waker(wake.clone());
+            if let Ok(mut guard) = s.sync.lock() {
+                guard.register_waker(wake.clone());
+            }
             s.archive_transfer.set_waker(wake);
         }),
         fonts: fonts::all(),
@@ -425,6 +431,10 @@ fn main() {
     let standby_handles = first.standby_handles.clone();
     let shared_preferences = first.shared_preferences.clone();
     let local_service = first.local_service.clone();
+    let sync = first.sync.clone();
+    if let Ok(mut guard) = sync.lock() {
+        guard.start_if_configured(&path, &first.store);
+    }
     let mcp_enabled = first.prefs.mcp_enabled;
     let mut app = App::new(spec())
         .init(move || first)
@@ -479,6 +489,7 @@ fn main() {
                 state.standby_handles = standby_handles.clone();
                 state.shared_preferences = shared_preferences.clone();
                 state.local_service = local_service.clone();
+                state.sync = sync.clone();
                 let id = workspace.id.clone();
                 let secondary = App::new(spec())
                     .init(move || state)
@@ -515,6 +526,7 @@ fn main() {
             handles.clone(),
             standby_handles.clone(),
             local_service.clone(),
+            sync.clone(),
         ) {
             Ok(mut state) => {
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

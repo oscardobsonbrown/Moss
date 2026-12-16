@@ -638,7 +638,7 @@ impl Store {
         collect_json(
             &mut self
                 .conn
-                .prepare("SELECT data FROM blocks WHERE page_id=?1 ORDER BY sort_order,id")?,
+                .prepare("SELECT data FROM blocks WHERE page_id=?1 ORDER BY rank,sort_order,id")?,
             [page_id],
         )
     }
@@ -722,8 +722,9 @@ impl Store {
         }
         if let Some(expected) = expected {
             let current: Vec<Block> = collect_json(
-                &mut tx
-                    .prepare("SELECT data FROM blocks WHERE page_id=?1 ORDER BY sort_order,id")?,
+                &mut tx.prepare(
+                    "SELECT data FROM blocks WHERE page_id=?1 ORDER BY rank,sort_order,id",
+                )?,
                 [page_id],
             )?;
             let mut base = expected.to_vec();
@@ -782,18 +783,91 @@ impl Store {
         }
         crate::history::record_block_changes(&tx, &page, &saved, actor.as_ref(), coalesce)?;
         crate::comments::update_block_anchors(&tx, page_id, &saved)?;
-        tx.execute("DELETE FROM blocks WHERE page_id=?1", [page_id])?;
+        // Load existing rows so unchanged blocks keep their fractional ranks and avoid redundant writes.
+        let mut existing_rows: std::collections::HashMap<String, (i64, String, String)> =
+            std::collections::HashMap::new();
+        {
+            let mut stmt =
+                tx.prepare("SELECT id, sort_order, rank, data FROM blocks WHERE page_id=?1")?;
+            let rows = stmt.query_map([page_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })?;
+            for row in rows {
+                let (id, sort_order, rank, data) = row?;
+                existing_rows.insert(id, (sort_order, rank, data));
+            }
+        }
+        // Compute order consistent with (sort_order, id) while preserving existing fractional ranks.
+        let mut order_indices: Vec<usize> = (0..saved.len()).collect();
+        order_indices.sort_by(|&a, &b| {
+            saved[a]
+                .sort_order
+                .cmp(&saved[b].sort_order)
+                .then_with(|| saved[a].id.cmp(&saved[b].id))
+        });
+        let ordered_ids: Vec<String> = order_indices
+            .iter()
+            .map(|&idx| saved[idx].id.clone())
+            .collect();
+        let existing_ranks: std::collections::HashMap<String, String> = existing_rows
+            .iter()
+            .map(|(id, (_, rank, _))| (id.clone(), rank.clone()))
+            .collect();
+        let assigned_ranks = crate::block_rank::assign_ranks(&existing_ranks, &ordered_ids);
+        let rank_by_id: std::collections::HashMap<&str, &str> = ordered_ids
+            .iter()
+            .zip(assigned_ranks.iter())
+            .map(|(id, rank)| (id.as_str(), rank.as_str()))
+            .collect();
+
+        let keep_ids: std::collections::HashSet<&str> =
+            saved.iter().map(|b| b.id.as_str()).collect();
+        for old_id in existing_rows.keys() {
+            if !keep_ids.contains(old_id.as_str()) {
+                tx.execute("DELETE FROM blocks WHERE id=?1", [old_id])?;
+            }
+        }
         for b in &saved {
-            tx.execute(
-                "INSERT INTO blocks(id,page_id,sort_order,data) VALUES(?1,?2,?3,?4)",
-                params![b.id, page_id, b.sort_order, encode(b)?],
-            )?;
-            search::index(
-                &tx,
-                &format!("block:{}", b.id),
-                &page,
-                &format!("{} {}", b.text, b.config),
-            )?;
+            let new_rank = rank_by_id[b.id.as_str()];
+            let encoded = encode(b)?;
+            match existing_rows.get(&b.id) {
+                Some((old_sort, old_rank, old_data))
+                    if *old_sort == b.sort_order
+                        && old_rank == new_rank
+                        && *old_data == encoded =>
+                {
+                    // Identical row: skip SQL write and FTS churn.
+                }
+                Some(_) => {
+                    tx.execute(
+                        "UPDATE blocks SET sort_order=?1, rank=?2, data=?3 WHERE id=?4",
+                        params![b.sort_order, new_rank, encoded, b.id],
+                    )?;
+                    search::index(
+                        &tx,
+                        &format!("block:{}", b.id),
+                        &page,
+                        &format!("{} {}", b.text, b.config),
+                    )?;
+                }
+                None => {
+                    tx.execute(
+                        "INSERT INTO blocks(id,page_id,sort_order,rank,data) VALUES(?1,?2,?3,?4,?5)",
+                        params![b.id, page_id, b.sort_order, new_rank, encoded],
+                    )?;
+                    search::index(
+                        &tx,
+                        &format!("block:{}", b.id),
+                        &page,
+                        &format!("{} {}", b.text, b.config),
+                    )?;
+                }
+            }
         }
         tx.commit()?;
         Ok(saved)

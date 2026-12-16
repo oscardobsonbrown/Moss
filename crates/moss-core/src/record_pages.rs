@@ -50,8 +50,9 @@ impl Store {
                 })
                 .optional()?;
             let current_blocks: Vec<Block> = {
-                let mut query =
-                    tx.prepare("SELECT data FROM blocks WHERE page_id=?1 ORDER BY sort_order,id")?;
+                let mut query = tx.prepare(
+                    "SELECT data FROM blocks WHERE page_id=?1 ORDER BY rank,sort_order,id",
+                )?;
                 let rows = query.query_map([&page.id], |row| row.get::<_, String>(0))?;
                 rows.map(|row| decode(row?)).collect::<Result<_>>()?
             };

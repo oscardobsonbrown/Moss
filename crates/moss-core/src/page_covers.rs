@@ -13,7 +13,7 @@ fn io_error(error: impl std::fmt::Display) -> rusqlite::Error {
 fn valid_color(value: &str) -> bool {
     value.len() == 7 && value.starts_with('#') && value[1..].bytes().all(|b| b.is_ascii_hexdigit())
 }
-pub(crate) fn valid_digest(value: &str) -> bool {
+pub fn valid_digest(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()

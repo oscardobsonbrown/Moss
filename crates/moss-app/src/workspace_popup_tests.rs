@@ -348,6 +348,7 @@ fn standby_window_bind_and_unbind_round_trip() {
         primary.handles.clone(),
         primary.standby_handles.clone(),
         primary.local_service.clone(),
+        primary.sync.clone(),
     )
     .unwrap();
     assert!(standby.standby);

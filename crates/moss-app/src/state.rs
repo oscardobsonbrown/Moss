@@ -153,6 +153,10 @@ pub struct State {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub updates: crate::updater::Window,
     pub local_service: std::sync::Arc<std::sync::Mutex<Option<crate::local_service::LocalService>>>,
+    pub sync: std::sync::Arc<std::sync::Mutex<crate::sync::DesktopSync>>,
+    pub(crate) sync_last_local_changes: u64,
+    pub(crate) sync_push_due_at: Option<f64>,
+    pub(crate) sync_seen_remote_gen: u64,
     pub agent_presence: std::collections::HashMap<String, Vec<(String, String)>>,
     pub presence_open: Option<String>,
     pub comments: crate::comments::CommentsState,
@@ -325,6 +329,10 @@ impl State {
             table_window_jobs: Default::default(),
             live_quotes: Default::default(),
             local_service: Default::default(),
+            sync: Default::default(),
+            sync_last_local_changes: 0,
+            sync_push_due_at: None,
+            sync_seen_remote_gen: 0,
             agent_presence: Default::default(),
             presence_open: None,
             comments: Default::default(),
@@ -428,6 +436,7 @@ impl State {
             s.navigation_history.push(tab.page.id.clone());
         }
         s.computed_change_count = s.store.local_change_count();
+        s.sync_last_local_changes = s.store.local_change_count();
         Ok(s)
     }
     pub fn tab(&self) -> Option<&Tab> {

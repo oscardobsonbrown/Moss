@@ -1,5 +1,6 @@
 mod advanced_properties;
 mod archive;
+pub mod block_rank;
 pub mod board;
 mod board_copy;
 mod board_settings;
@@ -53,9 +54,11 @@ mod seeds;
 pub mod simple_table;
 mod store;
 mod summaries;
+pub mod sync_support;
 mod view_config;
 mod view_management;
 mod view_query;
+mod workspace_prefs;
 
 pub use archive::ArchiveError;
 pub use model::*;

@@ -11,3 +11,7 @@
 
 # Python cache files.
 __pycache__/
+
+# Cloudflare Worker relay build/dependency output.
+/relay/node_modules/
+/relay/.wrangler/
