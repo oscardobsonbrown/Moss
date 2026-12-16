@@ -13,13 +13,18 @@ mod dashboard_view;
 mod database_properties;
 mod database_views;
 mod drafts;
+mod editor_clipboard;
 mod editor_commands;
 mod editor_drag;
+#[cfg(test)]
+mod editor_lists_paste_tests;
 mod editor_selection;
+mod editor_undo;
 mod emoji_catalog;
 #[cfg(test)]
 mod feature_perf_bench;
 mod filter_builder;
+mod focus_mode;
 mod fonts;
 mod graph_block;
 mod history;
@@ -39,6 +44,7 @@ mod page_personalization;
 mod place_property;
 mod property_controls;
 mod record_open;
+mod recorder;
 mod records;
 mod relation_titles;
 mod rich_text;
@@ -52,6 +58,7 @@ mod sidebar_sections;
 mod sidebar_tree;
 mod simple_table;
 mod state;
+mod sync;
 mod table_columns;
 mod table_summaries;
 mod table_window;
@@ -60,6 +67,7 @@ mod ui;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod updater;
 mod view_management;
+mod workspace_windows;
 use rune::*;
 use state::State;
 
@@ -68,6 +76,16 @@ fn init() -> State {
 }
 fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.editor_selection_key(event, tx) {
+        return true;
+    }
+    if event.key == Key::Escape && s.recorder.conflict_open {
+        s.recorder.conflict_open = false;
+        tx.instant();
+        return true;
+    }
+    if event.key == Key::Escape && s.recorder.sheet.open && s.modal.is_none() {
+        s.close_transcript_sheet();
+        tx.instant();
         return true;
     }
     if event.key == Key::Escape && s.editor_column_resize.is_some() {
@@ -161,6 +179,18 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if event.key == Key::Escape
+        && s.focus_mode.enabled
+        && s.focus_mode.has_reveal()
+        && s.modal.is_none()
+        && s.sidebar_page_menu.is_none()
+        && s.sidebar_section_menu.is_none()
+        && s.page_icon_picker.is_none()
+    {
+        s.dismiss_focus_reveal_by_key();
+        tx.instant();
+        return true;
+    }
+    if event.key == Key::Escape
         && s.sidebar_reveal.visible
         && s.modal.is_none()
         && s.sidebar_page_menu.is_none()
@@ -173,6 +203,23 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if let Key::Command(c) = event.key {
         match c {
+            'z' if tx.focused().is_none() && s.modal.is_none() && s.block_commands.is_none() => {
+                let peek = s.record_peek.is_some();
+                let is_doc = peek
+                    || s.tab()
+                        .is_some_and(|t| !t.choosing_type && t.database.is_none());
+                if is_doc {
+                    let handled = if event.mods.shift {
+                        s.editor_redo(peek, Some(tx))
+                    } else {
+                        s.editor_undo(peek, Some(tx))
+                    };
+                    if handled {
+                        tx.instant();
+                        return true;
+                    }
+                }
+            }
             'k' | 'p' => {
                 tx.instant();
                 s.open_search();
@@ -186,6 +233,16 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             'n' => {
                 tx.instant();
                 s.begin_page(None);
+                return true;
+            }
+            'f' if event.mods.shift => {
+                tx.instant();
+                s.toggle_focus_mode();
+                return true;
+            }
+            'r' if event.mods.shift => {
+                tx.instant();
+                s.trigger_page_record();
                 return true;
             }
             ',' => {
@@ -205,6 +262,10 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             }
             'q' => {
                 if s.flush_current() {
+                    if s.recorder.model_download.is_some() {
+                        s.cancel_whisper_download();
+                    }
+                    s.recorder_dismiss();
                     tx.quit();
                 }
                 return true;
@@ -234,10 +295,18 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.key == Key::Escape && s.modal.is_some() {
         tx.instant();
         if s.modal == Some(state::Modal::Settings) {
-            if s.settings.dropdown.is_some() {
+            if s.settings.delete_workspace_open {
+                s.close_delete_workspace_confirm();
+            } else if s.settings.dropdown.is_some() {
                 s.dismiss_settings_dropdown();
             } else {
                 s.close_settings();
+            }
+        } else if s.modal == Some(state::Modal::CreateWorkspace) {
+            if s.settings.create_workspace_icon_open {
+                s.toggle_create_workspace_icon_picker();
+            } else {
+                s.close_create_workspace();
             }
         } else {
             s.modal = None;
@@ -251,9 +320,12 @@ fn poll(s: &mut State, time: f64, tx: &mut Tx) -> bool {
     let updater = s.updates.poll(tx, s.modal == Some(state::Modal::Settings));
     #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
     let updater = false;
+    let sync_changed = sync::poll(s, time, tx);
     let history = history::poll(s, time, tx);
+    let recorder = recorder::poll(s, time, tx);
     let records = records::poll(s, time, tx);
     let sidebar = sidebar_reveal::poll(s, time, tx);
+    let focus = focus_mode::poll(s, time, tx);
     let sidebar_drag = sidebar_sections::poll(s, time, tx);
     let views = database_views::poll(s, time, tx);
     let graphs = graph_block::poll(s, time, tx);
@@ -264,9 +336,12 @@ fn poll(s: &mut State, time: f64, tx: &mut Tx) -> bool {
     let appearance = page_appearance::poll(s, time, tx);
     let quotes = live_quotes::poll(s, time);
     updater
+        || sync_changed
         || history
+        || recorder
         || records
         || sidebar
+        || focus
         || sidebar_drag
         || views
         || graphs
@@ -291,6 +366,10 @@ fn spec() -> AppSpec<State> {
             s.map_block.set_waker(wake.clone());
             s.page_cover.set_waker(wake.clone());
             s.live_quotes.set_waker(wake.clone());
+            s.recorder.set_waker(wake.clone());
+            if let Ok(mut guard) = s.sync.lock() {
+                guard.register_waker(wake.clone());
+            }
             s.archive_transfer.set_waker(wake);
         }),
         fonts: fonts::all(),
@@ -299,6 +378,13 @@ fn spec() -> AppSpec<State> {
     }
 }
 fn save_before_close(s: &mut State, _: &mut Tx) {
+    if s.standby {
+        return;
+    }
+    if s.recorder.model_download.is_some() {
+        s.cancel_whisper_download();
+    }
+    s.recorder_dismiss();
     if s.flush_current() {
         s.discard_all_drafts();
     }
@@ -324,6 +410,7 @@ fn main() {
     }
     rune::prewarm_gpu();
     let path = State::data_path();
+    moss_audio::cleanup_stale_wavs(path.join("attachments").join("recordings"));
     #[allow(unused_mut)]
     let mut first = match State::open(path.clone(), None) {
         Ok(s) => s,
@@ -341,8 +428,13 @@ fn main() {
     let workspaces = first.workspaces.clone();
     let first_id = first.workspace.id.clone();
     let handles = first.handles.clone();
+    let standby_handles = first.standby_handles.clone();
     let shared_preferences = first.shared_preferences.clone();
     let local_service = first.local_service.clone();
+    let sync = first.sync.clone();
+    if let Ok(mut guard) = sync.lock() {
+        guard.start_if_configured(&path, &first.store);
+    }
     let mcp_enabled = first.prefs.mcp_enabled;
     let mut app = App::new(spec())
         .init(move || first)
@@ -350,9 +442,30 @@ fn main() {
         .keep_running()
         .font_smoothing(FontSmoothing::Off)
         .on_focus(|s, focused, _| {
+            if s.standby {
+                if focused {
+                    let target = s
+                        .shared_preferences
+                        .lock()
+                        .ok()
+                        .map(|p| p.workspace.clone())
+                        .filter(|id| !id.is_empty())
+                        .or_else(|| {
+                            s.store
+                                .list_workspaces()
+                                .ok()
+                                .and_then(|list| list.into_iter().next().map(|w| w.id))
+                        });
+                    if let Some(id) = target {
+                        let _ = s.bind_workspace(&id);
+                    }
+                }
+                return;
+            }
             s.caret.set_window_focused(focused);
             if !focused {
                 s.close_sidebar_reveal();
+                s.close_focus_reveals();
             }
             if focused {
                 s.refresh_pages();
@@ -373,8 +486,10 @@ fn main() {
                     state.updates.client = Some(updater.client.clone());
                 }
                 state.handles = handles.clone();
+                state.standby_handles = standby_handles.clone();
                 state.shared_preferences = shared_preferences.clone();
                 state.local_service = local_service.clone();
+                state.sync = sync.clone();
                 let id = workspace.id.clone();
                 let secondary = App::new(spec())
                     .init(move || state)
@@ -383,9 +498,13 @@ fn main() {
                     .windowless()
                     .font_smoothing(FontSmoothing::Off)
                     .on_focus(|s, focused, _| {
+                        if s.standby {
+                            return;
+                        }
                         s.caret.set_window_focused(focused);
                         if !focused {
                             s.close_sidebar_reveal();
+                            s.close_focus_reveals();
                         }
                         if focused {
                             s.refresh_pages();
@@ -398,6 +517,49 @@ fn main() {
                 handles.lock().unwrap().insert(id, handle);
             }
             Err(e) => eprintln!("Could not prepare workspace {}: {e}", workspace.name),
+        }
+    }
+    for slot in 0..workspace_windows::STANDBY_WINDOW_SLOTS {
+        match State::open_standby(
+            path.clone(),
+            shared_preferences.clone(),
+            handles.clone(),
+            standby_handles.clone(),
+            local_service.clone(),
+            sync.clone(),
+        ) {
+            Ok(mut state) => {
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                if let Some(updater) = &updater {
+                    state.updates.client = Some(updater.client.clone());
+                }
+                let standby = App::new(spec())
+                    .init(move || state)
+                    .titlebar(Titlebar::new(ui::CHROME_EDGE))
+                    .keep_running()
+                    .windowless()
+                    .font_smoothing(FontSmoothing::Off)
+                    .on_focus(|s, focused, _| {
+                        if s.standby {
+                            return;
+                        }
+                        s.caret.set_window_focused(focused);
+                        if !focused {
+                            s.close_sidebar_reveal();
+                            s.close_focus_reveals();
+                        }
+                        if focused {
+                            s.refresh_pages();
+                            s.refresh_open_child_pages();
+                            s.save_preferences();
+                        }
+                    })
+                    .on_close(save_before_close);
+                let (handle, _) =
+                    app.window(WindowSpec::from_app(format!("standby-{slot}"), standby));
+                standby_handles.lock().unwrap().push(handle);
+            }
+            Err(e) => eprintln!("Could not prepare standby workspace window {slot}: {e}"),
         }
     }
     if mcp_enabled {

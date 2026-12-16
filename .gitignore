@@ -12,6 +12,10 @@
 # Python cache files.
 __pycache__/
 
+# Cloudflare Worker relay build/dependency output.
+/relay/node_modules/
+/relay/.wrangler/
+
 # iOS compiled static FFI libraries and Xcode user/archive outputs.
 /ios/MossMobile/Vendor/MossMobileFFI/lib/
 *.xcarchive

@@ -15,6 +15,7 @@ pub enum BlockCommandMode {
 pub struct BlockCommands {
     pub page_id: String,
     pub block_id: String,
+    pub target_ids: Vec<String>,
     pub anchor: String,
     pub mode: BlockCommandMode,
     pub selected: usize,
@@ -24,7 +25,7 @@ pub struct BlockCommands {
     pub link_results: Vec<moss_core::SearchHit>,
 }
 
-pub const COMMANDS: [(BlockKind, &str, &str); 17] = [
+pub const COMMANDS: [(BlockKind, &str, &str); 18] = [
     (BlockKind::Paragraph, "Text", "paragraph"),
     (BlockKind::Heading1, "Heading 1", "h1"),
     (BlockKind::Heading2, "Heading 2", "h2"),
@@ -45,6 +46,11 @@ pub const COMMANDS: [(BlockKind, &str, &str); 17] = [
     ),
     (BlockKind::Map, "Map", "location place pin geo"),
     (BlockKind::Image, "Image", "photo picture"),
+    (
+        BlockKind::Audio,
+        "Record",
+        "audio transcript meeting voice mic",
+    ),
     (
         BlockKind::Bookmark,
         "Link to page or website",
@@ -71,7 +77,7 @@ fn is_text_type(kind: BlockKind) -> bool {
 
 fn set_kind(block: &mut EditableBlock, kind: BlockKind) {
     block.block.checked &= block.block.kind == BlockKind::Todo && kind == BlockKind::Todo;
-    if !crate::ui::editor_layout::is_list_kind(kind) {
+    if !crate::ui::editor_layout::is_indentable_kind(kind) {
         block.block.depth = 0;
     }
     block.block.kind = kind;
@@ -200,6 +206,17 @@ impl State {
             return;
         }
         let page_id = page_id.to_owned();
+        let target_ids = if mode == BlockCommandMode::Change
+            && let Some(sel) = self.editor_selection.as_ref().filter(|sel| {
+                sel.page_id == page_id
+                    && sel.peek == peek
+                    && sel.ids.len() > 1
+                    && sel.ids.iter().any(|id| id == block_id)
+            }) {
+            sel.ids.clone()
+        } else {
+            vec![block_id.into()]
+        };
         if !peek {
             self.modal = None;
         }
@@ -208,6 +225,7 @@ impl State {
         self.block_commands = Some(BlockCommands {
             page_id,
             block_id: block_id.into(),
+            target_ids,
             anchor: anchor.into(),
             mode,
             selected: 0,
@@ -219,10 +237,12 @@ impl State {
     }
     pub fn block_command_matches(&self) -> Vec<(BlockKind, &'static str)> {
         let mut results = matches(&self.block_command_search.text);
-        if let Some(menu) = &self.block_commands
-            && menu.mode == BlockCommandMode::TextType
-        {
-            results.retain(|(kind, _)| is_text_type(*kind));
+        if let Some(menu) = &self.block_commands {
+            if menu.mode == BlockCommandMode::TextType {
+                results.retain(|(kind, _)| is_text_type(*kind));
+            } else if menu.mode == BlockCommandMode::Change {
+                results.retain(|(kind, _)| *kind != BlockKind::Audio);
+            }
         }
         results
     }
@@ -308,6 +328,39 @@ impl State {
                 return;
             }
         }
+        if kind == BlockKind::Audio {
+            let target = self.block_commands.as_ref().map(|menu| {
+                let page_id = menu.page_id.clone();
+                let title = if menu.peek {
+                    self.record_peek
+                        .as_ref()
+                        .filter(|p| p.page.id == page_id)
+                        .map(|p| p.title.text.clone())
+                } else {
+                    self.tabs
+                        .iter()
+                        .find(|t| t.page.id == page_id)
+                        .map(|t| t.title.text.clone())
+                }
+                .or_else(|| {
+                    self.store
+                        .get_page(&page_id)
+                        .ok()
+                        .flatten()
+                        .map(|p| p.title)
+                })
+                .unwrap_or_default();
+                (page_id, title)
+            });
+            self.block_commands = None;
+            self.block_command_search.focused = false;
+            if let Some((page_id, title)) = target {
+                self.trigger_record_for_page(page_id, title);
+            } else {
+                self.trigger_page_record();
+            }
+            return;
+        }
         if kind == BlockKind::Bookmark {
             if let Some(menu) = &mut self.block_commands {
                 menu.link_picker = true;
@@ -327,12 +380,45 @@ impl State {
         if menu.error.is_some() {
             return;
         }
-        let (page_id, block_id, mode, peek) = (
+        let (page_id, block_id, target_ids, mode, peek) = (
             menu.page_id.clone(),
             menu.block_id.clone(),
+            menu.target_ids.clone(),
             menu.mode,
             menu.peek,
         );
+        // Batch Turn Into for multi-block selections.
+        if mode == BlockCommandMode::Change
+            && target_ids.len() > 1
+            && crate::editor_commands::is_text_block(kind)
+        {
+            self.push_editor_undo(peek);
+            if let Some(blocks) = self.editor_blocks_mut_for_page(&page_id, peek) {
+                for b in blocks.iter_mut() {
+                    if target_ids.contains(&b.block.id)
+                        && crate::editor_commands::is_text_block(b.block.kind)
+                    {
+                        b.block.checked &=
+                            b.block.kind == BlockKind::Todo && kind == BlockKind::Todo;
+                        if !crate::ui::editor_layout::is_indentable_kind(kind) {
+                            b.block.depth = 0;
+                        }
+                        b.block.kind = kind;
+                    }
+                }
+            }
+            self.save_editor_blocks(peek);
+            if self.editor_blocks_dirty(peek) {
+                if let Some(menu) = &mut self.block_commands {
+                    menu.error = Some("Block change is not saved. Retry to keep it.".into());
+                }
+            } else {
+                self.block_commands = None;
+                self.block_command_search.focused = false;
+            }
+            return;
+        }
+        self.push_editor_undo(peek);
         let Some(blocks) = self.editor_blocks_mut_for_page(&page_id, peek) else {
             if let Some(menu) = &mut self.block_commands {
                 menu.error = Some("The page is no longer open.".into());
@@ -376,6 +462,18 @@ impl State {
             if let Some(menu) = &mut self.block_commands {
                 menu.error = Some(
                     "A map cannot be changed to another block type. Delete it or insert another block."
+                        .into(),
+                );
+            }
+            return;
+        }
+        if mode == BlockCommandMode::Change
+            && blocks[index].block.kind == BlockKind::Audio
+            && kind != BlockKind::Audio
+        {
+            if let Some(menu) = &mut self.block_commands {
+                menu.error = Some(
+                    "A transcript cannot be changed to another block type. Delete it or insert another block."
                         .into(),
                 );
             }
@@ -537,12 +635,69 @@ impl State {
         if menu.error.is_some() || menu.mode != BlockCommandMode::Change {
             return;
         }
-        let (page_id, block_id, peek) = (menu.page_id.clone(), menu.block_id.clone(), menu.peek);
+        let (page_id, block_id, target_ids, peek) = (
+            menu.page_id.clone(),
+            menu.block_id.clone(),
+            menu.target_ids.clone(),
+            menu.peek,
+        );
+        if target_ids.len() > 1 {
+            if duplicate {
+                if !self.editor_duplicate_blocks(&target_ids, peek, None) {
+                    if let Some(menu) = &mut self.block_commands {
+                        menu.error = Some("Selected blocks cannot be duplicated.".into());
+                    }
+                    return;
+                }
+            } else {
+                self.push_editor_undo(peek);
+                let first_removed = {
+                    let Some(blocks) = self.editor_blocks_mut_for_page(&page_id, peek) else {
+                        return;
+                    };
+                    let first = blocks
+                        .iter()
+                        .position(|b| target_ids.contains(&b.block.id))
+                        .unwrap_or(0);
+                    blocks.retain(|b| !target_ids.contains(&b.block.id));
+                    if blocks.is_empty() {
+                        blocks.push(EditableBlock {
+                            block: Block::paragraph(&page_id, "", 0),
+                            edit: TextEdit::new("").rich(),
+                        });
+                    }
+                    crate::editor_drag::normalize(blocks);
+                    first
+                };
+                self.editor_selection = None;
+                self.focus_after_removal(first_removed, peek, None);
+                self.save_editor_blocks(peek);
+            }
+            if !self.editor_blocks_dirty(peek) {
+                self.block_commands = None;
+                self.block_command_search.focused = false;
+            }
+            return;
+        }
+        self.push_editor_undo(peek);
         let Some(blocks) = self.editor_blocks_mut_for_page(&page_id, peek) else {
             return;
         };
         let Some(index) = blocks.iter().position(|b| b.block.id == block_id) else {
             return;
+        };
+        if duplicate && blocks[index].block.kind == BlockKind::Audio {
+            if let Some(menu) = &mut self.block_commands {
+                menu.error = Some("Each note has one transcript and cannot be duplicated.".into());
+            }
+            return;
+        }
+        let deleted_recording_id = if !duplicate && blocks[index].block.kind == BlockKind::Audio {
+            blocks[index].block.config["recording_id"]
+                .as_str()
+                .map(str::to_owned)
+        } else {
+            None
         };
         if duplicate {
             let mut block = blocks[index].block.clone();
@@ -585,6 +740,9 @@ impl State {
                 menu.error = Some("Block change is not saved. Retry to keep it.".into());
             }
         } else {
+            if let Some(rec_id) = deleted_recording_id {
+                self.delete_recording_data_only(&page_id, &rec_id);
+            }
             self.block_commands = None;
             self.block_command_search.focused = false;
         }

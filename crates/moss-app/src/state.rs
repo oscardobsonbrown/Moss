@@ -29,10 +29,14 @@ pub struct EditableBlock {
 }
 pub struct Tab {
     pub page: Page,
+    pub ancestors: Vec<BreadcrumbItem>,
     pub title: TextEdit,
     pub blocks: Vec<EditableBlock>,
     pub(crate) saved_blocks: Vec<Block>,
     pub block_rects: RectSlots,
+    pub scroll: std::rc::Rc<std::cell::Cell<rune::ScrollPos>>,
+    pub toolbar_backdrop: rune::Live<f32>,
+    pub toolbar_over_cover: rune::Live<f32>,
     pub choosing_type: bool,
     pub child_pages: Option<PageChildren>,
     pub page_links: BTreeMap<String, Page>,
@@ -61,6 +65,7 @@ pub struct Tab {
     pub timeline_start: chrono::NaiveDate,
     pub(crate) dirty_title: bool,
     pub(crate) dirty_blocks: bool,
+    pub(crate) editor_history: crate::editor_undo::EditorHistory,
 }
 pub struct CellTarget {
     pub record_id: String,
@@ -86,6 +91,7 @@ pub struct RecordPeek {
     pub mode: PeekMode,
     pub dirty_title: bool,
     pub dirty_blocks: bool,
+    pub(crate) editor_history: crate::editor_undo::EditorHistory,
 }
 pub struct NewItemDraft {
     pub record: Option<Record>,
@@ -101,7 +107,9 @@ pub enum Modal {
     Appearance,
     Trash,
     Workspace,
+    CreateWorkspace,
     Views,
+    BreadcrumbOverflow,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Preferences {
@@ -145,10 +153,15 @@ pub struct State {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub updates: crate::updater::Window,
     pub local_service: std::sync::Arc<std::sync::Mutex<Option<crate::local_service::LocalService>>>,
+    pub sync: std::sync::Arc<std::sync::Mutex<crate::sync::DesktopSync>>,
+    pub(crate) sync_last_local_changes: u64,
+    pub(crate) sync_push_due_at: Option<f64>,
+    pub(crate) sync_seen_remote_gen: u64,
     pub agent_presence: std::collections::HashMap<String, Vec<(String, String)>>,
     pub presence_open: Option<String>,
     pub comments: crate::comments::CommentsState,
     pub history: crate::history::HistoryState,
+    pub recorder: crate::recorder::RecorderState,
     pub editor_selection: Option<crate::editor_selection::Selection>,
     pub editor_drag: Option<crate::editor_drag::BlockDrag>,
     pub editor_file_drop: Option<crate::editor_drag::FileDrop>,
@@ -172,6 +185,7 @@ pub struct State {
     pub pages: Vec<Page>,
     pub sidebar_tree: crate::sidebar_tree::SidebarTree,
     pub sidebar_reveal: crate::sidebar_reveal::SidebarReveal,
+    pub focus_mode: crate::focus_mode::FocusMode,
     pub sidebar_keyboard_controls: bool,
     pub sidebar_sections: crate::sidebar_sections::SidebarSections,
     pub sidebar_section_menu: Option<crate::sidebar_section_menu::SidebarSectionMenu>,
@@ -182,7 +196,7 @@ pub struct State {
     pub active: usize,
     pub navigation_history: Vec<String>,
     pub navigation_position: usize,
-    navigating_history: bool,
+    pub(crate) navigating_history: bool,
     pub prefs: Preferences,
     pub shared_preferences: std::sync::Arc<std::sync::Mutex<Preferences>>,
     pub(crate) prefs_dirty: bool,
@@ -208,6 +222,7 @@ pub struct State {
     pub new_name: TextEdit,
     pub error: Option<String>,
     pub(crate) loading: bool,
+    pub standby: bool,
     pub cell: TextEdit,
     pub editing_cell: Option<CellTarget>,
     pub selected_cell: Option<(String, Option<String>)>,
@@ -235,6 +250,7 @@ pub struct State {
     pub cell_picker: Option<crate::property_controls::CellPicker>,
     pub timeline_drag: Option<(chrono::NaiveDate, chrono::NaiveDate)>,
     pub handles: std::sync::Arc<std::sync::Mutex<BTreeMap<String, rune::AppHandle<State>>>>,
+    pub standby_handles: std::sync::Arc<std::sync::Mutex<Vec<rune::AppHandle<State>>>>,
 }
 impl State {
     pub fn data_path() -> PathBuf {
@@ -313,10 +329,15 @@ impl State {
             table_window_jobs: Default::default(),
             live_quotes: Default::default(),
             local_service: Default::default(),
+            sync: Default::default(),
+            sync_last_local_changes: 0,
+            sync_push_due_at: None,
+            sync_seen_remote_gen: 0,
             agent_presence: Default::default(),
             presence_open: None,
             comments: Default::default(),
             history: Default::default(),
+            recorder: Default::default(),
             store,
             path,
             workspaces,
@@ -324,6 +345,7 @@ impl State {
             pages,
             sidebar_tree: Default::default(),
             sidebar_reveal: Default::default(),
+            focus_mode: Default::default(),
             sidebar_keyboard_controls: false,
             sidebar_sections: Default::default(),
             sidebar_section_menu: None,
@@ -360,6 +382,7 @@ impl State {
             new_name: TextEdit::new(""),
             error: None,
             loading: true,
+            standby: false,
             cell: TextEdit::new(""),
             editing_cell: None,
             selected_cell: None,
@@ -387,6 +410,7 @@ impl State {
             cell_picker: None,
             timeline_drag: None,
             handles: Default::default(),
+            standby_handles: Default::default(),
         };
         s.refresh_sidebar_tree();
         s.refresh_sidebar_favorites();
@@ -412,6 +436,7 @@ impl State {
             s.navigation_history.push(tab.page.id.clone());
         }
         s.computed_change_count = s.store.local_change_count();
+        s.sync_last_local_changes = s.store.local_change_count();
         Ok(s)
     }
     pub fn tab(&self) -> Option<&Tab> {
@@ -434,7 +459,20 @@ impl State {
             .copied()
             .unwrap_or(false)
     }
+    pub fn sidebar_compact(&self) -> bool {
+        !self.focus_mode.enabled && self.sidebar_collapsed() && !self.sidebar_reveal.visible
+    }
     pub fn toggle_sidebar(&mut self) {
+        if self.focus_mode.enabled {
+            self.set_focus_mode(false);
+            if self.sidebar_collapsed() {
+                self.prefs
+                    .collapsed_sidebars
+                    .insert(self.workspace.id.clone(), false);
+                self.save_preferences();
+            }
+            return;
+        }
         self.close_sidebar_reveal();
         let collapsed = !self.sidebar_collapsed();
         self.prefs
@@ -498,7 +536,7 @@ impl State {
         self.prefs = shared.clone();
     }
     pub fn defer_save_preferences(&mut self) {
-        if self.loading {
+        if self.loading || self.standby {
             return;
         }
         self.sync_preferences_in_memory();
@@ -522,7 +560,7 @@ impl State {
         false
     }
     pub fn save_preferences(&mut self) {
-        if self.loading {
+        if self.loading || self.standby {
             return;
         }
         self.sync_preferences_in_memory();
@@ -659,7 +697,8 @@ impl State {
         if i >= self.tabs.len() || !self.flush_current() {
             return;
         }
-        if !self.discard_draft_for_page(&self.tabs[i].page.id.clone()) {
+        let closed_page_id = self.tabs[i].page.id.clone();
+        if !self.discard_draft_for_page(&closed_page_id) {
             return;
         }
         self.modal = None;
@@ -668,6 +707,12 @@ impl State {
             self.active -= 1;
         } else {
             self.active = self.active.min(self.tabs.len().saturating_sub(1));
+        }
+        if self.recorder.sheet.open
+            && self.recorder.sheet.page_id.as_deref() == Some(closed_page_id.as_str())
+            && self.tab().is_none_or(|t| t.page.id != closed_page_id)
+        {
+            self.close_transcript_sheet();
         }
         self.filter = TextEdit::new(
             self.tab()
@@ -780,9 +825,11 @@ impl State {
         self.sidebar_tree.update_page(&tab.page);
         let updated_page = (!tab.dirty_title).then(|| tab.page.clone());
         if let Some(page) = updated_page {
+            self.sync_page_breadcrumb(&page);
             self.sidebar_favorites.update_page(&page);
             self.sidebar_sections.update_page(&page);
             self.update_child_page(&page);
+            self.sync_recorder_owner_title(&page.id, &page.title);
         }
         if let Some(record) = saved {
             self.sync_record(&record);
@@ -915,22 +962,15 @@ impl State {
             if self.modal == Some(Modal::Search) && self.error.is_some() {
                 self.modal = None;
             }
+        } else if let Some(handle) = self.acquire_workspace_window(&hit.workspace_id) {
+            handle.update(move |s, tx| {
+                tx.instant();
+                s.open_page(&hit.page_id, new_tab);
+            });
+            handle.open();
+            self.modal = None;
         } else {
-            let handle = self
-                .handles
-                .lock()
-                .ok()
-                .and_then(|h| h.get(&hit.workspace_id).cloned());
-            if let Some(handle) = handle {
-                handle.update(move |s, tx| {
-                    tx.instant();
-                    s.open_page(&hit.page_id, new_tab);
-                });
-                handle.open();
-                self.modal = None;
-            } else {
-                self.error = Some("The workspace window is not available.".into());
-            }
+            self.error = Some("The workspace window is not available.".into());
         }
     }
     pub fn execute_record_button(&mut self, database_id: &str, record_id: &str, property_id: &str) {
@@ -1000,19 +1040,10 @@ impl State {
         self.open_trash();
     }
     pub fn switch_workspace(&mut self, id: &str) {
-        if id == self.workspace.id {
-            self.modal = None;
-            return;
+        if !self.open_workspace_window(id) {
+            self.error =
+                Some("This workspace window is not available. Restart Moss to open it.".into());
         }
-        if let Ok(handles) = self.handles.lock() {
-            if let Some(h) = handles.get(id) {
-                h.open();
-                self.modal = None;
-                return;
-            }
-        }
-        self.error =
-            Some("This workspace window is not available. Restart Moss to open it.".into());
     }
 }
 pub fn display_value(v: &Value) -> String {

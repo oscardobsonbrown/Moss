@@ -1,13 +1,17 @@
+use crate::page_personalization::PageIconTab;
 use crate::state::{Modal, State};
 use moss_core::Workspace;
 use rune::{TextEdit, Tx};
 use std::path::{Path, PathBuf};
+
+pub const DEFAULT_SYNC_RELAY_URL: &str = "https://moss-sync-relay.oscardobsonbrown.workers.dev";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SettingsSection {
     #[default]
     Preferences,
     Connections,
+    Sync,
     General,
     ImportExport,
 }
@@ -25,11 +29,39 @@ pub struct SettingsState {
     pub workspace_name: TextEdit,
     pub workspace_name_error: Option<String>,
     pub icon_search: TextEdit,
+    pub icon_tab: PageIconTab,
+    pub icon_loading: bool,
+    pub icon_error: Option<String>,
+    pub icon_generation: u64,
+    pub icon_custom_icons: Vec<String>,
     pub agent_feedback: Option<&'static str>,
     pub general_feedback: Option<&'static str>,
     pub codex_preview: Option<Result<String, &'static str>>,
     pub json_preview: Option<Result<String, &'static str>>,
     pub data_path_display: Option<String>,
+    pub whisper_installed: bool,
+    pub whisper_downloading: bool,
+    pub whisper_progress: Option<u8>,
+    pub whisper_error: Option<String>,
+    pub delete_workspace_open: bool,
+    pub delete_workspace_confirm: TextEdit,
+    pub delete_workspace_error: Option<String>,
+    pub delete_workspace_counts: (u64, u64),
+    pub create_workspace_name: TextEdit,
+    pub create_workspace_icon: String,
+    pub create_workspace_icon_open: bool,
+    pub create_workspace_icon_search: TextEdit,
+    pub create_workspace_icon_tab: PageIconTab,
+    pub create_workspace_icon_loading: bool,
+    pub create_workspace_icon_error: Option<String>,
+    pub create_workspace_icon_generation: u64,
+    pub create_workspace_icon_custom_icons: Vec<String>,
+    pub create_workspace_error: Option<String>,
+    pub sync_relay_url: TextEdit,
+    pub sync_pairing_input: TextEdit,
+    pub sync_error: Option<String>,
+    pub sync_feedback: Option<&'static str>,
+    pub sync_show_recovery_key: bool,
 }
 
 impl Default for SettingsState {
@@ -40,11 +72,39 @@ impl Default for SettingsState {
             workspace_name: TextEdit::new(""),
             workspace_name_error: None,
             icon_search: TextEdit::new(""),
+            icon_tab: PageIconTab::Emoji,
+            icon_loading: false,
+            icon_error: None,
+            icon_generation: 0,
+            icon_custom_icons: Vec::new(),
             agent_feedback: None,
             general_feedback: None,
             codex_preview: None,
             json_preview: None,
             data_path_display: None,
+            whisper_installed: false,
+            whisper_downloading: false,
+            whisper_progress: None,
+            whisper_error: None,
+            delete_workspace_open: false,
+            delete_workspace_confirm: TextEdit::new(""),
+            delete_workspace_error: None,
+            delete_workspace_counts: (0, 0),
+            create_workspace_name: TextEdit::new(""),
+            create_workspace_icon: String::new(),
+            create_workspace_icon_open: false,
+            create_workspace_icon_search: TextEdit::new(""),
+            create_workspace_icon_tab: PageIconTab::Emoji,
+            create_workspace_icon_loading: false,
+            create_workspace_icon_error: None,
+            create_workspace_icon_generation: 0,
+            create_workspace_icon_custom_icons: Vec::new(),
+            create_workspace_error: None,
+            sync_relay_url: TextEdit::new(DEFAULT_SYNC_RELAY_URL),
+            sync_pairing_input: TextEdit::new(""),
+            sync_error: None,
+            sync_feedback: None,
+            sync_show_recovery_key: false,
         }
     }
 }
@@ -54,7 +114,13 @@ impl State {
         self.settings.dropdown = None;
         self.settings.agent_feedback = None;
         self.settings.general_feedback = None;
+        self.settings.sync_error = None;
+        self.settings.sync_feedback = None;
+        self.settings.sync_show_recovery_key = false;
         self.settings.workspace_name_error = None;
+        self.settings.delete_workspace_open = false;
+        self.settings.delete_workspace_confirm = TextEdit::new("");
+        self.settings.delete_workspace_error = None;
         self.settings.workspace_name = TextEdit::new(&self.workspace.name);
         self.refresh_settings_cache();
         self.modal = Some(Modal::Settings);
@@ -64,9 +130,18 @@ impl State {
         self.settings.dropdown = None;
         self.settings.agent_feedback = None;
         self.settings.general_feedback = None;
+        self.settings.sync_error = None;
+        self.settings.sync_feedback = None;
+        self.settings.sync_show_recovery_key = false;
         self.settings.workspace_name_error = None;
+        self.settings.delete_workspace_open = false;
+        self.settings.delete_workspace_confirm = TextEdit::new("");
+        self.settings.delete_workspace_error = None;
         self.settings.workspace_name.focused = false;
         self.settings.icon_search.focused = false;
+        self.settings.delete_workspace_confirm.focused = false;
+        self.settings.sync_relay_url.focused = false;
+        self.settings.sync_pairing_input.focused = false;
         if self.modal == Some(Modal::Settings) {
             self.modal = None;
         }
@@ -77,7 +152,14 @@ impl State {
         self.settings.dropdown = None;
         self.settings.agent_feedback = None;
         self.settings.general_feedback = None;
+        self.settings.sync_error = None;
+        self.settings.sync_feedback = None;
+        self.settings.sync_show_recovery_key = false;
         self.settings.workspace_name_error = None;
+        self.settings.delete_workspace_open = false;
+        self.settings.delete_workspace_confirm = TextEdit::new("");
+        self.settings.delete_workspace_error = None;
+        self.settings.delete_workspace_confirm.focused = false;
         if section == SettingsSection::General {
             self.settings.workspace_name = TextEdit::new(&self.workspace.name);
             self.refresh_settings_cache();
@@ -95,17 +177,25 @@ impl State {
                 .display()
                 .to_string(),
         );
+        self.settings.whisper_installed = moss_audio::is_whisper_turbo_installed(&self.path);
     }
 
     pub fn toggle_settings_dropdown(&mut self, dropdown: SettingsDropdown) {
         if self.settings.dropdown == Some(dropdown) {
             self.settings.dropdown = None;
             self.settings.icon_search.focused = false;
+            self.settings.icon_loading = false;
+            self.settings.icon_error = None;
         } else {
             self.settings.dropdown = Some(dropdown);
             if dropdown == SettingsDropdown::WorkspaceIcon {
                 self.settings.icon_search = TextEdit::new("");
                 self.settings.icon_search.focused = true;
+                self.settings.icon_tab = PageIconTab::Emoji;
+                self.settings.icon_loading = false;
+                self.settings.icon_error = None;
+                self.settings.icon_generation = self.page_cover.next_generation();
+                self.settings.icon_custom_icons = self.collect_custom_icon_assets();
             }
         }
     }
@@ -113,6 +203,50 @@ impl State {
     pub fn dismiss_settings_dropdown(&mut self) {
         self.settings.dropdown = None;
         self.settings.icon_search.focused = false;
+        self.settings.icon_loading = false;
+        self.settings.icon_error = None;
+    }
+
+    pub fn set_settings_icon_tab(&mut self, tab: PageIconTab) {
+        self.settings.icon_tab = tab;
+        self.settings.icon_error = None;
+        self.settings.icon_search.focused = tab == PageIconTab::Emoji;
+    }
+
+    pub fn set_create_workspace_icon_tab(&mut self, tab: PageIconTab) {
+        self.settings.create_workspace_icon_tab = tab;
+        self.settings.create_workspace_icon_error = None;
+        self.settings.create_workspace_icon_search.focused = tab == PageIconTab::Emoji;
+    }
+
+    pub fn upload_workspace_icon(&mut self, create: bool, generation: u64, path: PathBuf) {
+        let valid = if create {
+            self.modal == Some(Modal::CreateWorkspace)
+                && self.settings.create_workspace_icon_open
+                && self.settings.create_workspace_icon_generation == generation
+                && !self.settings.create_workspace_icon_loading
+        } else {
+            self.modal == Some(Modal::Settings)
+                && self.settings.dropdown == Some(SettingsDropdown::WorkspaceIcon)
+                && self.settings.icon_generation == generation
+                && !self.settings.icon_loading
+        };
+        if !valid {
+            return;
+        }
+        if let Err(error) = self.spawn_workspace_icon_upload(create, generation, path) {
+            if create {
+                self.settings.create_workspace_icon_error = Some(error);
+            } else {
+                self.settings.icon_error = Some(error);
+            }
+        } else if create {
+            self.settings.create_workspace_icon_loading = true;
+            self.settings.create_workspace_icon_error = None;
+        } else {
+            self.settings.icon_loading = true;
+            self.settings.icon_error = None;
+        }
     }
 
     pub fn save_workspace_name(&mut self) -> bool {
@@ -211,6 +345,176 @@ impl State {
             .to_string();
         tx.copy(path);
         self.settings.general_feedback = Some("Data folder path copied.");
+    }
+
+    pub fn sync_create_vault(&mut self) -> bool {
+        self.settings.sync_error = None;
+        self.settings.sync_feedback = None;
+        let url = self.settings.sync_relay_url.text.clone();
+        let result = self
+            .sync
+            .lock()
+            .map_err(|_| "Sync service unavailable.".to_owned())
+            .and_then(|mut guard| guard.create_vault(&mut self.store, &self.path, &url, None));
+        match result {
+            Ok(_) => {
+                self.settings.sync_feedback = Some("Encrypted sync enabled.");
+                self.sync_last_local_changes = self.store.local_change_count();
+                true
+            }
+            Err(error) => {
+                self.settings.sync_error = Some(error);
+                false
+            }
+        }
+    }
+
+    pub fn sync_pair_vault(&mut self) -> bool {
+        self.settings.sync_error = None;
+        self.settings.sync_feedback = None;
+        let uri = self.settings.sync_pairing_input.text.clone();
+        let result = self
+            .sync
+            .lock()
+            .map_err(|_| "Sync service unavailable.".to_owned())
+            .and_then(|mut guard| guard.pair_vault(&mut self.store, &self.path, &uri, None));
+        match result {
+            Ok(_) => {
+                self.settings.sync_pairing_input = TextEdit::new("");
+                self.settings.sync_feedback = Some("Device paired. Pulling workspace data.");
+                self.sync_last_local_changes = self.store.local_change_count();
+                true
+            }
+            Err(error) => {
+                self.settings.sync_error = Some(error);
+                false
+            }
+        }
+    }
+
+    pub fn sync_now(&mut self) {
+        self.settings.sync_error = None;
+        if let Ok(guard) = self.sync.lock() {
+            guard.wake_worker();
+            self.settings.sync_feedback = Some("Sync triggered.");
+        }
+    }
+
+    pub fn sync_disconnect(&mut self) {
+        self.settings.sync_error = None;
+        self.settings.sync_feedback = None;
+        let result = self
+            .sync
+            .lock()
+            .map_err(|_| "Sync service unavailable.".to_owned())
+            .and_then(|mut guard| guard.disconnect(&mut self.store, &self.path));
+        match result {
+            Ok(()) => {
+                self.settings.sync_show_recovery_key = false;
+                self.settings.sync_feedback =
+                    Some("Sync disconnected. Local data remains on this Mac.");
+            }
+            Err(error) => {
+                self.settings.sync_error = Some(error);
+            }
+        }
+    }
+
+    pub fn copy_sync_pairing_uri(&mut self, tx: &mut Tx) {
+        if let Some(uri) = self.sync_snapshot().pairing_uri {
+            tx.copy(uri);
+            self.settings.sync_feedback = Some("Pairing link copied.");
+        }
+    }
+
+    pub fn copy_sync_vault_id(&mut self, tx: &mut Tx) {
+        if let Some(id) = self.sync_snapshot().vault_id {
+            tx.copy(id);
+            self.settings.sync_feedback = Some("Vault ID copied.");
+        }
+    }
+
+    pub fn copy_sync_recovery_key(&mut self, tx: &mut Tx) {
+        if let Some(key) = self.sync_snapshot().recovery_key {
+            tx.copy(key);
+            self.settings.sync_feedback = Some("Recovery key copied.");
+        }
+    }
+
+    pub fn open_delete_workspace_confirm(&mut self) {
+        if self.workspaces.len() <= 1 {
+            return;
+        }
+        self.settings.dropdown = None;
+        self.settings.icon_search.focused = false;
+        self.settings.workspace_name.focused = false;
+        self.settings.delete_workspace_counts = self
+            .store
+            .workspace_counts(&self.workspace.id)
+            .unwrap_or((0, 0));
+        self.settings.delete_workspace_confirm = TextEdit::new("");
+        self.settings.delete_workspace_confirm.focused = true;
+        self.settings.delete_workspace_error = None;
+        self.settings.delete_workspace_open = true;
+    }
+
+    pub fn close_delete_workspace_confirm(&mut self) {
+        self.settings.delete_workspace_open = false;
+        self.settings.delete_workspace_confirm = TextEdit::new("");
+        self.settings.delete_workspace_confirm.focused = false;
+        self.settings.delete_workspace_error = None;
+    }
+
+    pub fn confirm_delete_workspace(&mut self, tx: &mut Tx) -> bool {
+        if self.workspaces.len() <= 1 {
+            self.settings.delete_workspace_error =
+                Some("Create another workspace before deleting this one.".into());
+            return false;
+        }
+        if self.archive_transfer.busy {
+            self.settings.delete_workspace_error = Some(
+                "Wait for the archive transfer to finish before deleting this workspace.".into(),
+            );
+            return false;
+        }
+        if self.recorder.session.is_some() {
+            self.settings.delete_workspace_error =
+                Some("Stop the active audio recording before deleting this workspace.".into());
+            return false;
+        }
+        if self.settings.delete_workspace_confirm.text.trim() != self.workspace.name {
+            self.settings.delete_workspace_error =
+                Some("Type the exact workspace name to confirm.".into());
+            return false;
+        }
+        let target_id = self.workspace.id.clone();
+        let fallback_id = match self
+            .workspaces
+            .iter()
+            .find(|w| w.id != target_id)
+            .map(|w| w.id.clone())
+        {
+            Some(id) => id,
+            None => {
+                self.settings.delete_workspace_error =
+                    Some("Create another workspace before deleting this one.".into());
+                return false;
+            }
+        };
+        if let Err(error) = self.store.delete_workspace(&target_id) {
+            self.settings.delete_workspace_error =
+                Some(format!("Could not delete workspace: {error}"));
+            return false;
+        }
+        self.purge_workspace_preferences(&target_id, &fallback_id);
+        if let Ok(list) = self.store.list_workspaces() {
+            self.workspaces = list;
+        }
+        self.broadcast_workspaces();
+        self.close_delete_workspace_confirm();
+        self.close_settings();
+        self.release_current_workspace_window(&target_id, &fallback_id, tx);
+        true
     }
 }
 

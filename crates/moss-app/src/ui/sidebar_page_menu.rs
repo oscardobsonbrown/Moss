@@ -35,7 +35,7 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                         .child(if menu.page.icon.is_empty() {
                             rune::icon(&super::icons::PAGE_BLANK, 16.).color(t.muted)
                         } else {
-                            super::theme::sized_label(&menu.page.icon, 16., t.text)
+                            super::custom_icon::render(s, &menu.page.icon, 16., t.text, t)
                         })
                         .on_press(move |s: &mut State| {
                             s.open_page_icon_picker_keeping_menu(
@@ -217,12 +217,15 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                 .unwrap_or_else(|| menu.icon_anchor.replacen("-icon-", "-open-", 1)),
         )
         .modal(true, |s: &mut State| s.close_sidebar_page_menu())
-        .transition(Transition::opacity())
         .child(body);
     let popup = if let Some(anchor) = &menu.anchor {
-        popup.anchored_fit(anchor, Side::Right, Align::Start, 4.)
+        popup
+            .transition(super::motion::popover(Side::Right, Align::Start))
+            .anchored_fit(anchor, Side::Right, Align::Start, 4.)
     } else {
-        popup.anchored_fit("sidebar-page-menu-anchor", Side::Bottom, Align::Start, 0.)
+        popup
+            .transition(super::motion::popover(Side::Bottom, Align::Start))
+            .anchored_fit("sidebar-page-menu-anchor", Side::Bottom, Align::Start, 0.)
     };
     Some(
         el().pin(Some(0.), Some(0.), Some(0.), Some(0.))

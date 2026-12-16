@@ -142,7 +142,7 @@ pub(super) fn page_drop_zones(s: &State) -> Vec<PageDropZone> {
 }
 
 fn header(s: &State, section: &SidebarSection, t: Theme) -> El {
-    let compact = s.sidebar_collapsed() && !s.sidebar_reveal.visible;
+    let compact = s.sidebar_compact();
     let build = || {
         let id = section.id.clone();
         let header_key = format!("section-header-{id}");
@@ -180,7 +180,7 @@ fn header(s: &State, section: &SidebarSection, t: Theme) -> El {
                     .absolute(4., 12.5)
                     .fill(t.line)
                     .opacity(if compact { 1. } else { 0. })
-                    .opacity_motion(tok::motion::SNAP_EXIT),
+                    .opacity_motion(super::motion::SIDEBAR),
             )
             .child(
                 row()
@@ -197,7 +197,7 @@ fn header(s: &State, section: &SidebarSection, t: Theme) -> El {
                     .expanded(!section.collapsed)
                     .focusable(!compact)
                     .opacity(if compact { 0. } else { 1. })
-                    .opacity_motion(tok::motion::SNAP_EXIT)
+                    .opacity_motion(super::motion::SIDEBAR)
                     .child(
                         t.label(&section.name, t.faint)
                             .font(TextStyle::new(14., 500.).family(Family::Sans))
@@ -262,7 +262,7 @@ fn header(s: &State, section: &SidebarSection, t: Theme) -> El {
                 .help("Section options")
                 .focusable(!compact)
                 .opacity(if compact { 0. } else { 1. })
-                .opacity_motion(tok::motion::SNAP_EXIT)
+                .opacity_motion(super::motion::SIDEBAR)
                 .on_press(move |s: &mut State| {
                     s.open_sidebar_section_menu(
                         SectionMenuMode::Actions(menu_id.clone()),
@@ -428,7 +428,7 @@ pub fn page_drag_preview(s: &State, t: Theme) -> Option<El> {
             .child(el().size(20., 20.).center().child(if drag.icon.is_empty() {
                 rune::icon(&super::icons::PAGE_BLANK, 16.).color(t.muted)
             } else {
-                super::theme::sized_label(&drag.icon, 16., t.text)
+                super::custom_icon::render(s, &drag.icon, 16., t.text, t)
             }))
             .child(
                 t.label(
@@ -519,7 +519,7 @@ pub fn view(s: &State, t: Theme, width: f32) -> El {
 }
 
 fn new_section(s: &State, t: Theme) -> El {
-    let compact = s.sidebar_collapsed() && !s.sidebar_reveal.visible;
+    let compact = s.sidebar_compact();
     let end_target = s.sidebar_sections.dragging.is_some()
         && s.sidebar_sections.drag_target.as_deref() == Some("");
     let button = row()

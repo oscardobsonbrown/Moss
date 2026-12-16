@@ -30,6 +30,7 @@ pub fn overlay(s: &State, t: Theme) -> El {
     let body = match s.settings.section {
         SettingsSection::Preferences => preferences_page(s, t),
         SettingsSection::Connections => connections_page(s, t),
+        SettingsSection::Sync => sync_page(s, t),
         SettingsSection::General => general_page(s, t),
         SettingsSection::ImportExport => import_export_page(s, t),
     };
@@ -45,7 +46,7 @@ pub fn overlay(s: &State, t: Theme) -> El {
         .role("dialog")
         .label("Settings")
         .modal(true, |s: &mut State| s.close_settings())
-        .transition(Transition::opacity())
+        .transition(super::motion::modal())
         .child(
             row()
                 .w_full()
@@ -63,10 +64,9 @@ pub fn overlay(s: &State, t: Theme) -> El {
                                 .key("settings-scroll")
                                 .w_full()
                                 .h_full()
-                                .my(12.)
                                 .px(content_px)
-                                .pt(20.)
-                                .pb(32.)
+                                .pt(32.)
+                                .pb(40.)
                                 .scroll(ScrollSpec {
                                     stick_bottom: false,
                                 })
@@ -83,6 +83,11 @@ pub fn overlay(s: &State, t: Theme) -> El {
         .fill(Color::BLACK.alpha(scrim_alpha))
         .center()
         .child(dialog)
+        .children(
+            s.settings
+                .delete_workspace_open
+                .then(|| delete_workspace_dialog(s, t).raise()),
+        )
 }
 
 fn close_button(t: Theme) -> El {
@@ -174,6 +179,14 @@ fn sidebar(s: &State, width: f32, t: Theme) -> El {
             s.settings.section,
             t,
         ))
+        .child(sidebar_nav_item(
+            "settings-nav-sync",
+            "Sync",
+            &phosphor::ARROW_CLOCKWISE,
+            SettingsSection::Sync,
+            s.settings.section,
+            t,
+        ))
         .child(el().h(16.))
         .child(
             row()
@@ -184,7 +197,13 @@ fn sidebar(s: &State, width: f32, t: Theme) -> El {
                 .pb(6.)
                 .gap(6.)
                 .center_y()
-                .child(workspace_badge(&s.workspace.icon, &workspace_label, 16., t))
+                .child(workspace_badge(
+                    s,
+                    &s.workspace.icon,
+                    &workspace_label,
+                    16.,
+                    t,
+                ))
                 .child(
                     text(&workspace_label)
                         .font(TextStyle::new(11.5, 600.).family(Family::Sans).lh(16.))
@@ -287,7 +306,11 @@ fn sidebar_nav_item(
         })
 }
 
-fn workspace_badge(icon: &str, name: &str, size: f32, t: Theme) -> El {
+fn workspace_badge(s: &State, icon: &str, name: &str, size: f32, t: Theme) -> El {
+    let radius = (size * 0.22).clamp(4., 8.);
+    if let Some(asset) = moss_core::custom_icon_asset(icon) {
+        return super::custom_icon::render_asset(s, asset, size, radius, t);
+    }
     let glyph = if icon.trim().is_empty() {
         name.chars()
             .next()
@@ -299,7 +322,7 @@ fn workspace_badge(icon: &str, name: &str, size: f32, t: Theme) -> El {
     let font_size = (size * 0.62).clamp(11., 24.);
     el().size(size, size)
         .center()
-        .radius((size * 0.22).clamp(4., 8.))
+        .radius(radius)
         .fill(if t.dark {
             color::hex("#2C2C2C").unwrap()
         } else {
@@ -727,6 +750,397 @@ fn connection_card(
         .child(preview)
 }
 
+fn sync_page(s: &State, t: Theme) -> El {
+    let snap = s.sync_snapshot();
+    let feedback_el = s.settings.sync_error.as_ref().map_or_else(
+        || {
+            s.settings.sync_feedback.map_or_else(
+                || el().h(18.).inert().a11y_hidden(),
+                |msg| {
+                    text(msg)
+                        .key("sync-settings-feedback")
+                        .font(TextStyle::new(12.5, 500.).family(Family::Sans).lh(18.))
+                        .color(t.blue)
+                        .min_h(18.)
+                        .live_region(LiveRegion::Polite)
+                        .wrap()
+                },
+            )
+        },
+        |err| {
+            text(err)
+                .key("sync-settings-error")
+                .font(TextStyle::new(12.5, 500.).family(Family::Sans).lh(18.))
+                .color(t.error)
+                .min_h(18.)
+                .live_region(LiveRegion::Polite)
+                .wrap()
+        },
+    );
+
+    if !snap.enabled {
+        let relay_field = super::inputs::invalid(
+            super::inputs::field(
+                &s.settings.sync_relay_url,
+                "settings-sync-relay-url",
+                "https://moss-sync-relay.<subdomain>.workers.dev",
+                t,
+            )
+            .label("Cloudflare relay URL")
+            .on_edit(|s: &mut State| &mut s.settings.sync_relay_url)
+            .on_input_change(|s: &mut State, tx| {
+                s.settings.sync_error = None;
+                s.settings.sync_feedback = None;
+                tx.instant();
+            })
+            .on_submit(|s: &mut State, tx| {
+                tx.instant();
+                s.sync_create_vault();
+            }),
+            s.settings.sync_error.is_some(),
+            t,
+        );
+        let pair_field = super::inputs::field(
+            &s.settings.sync_pairing_input,
+            "settings-sync-pairing-uri",
+            "moss-sync://v1?relay=...&vault=...&key=...",
+            t,
+        )
+        .label("Pairing link")
+        .on_edit(|s: &mut State| &mut s.settings.sync_pairing_input)
+        .on_input_change(|s: &mut State, tx| {
+            s.settings.sync_error = None;
+            s.settings.sync_feedback = None;
+            tx.instant();
+        })
+        .on_submit(|s: &mut State, tx| {
+            tx.instant();
+            s.sync_pair_vault();
+        });
+
+        return col()
+            .key("settings-page-sync")
+            .w_full()
+            .child(section_header("Cloud sync", false, t))
+            .child(
+                col()
+                    .w_full()
+                    .pt(10.)
+                    .gap(12.)
+                    .child(description_text(
+                        "Keep your Mac and iPhone workspaces in sync through your own zero-knowledge Cloudflare relay. All reads and writes stay on local SQLite, and changes are end-to-end encrypted before leaving this device.",
+                        t,
+                    ))
+                    .child(
+                        col()
+                            .w_full()
+                            .padding(14.)
+                            .gap(10.)
+                            .radius(8.)
+                            .fill(t.sidebar)
+                            .border(1., t.line)
+                            .child(
+                                text("Start a new synced vault")
+                                    .font(TextStyle::new(13.5, 500.).family(Family::Sans).lh(18.))
+                                    .color(t.text),
+                            )
+                            .child(description_text(
+                                "Enter the URL of your deployed Cloudflare Worker relay. Moss will generate a 256-bit encryption key on this Mac.",
+                                t,
+                            ))
+                            .child(relay_field)
+                            .child(
+                                row().w_full().gap(8.).center_y().child(
+                                    action_button_with_icon(
+                                        "settings-sync-enable",
+                                        "Enable sync",
+                                        Some(&phosphor::ARROW_CLOCKWISE),
+                                        true,
+                                        t,
+                                    )
+                                    .on_press_tx(|s: &mut State, tx| {
+                                        tx.instant();
+                                        s.sync_create_vault();
+                                    }),
+                                ),
+                            ),
+                    )
+                    .child(
+                        col()
+                            .w_full()
+                            .padding(14.)
+                            .gap(10.)
+                            .radius(8.)
+                            .fill(t.sidebar)
+                            .border(1., t.line)
+                            .child(
+                                text("Pair with an existing device")
+                                    .font(TextStyle::new(13.5, 500.).family(Family::Sans).lh(18.))
+                                    .color(t.text),
+                            )
+                            .child(description_text(
+                                "Paste a moss-sync://v1 pairing link copied from another Mac or iPhone to join the same encrypted vault.",
+                                t,
+                            ))
+                            .child(pair_field)
+                            .child(
+                                row().w_full().gap(8.).center_y().child(
+                                    action_button("settings-sync-pair", "Pair device", false, t)
+                                        .on_press_tx(|s: &mut State, tx| {
+                                            tx.instant();
+                                            s.sync_pair_vault();
+                                        }),
+                                ),
+                            ),
+                    )
+                    .child(feedback_el),
+            );
+    }
+
+    let status_text = if snap.worker.syncing {
+        "Syncing changes…".to_owned()
+    } else if let Some(err) = &snap.worker.last_error {
+        format!("Sync paused ({err})")
+    } else if snap.worker.last_sync_at.is_some() {
+        format!(
+            "Synced · Seq {} · {} pending",
+            snap.worker.last_server_seq, snap.worker.pending_outbox
+        )
+    } else {
+        "Connected · Waiting for first sync…".to_owned()
+    };
+    let status_color = if snap.worker.last_error.is_some() {
+        t.error
+    } else {
+        t.blue
+    };
+    let vault_id_display = snap.vault_id.as_deref().unwrap_or("");
+    let relay_display = snap.relay_url.as_deref().unwrap_or("");
+    let key_display = if s.settings.sync_show_recovery_key {
+        snap.recovery_key.as_deref().unwrap_or("")
+    } else {
+        "•••••••••••••••••••••••••••••••••••••••••••"
+    };
+
+    col()
+        .key("settings-page-sync")
+        .w_full()
+        .child(section_header("Cloud sync", false, t))
+        .child(
+            col()
+                .w_full()
+                .pt(10.)
+                .gap(12.)
+                .child(
+                    col()
+                        .key("settings-sync-status-card")
+                        .w_full()
+                        .padding(14.)
+                        .gap(10.)
+                        .radius(8.)
+                        .fill(t.sidebar)
+                        .border(1., t.line)
+                        .child(
+                            row()
+                                .w_full()
+                                .gap(10.)
+                                .center_y()
+                                .child(
+                                    col()
+                                        .grow(1.)
+                                        .min_w(0.)
+                                        .gap(2.)
+                                        .child(
+                                            text(status_text)
+                                                .key("settings-sync-status-text")
+                                                .font(
+                                                    TextStyle::new(13.5, 500.)
+                                                        .family(Family::Sans)
+                                                        .lh(18.),
+                                                )
+                                                .color(status_color)
+                                                .wrap(),
+                                        )
+                                        .child(description_text(relay_display, t)),
+                                )
+                                .child(
+                                    action_button_with_icon(
+                                        "settings-sync-now",
+                                        "Sync now",
+                                        Some(&phosphor::ARROW_CLOCKWISE),
+                                        false,
+                                        t,
+                                    )
+                                    .on_press_tx(|s: &mut State, tx| {
+                                        tx.instant();
+                                        s.sync_now();
+                                    }),
+                                )
+                                .child(
+                                    destructive_button(
+                                        "settings-sync-disconnect",
+                                        "Disconnect",
+                                        false,
+                                        false,
+                                        t,
+                                    )
+                                    .on_press_tx(|s: &mut State, tx| {
+                                        tx.instant();
+                                        s.sync_disconnect();
+                                    }),
+                                ),
+                        ),
+                )
+                .child(section_header("Pair iPhone or another Mac", true, t))
+                .child(
+                    row()
+                        .key("settings-sync-pairing-card")
+                        .w_full()
+                        .padding(14.)
+                        .gap(16.)
+                        .radius(8.)
+                        .fill(t.sidebar)
+                        .border(1., t.line)
+                        .children(snap.qr.as_ref().map(|qr| qr_code_view(qr, 148.)))
+                        .child(
+                            col()
+                                .grow(1.)
+                                .min_w(0.)
+                                .gap(10.)
+                                .child(description_text(
+                                    "Scan this QR code in Moss for iPhone, or copy the pairing link. Anyone with this link can decrypt your vault—keep it private.",
+                                    t,
+                                ))
+                                .child(
+                                    row()
+                                        .w_full()
+                                        .gap(8.)
+                                        .child(
+                                            action_button_with_icon(
+                                                "settings-sync-copy-uri",
+                                                "Copy pairing link",
+                                                Some(&phosphor::COPY),
+                                                true,
+                                                t,
+                                            )
+                                            .on_press_tx(|s: &mut State, tx| {
+                                                tx.instant();
+                                                s.copy_sync_pairing_uri(tx);
+                                            }),
+                                        )
+                                        .child(
+                                            action_button_with_icon(
+                                                "settings-sync-copy-vault-id",
+                                                "Copy vault ID",
+                                                Some(&phosphor::COPY),
+                                                false,
+                                                t,
+                                            )
+                                            .on_press_tx(|s: &mut State, tx| {
+                                                tx.instant();
+                                                s.copy_sync_vault_id(tx);
+                                            }),
+                                        ),
+                                )
+                                .child(
+                                    col()
+                                        .w_full()
+                                        .gap(4.)
+                                        .child(
+                                            text(format!("Vault ID: {vault_id_display}"))
+                                                .font(
+                                                    TextStyle::new(11.5, 400.)
+                                                        .family(Family::Mono)
+                                                        .lh(16.),
+                                                )
+                                                .color(t.muted)
+                                                .truncate(),
+                                        )
+                                        .child(
+                                            row()
+                                                .w_full()
+                                                .gap(8.)
+                                                .center_y()
+                                                .child(
+                                                    text(format!("Key: {key_display}"))
+                                                        .key("settings-sync-recovery-key")
+                                                        .font(
+                                                            TextStyle::new(11.5, 400.)
+                                                                .family(Family::Mono)
+                                                                .lh(16.),
+                                                        )
+                                                        .color(t.muted)
+                                                        .grow(1.)
+                                                        .min_w(0.)
+                                                        .truncate(),
+                                                )
+                                                .child(
+                                                    action_button_with_icon(
+                                                        "settings-sync-toggle-key",
+                                                        if s.settings.sync_show_recovery_key {
+                                                            "Hide"
+                                                        } else {
+                                                            "Reveal"
+                                                        },
+                                                        Some(if s.settings.sync_show_recovery_key {
+                                                            &phosphor::EYE_SLASH
+                                                        } else {
+                                                            &phosphor::EYE
+                                                        }),
+                                                        false,
+                                                        t,
+                                                    )
+                                                    .on_press_tx(|s: &mut State, tx| {
+                                                        tx.instant();
+                                                        s.settings.sync_show_recovery_key =
+                                                            !s.settings.sync_show_recovery_key;
+                                                    }),
+                                                )
+                                                .child(
+                                                    action_button_with_icon(
+                                                        "settings-sync-copy-key",
+                                                        "Copy",
+                                                        Some(&phosphor::COPY),
+                                                        false,
+                                                        t,
+                                                    )
+                                                    .on_press_tx(|s: &mut State, tx| {
+                                                        tx.instant();
+                                                        s.copy_sync_recovery_key(tx);
+                                                    }),
+                                                ),
+                                        ),
+                                ),
+                        ),
+                )
+                .child(feedback_el),
+        )
+}
+
+fn qr_code_view(qr: &crate::sync::QrMatrix, box_size: f32) -> El {
+    let quiet = 8.;
+    let inner = (box_size - quiet * 2.).max(64.);
+    let cell = inner / qr.size.max(1) as f32;
+    let mut canvas = el()
+        .key("settings-sync-qr")
+        .size(box_size, box_size)
+        .min_w(box_size)
+        .radius(8.)
+        .fill(Color::WHITE)
+        .border(1., Color::BLACK.alpha(0.12));
+    for &(row_idx, col_start, run_len) in &qr.runs {
+        let x = quiet + col_start as f32 * cell;
+        let y = quiet + row_idx as f32 * cell;
+        let w = run_len as f32 * cell;
+        canvas = canvas.child(
+            el().absolute(x, y)
+                .size(w.ceil().max(1.), cell.ceil().max(1.))
+                .fill(Color::BLACK),
+        );
+    }
+    canvas
+}
+
 fn general_page(s: &State, t: Theme) -> El {
     let name_changed = s.settings.workspace_name.text.trim() != s.workspace.name;
     let name_field = super::inputs::invalid(
@@ -785,15 +1199,24 @@ fn general_page(s: &State, t: Theme) -> El {
                         .gap(16.)
                         .center_y()
                         .child({
-                            let glyph = if s.workspace.icon.trim().is_empty() {
-                                s.workspace
-                                    .name
-                                    .chars()
-                                    .next()
-                                    .map(|c| c.to_uppercase().to_string())
-                                    .unwrap_or_else(|| "M".into())
+                            let content = if let Some(asset) =
+                                moss_core::custom_icon_asset(&s.workspace.icon)
+                            {
+                                super::custom_icon::render_asset(s, asset, 54., 9., t)
                             } else {
-                                s.workspace.icon.clone()
+                                let glyph = if s.workspace.icon.trim().is_empty() {
+                                    s.workspace
+                                        .name
+                                        .chars()
+                                        .next()
+                                        .map(|c| c.to_uppercase().to_string())
+                                        .unwrap_or_else(|| "M".into())
+                                } else {
+                                    s.workspace.icon.clone()
+                                };
+                                text(glyph)
+                                    .font(TextStyle::new(26., 600.).family(Family::Sans))
+                                    .color(t.text)
                             };
                             el().key("settings-workspace-icon")
                                 .role("button")
@@ -809,11 +1232,7 @@ fn general_page(s: &State, t: Theme) -> El {
                                 .hover(t.hover)
                                 .press(t.selected)
                                 .border(1., t.line)
-                                .child(
-                                    text(glyph)
-                                        .font(TextStyle::new(26., 600.).family(Family::Sans))
-                                        .color(t.text),
-                                )
+                                .child(content)
                                 .on_press_tx(|s: &mut State, tx| {
                                     tx.instant();
                                     s.toggle_settings_dropdown(SettingsDropdown::WorkspaceIcon);
@@ -853,7 +1272,7 @@ fn general_page(s: &State, t: Theme) -> El {
                         ),
                 )
                 .child(description_text(
-                    "Click the workspace icon to choose an emoji, or edit the name and press Enter to save.",
+                    "Click the workspace icon to choose an emoji or upload an image, or edit the name and press Enter to save.",
                     t,
                 )),
         )
@@ -892,6 +1311,72 @@ fn general_page(s: &State, t: Theme) -> El {
             el(),
             t,
         ))
+        .child(section_header("Transcription", true, t))
+        .child({
+            let installed = s.settings.whisper_installed;
+            let downloading = s.settings.whisper_downloading;
+            let percent = s.settings.whisper_progress.unwrap_or(0).min(100);
+            let status_detail = col()
+                .gap(4.)
+                .child(description_text(
+                    "Whisper Large v3 Turbo (~574 MB) runs locally on Apple Silicon GPU for high-accuracy transcripts. Built-in Apple Speech is used automatically until downloaded.",
+                    t,
+                ))
+                .children(downloading.then(|| {
+                    col()
+                        .pt(4.)
+                        .gap(6.)
+                        .child(description_text(
+                            format!("Downloading Whisper Large v3 Turbo ({percent}%)…"),
+                            t,
+                        ))
+                        .child(
+                            el().key("whisper-download-progress")
+                                .role("progressbar")
+                                .label(format!("Whisper download progress {percent}%"))
+                                .size(220., 4.)
+                                .fill(t.line)
+                                .radius(2.)
+                                .child(
+                                    el().size(2.2 * f32::from(percent), 4.)
+                                        .radius(2.)
+                                        .fill(t.blue),
+                                ),
+                        )
+                }))
+                .children((!downloading && installed).then(|| {
+                    description_text("Installed on this Mac.", t)
+                }))
+                .children(s.settings.whisper_error.as_ref().map(|err| {
+                    text(err)
+                        .font(TextStyle::new(12.5, 400.).family(Family::Sans).lh(17.))
+                        .color(t.error)
+                        .wrap()
+                }));
+            let control = if downloading {
+                action_button("settings-whisper-cancel", "Cancel", false, t).on_press_tx(
+                    |s: &mut State, tx| {
+                        tx.instant();
+                        s.cancel_whisper_download();
+                    },
+                )
+            } else if installed {
+                action_button("settings-whisper-remove", "Remove", false, t).on_press_tx(
+                    |s: &mut State, tx| {
+                        tx.instant();
+                        s.remove_whisper_model();
+                    },
+                )
+            } else {
+                action_button("settings-whisper-download", "Download", true, t).on_press_tx(
+                    |s: &mut State, tx| {
+                        tx.instant();
+                        s.start_whisper_download();
+                    },
+                )
+            };
+            setting_row("Whisper Large v3 Turbo", status_detail, control, t)
+        })
         .children(s.settings.general_feedback.map(|message| {
             text(message)
                 .key("settings-general-feedback")
@@ -900,6 +1385,210 @@ fn general_page(s: &State, t: Theme) -> El {
                 .color(t.blue)
                 .live_region(LiveRegion::Polite)
         }))
+        .child(section_header("Danger zone", true, t))
+        .child({
+            let can_delete = s.workspaces.len() > 1;
+            let copy = if can_delete {
+                "Permanently delete this workspace and all of its pages, databases, comments, and history. This cannot be undone."
+            } else {
+                "Create another workspace before deleting this one. Deleting a workspace permanently removes all pages, databases, comments, and history."
+            };
+            let button = destructive_button("settings-delete-workspace", "Delete workspace", false, !can_delete, t)
+                .on_press_tx(move |s: &mut State, tx| {
+                    if s.workspaces.len() <= 1 {
+                        return;
+                    }
+                    tx.instant();
+                    s.open_delete_workspace_confirm();
+                });
+            setting_row("Delete workspace", description_text(copy, t), button, t)
+        })
+}
+
+fn destructive_button(key: &'static str, title: &str, solid: bool, disabled: bool, t: Theme) -> El {
+    let (fill, border, ink, hover, press) = if solid {
+        (
+            if disabled {
+                t.error.alpha(0.35)
+            } else {
+                t.error
+            },
+            if disabled {
+                t.error.alpha(0.35)
+            } else {
+                t.error
+            },
+            Color::WHITE.alpha(if disabled { 0.7 } else { 1.0 }),
+            t.error.mix(Color::BLACK, 0.12),
+            t.error.mix(Color::BLACK, 0.2),
+        )
+    } else {
+        (
+            t.bg,
+            t.error.alpha(if disabled { 0.25 } else { 0.45 }),
+            t.error.alpha(if disabled { 0.45 } else { 1.0 }),
+            t.error.alpha(if t.dark { 0.16 } else { 0.08 }),
+            t.error.alpha(if t.dark { 0.24 } else { 0.14 }),
+        )
+    };
+    let mut button = row()
+        .key(key)
+        .role("button")
+        .label(title)
+        .focusable(!disabled)
+        .disabled(disabled)
+        .h(30.)
+        .px(12.)
+        .gap(6.)
+        .center()
+        .radius(6.)
+        .border(1., border)
+        .fill(fill)
+        .child(
+            text(title)
+                .font(TextStyle::new(13., 500.).family(Family::Sans).lh(18.))
+                .color(ink),
+        );
+    if !disabled {
+        button = button.hover(hover).press(press);
+    }
+    button
+}
+
+fn delete_workspace_dialog(s: &State, t: Theme) -> El {
+    let (pages, databases) = s.settings.delete_workspace_counts;
+    let page_word = if pages == 1 { "page" } else { "pages" };
+    let db_word = if databases == 1 {
+        "database"
+    } else {
+        "databases"
+    };
+    let summary = format!(
+        "This permanently deletes \"{}\" ({pages} {page_word}, {databases} {db_word}), including Trash, comments, and history. This cannot be undone.",
+        s.workspace.name
+    );
+    let matches_name = s.settings.delete_workspace_confirm.text.trim() == s.workspace.name;
+    let confirm_input = super::inputs::invalid(
+        super::inputs::field(
+            &s.settings.delete_workspace_confirm,
+            "settings-delete-workspace-confirm",
+            &s.workspace.name,
+            t,
+        )
+        .label("Confirm workspace name")
+        .on_edit(|s: &mut State| &mut s.settings.delete_workspace_confirm)
+        .on_input_change(|s: &mut State, tx| {
+            s.settings.delete_workspace_error = None;
+            tx.instant();
+        })
+        .on_submit(|s: &mut State, tx| {
+            tx.instant();
+            s.confirm_delete_workspace(tx);
+        }),
+        s.settings.delete_workspace_error.is_some(),
+        t,
+    );
+
+    let dialog = col()
+        .key("settings-delete-workspace-dialog")
+        .w(440.)
+        .padding(20.)
+        .gap(14.)
+        .fill(t.bg)
+        .radius(12.)
+        .border(1., t.line)
+        .shadow(
+            12.,
+            36.,
+            Color::BLACK.alpha(if t.dark { 0.5 } else { 0.22 }),
+        )
+        .role("dialog")
+        .label("Delete workspace")
+        .focus_group()
+        .focus_return("settings-delete-workspace")
+        .modal(true, |s: &mut State| s.close_delete_workspace_confirm())
+        .transition(super::motion::modal())
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .child(
+                    text("Delete workspace")
+                        .font(TextStyle::new(15., 600.).family(Family::Sans).lh(20.))
+                        .color(t.text)
+                        .grow(1.),
+                )
+                .child(
+                    row()
+                        .key("settings-delete-workspace-close")
+                        .role("button")
+                        .label("Close")
+                        .focusable(true)
+                        .size(26., 26.)
+                        .center()
+                        .radius(6.)
+                        .hover(t.hover)
+                        .press(t.selected)
+                        .child(rune::icon(&phosphor::X, 14.).color(t.muted))
+                        .on_press_tx(|s: &mut State, tx| {
+                            tx.instant();
+                            s.close_delete_workspace_confirm();
+                        }),
+                ),
+        )
+        .child(description_text(summary, t))
+        .child(
+            col()
+                .w_full()
+                .gap(6.)
+                .child(
+                    text(format!("Type \"{}\" to confirm", s.workspace.name))
+                        .font(TextStyle::new(12.5, 500.).family(Family::Sans).lh(17.))
+                        .color(t.text),
+                )
+                .child(confirm_input)
+                .children(s.settings.delete_workspace_error.as_ref().map(|err| {
+                    text(err)
+                        .key("settings-delete-workspace-error")
+                        .font(TextStyle::new(12., 400.).family(Family::Sans).lh(16.))
+                        .color(t.error)
+                        .wrap()
+                })),
+        )
+        .child(
+            row()
+                .w_full()
+                .pt(4.)
+                .gap(8.)
+                .center_y()
+                .child(el().grow(1.))
+                .child(
+                    action_button("settings-delete-workspace-cancel", "Cancel", false, t)
+                        .on_press_tx(|s: &mut State, tx| {
+                            tx.instant();
+                            s.close_delete_workspace_confirm();
+                        }),
+                )
+                .child(
+                    destructive_button(
+                        "settings-delete-workspace-submit",
+                        "Delete workspace",
+                        true,
+                        !matches_name,
+                        t,
+                    )
+                    .on_press_tx(|s: &mut State, tx| {
+                        tx.instant();
+                        s.confirm_delete_workspace(tx);
+                    }),
+                ),
+        );
+
+    el().key("settings-delete-workspace-scrim")
+        .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+        .fill(Color::BLACK.alpha(if t.dark { 0.42 } else { 0.24 }))
+        .center()
+        .child(dialog)
 }
 
 fn import_export_page(s: &State, t: Theme) -> El {
@@ -939,6 +1628,19 @@ fn import_export_page(s: &State, t: Theme) -> El {
                     },
                 )
             }))
+            .children(
+                (!busy)
+                    .then(|| s.archive_transfer.imported_workspace_id.clone())
+                    .flatten()
+                    .map(|imported_id| {
+                        action_button("open-imported-workspace", "Open workspace", true, t)
+                            .on_press_tx(move |s: &mut State, tx| {
+                                tx.instant();
+                                s.close_settings();
+                                s.switch_workspace(&imported_id);
+                            })
+                    }),
+            )
     });
 
     col()
@@ -1135,7 +1837,8 @@ fn workspace_icon_picker(s: &State, t: Theme) -> El {
             }))
     });
 
-    col()
+    let tab = s.settings.icon_tab;
+    let mut panel = col()
         .key("settings-workspace-icon-picker")
         .w(288.)
         .padding(8.)
@@ -1155,21 +1858,33 @@ fn workspace_icon_picker(s: &State, t: Theme) -> El {
         .child(
             row()
                 .w_full()
-                .gap(6.)
+                .gap(2.)
                 .center_y()
                 .child(
-                    el().grow(1.).min_w(0.).child(
-                        super::inputs::field(
-                            &s.settings.icon_search,
-                            "settings-icon-search",
-                            "Filter emoji…",
-                            t,
-                        )
-                        .label("Filter emoji")
-                        .on_edit(|s: &mut State| &mut s.settings.icon_search)
-                        .on_input_change(|_: &mut State, tx| tx.instant()),
-                    ),
+                    super::page_icon_picker::tab_button(
+                        "settings-icon-tab-emoji",
+                        "Emoji",
+                        tab == crate::page_personalization::PageIconTab::Emoji,
+                        t,
+                    )
+                    .on_press_tx(|s: &mut State, tx| {
+                        tx.instant();
+                        s.set_settings_icon_tab(crate::page_personalization::PageIconTab::Emoji);
+                    }),
                 )
+                .child(
+                    super::page_icon_picker::tab_button(
+                        "settings-icon-tab-custom",
+                        "Custom",
+                        tab == crate::page_personalization::PageIconTab::Custom,
+                        t,
+                    )
+                    .on_press_tx(|s: &mut State, tx| {
+                        tx.instant();
+                        s.set_settings_icon_tab(crate::page_personalization::PageIconTab::Custom);
+                    }),
+                )
+                .child(el().grow(1.))
                 .children((!s.workspace.icon.is_empty()).then(|| {
                     action_button("settings-icon-remove", "Remove", false, t).on_press_tx(
                         |s: &mut State, tx| {
@@ -1178,6 +1893,101 @@ fn workspace_icon_picker(s: &State, t: Theme) -> El {
                         },
                     )
                 })),
+        )
+        .child(el().w_full().h(1.).fill(t.line));
+
+    if tab == crate::page_personalization::PageIconTab::Custom {
+        let generation = s.settings.icon_generation;
+        panel = panel
+            .child(
+                super::page_icon_picker::upload_button(
+                    "settings-icon-upload",
+                    "Upload an image",
+                    t,
+                )
+                .on_press_tx(move |_: &mut State, tx| {
+                    tx.open_file(
+                        FileDialogOptions {
+                            title: "Choose a workspace icon".into(),
+                            ..Default::default()
+                        }
+                        .filter("Images", &["png", "jpg", "jpeg", "webp"]),
+                        move |s: &mut State, result, _| {
+                            if s.settings.icon_generation != generation {
+                                return;
+                            }
+                            match result {
+                                Ok(Some(path)) => s.upload_workspace_icon(false, generation, path),
+                                Ok(None) => {}
+                                Err(error) => s.settings.icon_error = Some(error.to_string()),
+                            }
+                        },
+                    );
+                }),
+            )
+            .child(description_text(
+                "Recommended size is 280 × 280 px. PNG, JPEG, or WebP up to 12 MiB.",
+                t,
+            ));
+        if s.settings.icon_loading {
+            panel = panel.child(description_text("Importing image…", t));
+        }
+        if let Some(error) = &s.settings.icon_error {
+            panel = panel.child(
+                text(error)
+                    .font(TextStyle::new(12., 400.).family(Family::Sans).lh(16.))
+                    .color(t.error)
+                    .wrap(),
+            );
+        }
+        if !s.settings.icon_custom_icons.is_empty() {
+            let mut grid = row().w_full().flex_wrap().gap(2.);
+            for (index, asset) in s.settings.icon_custom_icons.iter().enumerate() {
+                let value = moss_core::format_custom_icon(asset);
+                grid = grid.child(
+                    row()
+                        .key(format!("settings-icon-custom-{index}"))
+                        .size(32., 32.)
+                        .center()
+                        .radius(5.)
+                        .hover(t.hover)
+                        .press(t.selected)
+                        .role("button")
+                        .label("Use uploaded icon")
+                        .focusable(true)
+                        .child(super::custom_icon::render_asset(s, asset, 22., 4., t))
+                        .on_press_tx(move |s: &mut State, tx| {
+                            tx.instant();
+                            s.set_workspace_icon(&value);
+                        }),
+                );
+            }
+            panel = panel.child(
+                col()
+                    .w_full()
+                    .max_h(160.)
+                    .gap(4.)
+                    .scroll(ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(description_text("Uploaded", t))
+                    .child(grid),
+            );
+        }
+        return panel.anchored_fit("settings-workspace-icon", Side::Bottom, Align::Start, 6.);
+    }
+
+    panel
+        .child(
+            super::inputs::field(
+                &s.settings.icon_search,
+                "settings-icon-search",
+                "Filter emoji…",
+                t,
+            )
+            .label("Filter emoji")
+            .on_edit(|s: &mut State| &mut s.settings.icon_search)
+            .on_input_change(|_: &mut State, tx| tx.instant()),
         )
         .child(
             col()

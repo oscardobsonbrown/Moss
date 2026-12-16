@@ -452,6 +452,13 @@ impl State {
                     tab.title.replace_text(&record.title);
                 }
             }
+            if let Some(page_id) = record.page_id.as_deref() {
+                for ancestor in &mut tab.ancestors {
+                    if ancestor.id == page_id {
+                        ancestor.title = record.title.clone();
+                    }
+                }
+            }
         }
         if let Some(peek) = &mut self.record_peek {
             if peek.record.id == record.id {
@@ -461,6 +468,9 @@ impl State {
                     peek.title.replace_text(&record.title);
                 }
             }
+        }
+        if let Some(page_id) = record.page_id.as_deref() {
+            self.sync_recorder_owner_title(page_id, &record.title);
         }
     }
     pub fn edit_record(&mut self, index: usize, prop: Option<String>) {
@@ -886,7 +896,10 @@ impl State {
                 b.block.clone()
             })
             .collect();
-        match self.store.save_editor_blocks_if_unchanged(&peek.page.id, &peek.saved_blocks, &blocks) {
+        match self
+            .store
+            .save_editor_blocks_if_unchanged(&peek.page.id, &peek.saved_blocks, &blocks)
+        {
             Ok(blocks) => {
                 crate::page_covers::sync_saved_image_assets(&mut peek.blocks, &blocks);
                 peek.saved_blocks = blocks.clone();
@@ -908,7 +921,12 @@ impl State {
                 self.sync_gallery_preview(&page_id, &blocks);
                 self.sync_record_content(&page_id, &blocks);
                 self.keep_draft_for_page(&page_id);
-                if self.comments.threads.get(&page_id).is_some_and(|threads| !threads.is_empty()) {
+                if self
+                    .comments
+                    .threads
+                    .get(&page_id)
+                    .is_some_and(|threads| !threads.is_empty())
+                {
                     self.load_comments(&page_id);
                 }
             }
@@ -1003,7 +1021,12 @@ pub fn poll(s: &mut State, time: f64, tx: &mut rune::Tx) -> bool {
         tx.instant();
         return true;
     }
-    shared_changed || draft_changed || caret_changed || computed_changed || summaries_changed || window_changed
+    shared_changed
+        || draft_changed
+        || caret_changed
+        || computed_changed
+        || summaries_changed
+        || window_changed
 }
 
 #[cfg(test)]

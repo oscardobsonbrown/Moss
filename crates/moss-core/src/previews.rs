@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 const PREVIEW_SQL: &str = "SELECT r.id, COALESCE((
                 SELECT substr(json_extract(b.data, '$.text'), 1, 512)
                 FROM blocks b WHERE b.page_id=p.id
-                ORDER BY b.sort_order, b.id LIMIT 1
+                ORDER BY b.rank, b.sort_order, b.id LIMIT 1
              ), '')
              FROM json_each(?2) requested
              CROSS JOIN records r ON r.id=requested.value

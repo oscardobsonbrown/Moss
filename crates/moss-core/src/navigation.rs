@@ -29,6 +29,14 @@ pub enum PagePosition<'a> {
     Before(&'a PageCursor),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct BreadcrumbItem {
+    pub id: String,
+    pub title: String,
+    pub icon: String,
+    pub kind: crate::PageKind,
+}
+
 #[derive(Clone, Debug)]
 pub struct PageChild {
     pub page: Page,
@@ -338,6 +346,41 @@ impl Store {
             previous,
             next,
         })
+    }
+
+    /// Return live ancestor pages for `page_id`, ordered root-first and excluding `page_id`.
+    pub fn page_ancestors(&self, workspace_id: &str, page_id: &str) -> Result<Vec<BreadcrumbItem>> {
+        let mut statement = self.conn.prepare_cached(
+            "WITH RECURSIVE chain(id, parent_id, data, depth) AS (
+                SELECT p.id, p.parent_id, p.data, 0
+                FROM pages p
+                WHERE p.id = ?1 AND p.workspace_id = ?2 AND p.deleted_at IS NULL
+                UNION ALL
+                SELECT parent.id, parent.parent_id, parent.data, chain.depth + 1
+                FROM pages parent
+                JOIN chain ON parent.id = chain.parent_id
+                WHERE parent.workspace_id = ?2 AND parent.deleted_at IS NULL AND chain.depth < 64
+            )
+            SELECT data FROM chain WHERE depth > 0 ORDER BY depth DESC",
+        )?;
+        let rows = statement.query_map(params![page_id, workspace_id], |row| {
+            decode::<Page>(row.get(0)?)
+        })?;
+        let mut seen = std::collections::HashSet::new();
+        seen.insert(page_id.to_owned());
+        let mut items = Vec::new();
+        for row in rows {
+            let page = row?;
+            if seen.insert(page.id.clone()) {
+                items.push(BreadcrumbItem {
+                    id: page.id,
+                    title: page.title,
+                    icon: page.icon,
+                    kind: page.kind,
+                });
+            }
+        }
+        Ok(items)
     }
 
     /// Keep empty-search suggestions independent of the loaded sidebar branches.

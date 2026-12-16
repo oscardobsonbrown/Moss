@@ -4,23 +4,28 @@ use crate::text_colors::Channel;
 use moss_core::BlockKind;
 use rune::*;
 
-pub fn side(s: &State, cx: &Cx<State>, t: Theme, width: f32) -> Option<El> {
+pub fn side(s: &State, cx: &Cx<State>, t: Theme, width: f32, right_inset: f32) -> Option<El> {
     let peek = s.record_peek.as_ref()?;
     if peek.mode != PeekMode::Side {
         return None;
     }
+    let top_inset = if s.focus_mode.enabled {
+        0.
+    } else {
+        super::CHROME_EDGE
+    };
     Some(
-        panel(s, cx, t)
-            .key("record-peek-side")
-            .w(width)
-            .min_w(width)
-            .h_full()
-            .child(
-                el().key("record-peek-divider")
-                    .w(1.)
-                    .pin(Some(0.), Some(0.), None, Some(0.))
-                    .fill(t.line),
-            ),
+        super::side_sheet::sheet(
+            "record-peek-side",
+            width,
+            top_inset,
+            right_inset,
+            Some("record-peek-divider"),
+            "Record side peek",
+            t,
+            [panel(s, cx, t).w_full().grow(1.).min_h(0.)],
+        )
+        .raise(),
     )
 }
 
@@ -43,6 +48,7 @@ pub fn center(s: &State, cx: &Cx<State>, t: Theme) -> Option<El> {
         el().key("record-peek-scrim")
             .pin(Some(0.), Some(0.), Some(0.), Some(0.))
             .fill(Color::BLACK.alpha(0.28))
+            .transition(super::motion::scrim())
             .center()
             .on_press(|s: &mut State| {
                 s.dismiss_cell_picker();
@@ -60,6 +66,7 @@ pub fn center(s: &State, cx: &Cx<State>, t: Theme) -> Option<El> {
                     .shadow(12., 40., Color::BLACK.alpha(0.18))
                     .role("dialog")
                     .label("Record page")
+                    .transition(super::motion::modal())
                     .modal(true, |s: &mut State| {
                         s.dismiss_cell_picker();
                         s.close_peek();
@@ -142,7 +149,13 @@ fn panel(s: &State, cx: &Cx<State>, t: Theme) -> El {
                                     .hover(t.hover)
                                     .size(40., 56.)
                                     .center_y()
-                                    .child(t.sized_label(&peek.page.icon, 40., t.text))
+                                    .child(super::custom_icon::render(
+                                        s,
+                                        &peek.page.icon,
+                                        40.,
+                                        t.text,
+                                        t,
+                                    ))
                             };
                             control
                                 .role("button")
@@ -182,8 +195,13 @@ fn panel(s: &State, cx: &Cx<State>, t: Theme) -> El {
         .child(el().h(22.));
     let selection_page = page_id.clone();
     let list_meta = super::editor_layout::list_items(&peek.blocks, scale);
-    let mut block_views = Vec::with_capacity(peek.blocks.len());
+    let visible = super::editor_layout::visible_block_mask(&peek.blocks);
+    let mut block_views: Vec<Option<El>> = Vec::with_capacity(peek.blocks.len());
     for (i, (block, (number, marker_width))) in peek.blocks.iter().zip(list_meta).enumerate() {
+        if !visible[i] {
+            block_views.push(None);
+            continue;
+        }
         let view = (|| {
             let kind = block.block.kind;
             if kind == BlockKind::Image {
@@ -233,6 +251,9 @@ fn panel(s: &State, cx: &Cx<State>, t: Theme) -> El {
                         s.error = Some(error.to_string());
                     }
                 });
+            }
+            if kind == BlockKind::Audio {
+                return super::recorder::audio_block_peek(s, &peek.page.id, block, t);
             }
             if kind == BlockKind::SimpleTable {
                 return super::simple_table::view(s, &block.block, true, t);
@@ -304,14 +325,14 @@ fn panel(s: &State, cx: &Cx<State>, t: Theme) -> El {
         } else {
             row
         };
-        block_views.push(super::editor_layout::decorate_for(
+        block_views.push(Some(super::editor_layout::decorate_for(
             s,
             page_id,
             &block.block.id,
             row,
             t,
             true,
-        ));
+        )));
     }
     content = content
         .children(super::editor_layout::group_peek(s, peek, block_views, t))

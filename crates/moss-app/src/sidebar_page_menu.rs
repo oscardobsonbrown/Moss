@@ -83,6 +83,7 @@ impl State {
                 cached.updated_at = page.updated_at.clone();
             }
         }
+        self.sync_page_breadcrumb(&page);
         self.sidebar_favorites.update_page(&page);
         self.sidebar_tree.update_page(&page);
         self.sidebar_sections.update_page(&page);
@@ -168,10 +169,12 @@ impl State {
                 if let Some(item) = self.pages.iter_mut().find(|p| p.id == id) {
                     *item = page.clone();
                 }
+                self.sync_page_breadcrumb(&page);
                 self.sidebar_tree.update_page(&page);
                 self.sidebar_favorites.update_page(&page);
                 self.sidebar_sections.update_page(&page);
                 self.update_child_page(&page);
+                self.sync_recorder_owner_title(&page.id, &page.title);
                 self.sidebar_page_menu = None;
                 true
             }
@@ -249,12 +252,35 @@ impl State {
             self.sidebar_page_error("A record draft could not be saved.".into());
             return false;
         }
+        let recorder_session_affected = self
+            .recorder
+            .session
+            .as_ref()
+            .and_then(|sess| self.is_descendant(&sess.owner_page_id, id).ok())
+            .unwrap_or(false);
+        let recorder_sheet_affected = self
+            .recorder
+            .sheet
+            .page_id
+            .as_deref()
+            .and_then(|pid| self.is_descendant(pid, id).ok())
+            .unwrap_or(false);
         if !self.save_affected_tabs(&affected) {
             return false;
         }
         if let Err(error) = self.store.delete_page(id) {
             self.sidebar_page_error(format!("Page was not moved to Trash: {error}"));
             return false;
+        }
+        if recorder_session_affected {
+            self.recorder_dismiss();
+        }
+        if recorder_sheet_affected {
+            self.close_transcript_sheet();
+            self.recorder.sheet.page_id = None;
+            self.recorder.sheet.recording_id = None;
+            self.recorder.sheet.segments.clear();
+            self.recorder.sheet.prior_duration_ms = 0;
         }
         let active_page = self.tab().map(|tab| tab.page.id.clone());
         let old_active = self.active;

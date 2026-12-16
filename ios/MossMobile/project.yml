@@ -52,6 +52,7 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         NSPhotoLibraryUsageDescription: "Moss attaches local photos to pages and database items."
+        NSCameraUsageDescription: "Moss scans pairing QR codes to enable end-to-end encrypted sync."
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.moss.mobile

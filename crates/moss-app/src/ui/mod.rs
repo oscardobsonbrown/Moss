@@ -10,6 +10,7 @@ mod chart;
 mod charts;
 mod child_pages;
 pub(crate) mod comments;
+mod custom_icon;
 mod dashboard;
 mod database;
 mod database_new;
@@ -32,6 +33,7 @@ mod map_clusters;
 mod map_controls;
 mod menu;
 mod metadata_menu;
+pub(crate) mod motion;
 mod overlays;
 mod page_cover;
 mod page_creation;
@@ -46,8 +48,10 @@ pub(crate) mod property_visibility;
 mod record_icon;
 mod record_metadata;
 mod record_peek;
+mod recorder;
 mod settings;
 mod shell;
+mod side_sheet;
 mod sidebar_actions;
 mod sidebar_section_menu;
 mod sidebar_sections;
@@ -64,6 +68,7 @@ mod workspace_picker;
 use crate::state::State;
 use rune::*;
 pub(crate) const CHROME_EDGE: f32 = 40.;
+pub(crate) const PAGE_TOOLBAR_HEIGHT: f32 = 42.;
 pub(crate) const COLLAPSED_SIDEBAR_WIDTH: f32 = 44.;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -76,10 +81,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .record_peek
         .as_ref()
         .is_some_and(|peek| peek.mode == crate::state::PeekMode::Side);
-    // A side peek needs room for both page panes at the minimum window size.
-    let resize_width = window_width - if has_side_peek { 240. } else { 0. };
+    let focus = s.focus_mode.enabled;
+    let resize_width = window_width;
     let expanded_sidebar_width = s.sidebar_width(resize_width);
-    let sidebar_width = if s.sidebar_collapsed() {
+    let sidebar_width = if focus {
+        0.
+    } else if s.sidebar_collapsed() {
         COLLAPSED_SIDEBAR_WIDTH
     } else {
         expanded_sidebar_width
@@ -120,7 +127,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         0.
     };
     let peek_width = if has_side_peek {
-        (available_width / 2.).min(420.)
+        let min_sidebar = if focus { 0. } else { COLLAPSED_SIDEBAR_WIDTH };
+        let max_overlay = (window_width - min_sidebar - comments_width).max(240.);
+        (available_width * 0.5)
+            .clamp(side_sheet::DEFAULT_WIDTH, 420.)
+            .min(max_overlay)
     } else {
         0.
     };
@@ -130,14 +141,27 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .key("root")
         .w_full()
         .h_full()
-        .fill(t.sidebar)
+        .fill(if focus { t.bg } else { t.sidebar })
         .color(t.text)
         .motion(Spring::NONE)
         .hover_motion_within(Anim::INSTANT, Anim::INSTANT);
-    if s.sidebar_collapsed() || s.sidebar_keyboard_controls {
-        root = root.on_pointer_move(|s: &mut State, point| {
+    if focus || s.sidebar_collapsed() || s.sidebar_keyboard_controls {
+        root = root.on_pointer_move_local(move |s: &mut State, point, tx| {
+            let had_keyboard = s.sidebar_keyboard_controls;
             s.sidebar_keyboard_controls = false;
-            s.sidebar_reveal_pointer(point.x, point.y);
+            s.sidebar_reveal_pointer(point.window_x, point.window_y);
+            let focus_changed = s.focus_pointer_move(
+                point.window_x,
+                point.window_y,
+                expanded_sidebar_width,
+                window_width,
+                tx,
+            );
+            if focus_changed {
+                tx.animated();
+            } else if !had_keyboard {
+                tx.live_only();
+            }
         });
     }
     root.on_paste_content(|s: &mut State, content, tx| {
@@ -159,11 +183,24 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         if s.paste_editor_image_content(anchor.as_deref(), peek, content) {
             s.editor_selection = None;
             tx.instant();
+        } else if s.paste_into_editor_selection(peek, content, Some(tx)) {
+            tx.instant();
         }
     })
     .on_key(|s: &mut State, event, tx| {
         if event.key == Key::Tab {
             s.sidebar_keyboard_controls = true;
+        }
+        if event.key == Key::Tab && s.focus_mode.enabled {
+            if s.focus_mode.sidebar_visible {
+                s.open_focus_sidebar_for_keyboard();
+            }
+            if s.focus_mode.tabs_visible {
+                s.open_focus_tabs_for_keyboard();
+            }
+            if s.focus_mode.actions_visible {
+                s.open_focus_actions_for_keyboard();
+            }
         }
         if event.key == Key::Tab && s.sidebar_collapsed() && s.sidebar_reveal.visible {
             s.open_sidebar_reveal_for_keyboard();
@@ -171,20 +208,19 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         tx.instant();
         false
     })
-    .child(shell::titlebar(s, cx, t, sidebar_width))
+    .children((!focus).then(|| shell::titlebar(s, cx, t, sidebar_width)))
     .child(
         row()
             .w_full()
             .grow(1.)
             .min_h(0.)
-            .child(el().w(sidebar_width).min_w(sidebar_width).h_full())
+            .children((!focus).then(|| el().w(sidebar_width).min_w(sidebar_width).h_full()))
             .child(shell::content(
                 s,
                 cx,
                 t,
-                (available_width - peek_width - comments_width).max(0.),
+                (available_width - comments_width).max(0.),
             ))
-            .children(record_peek::side(s, cx, t, peek_width))
             .children(
                 (!center_peek_comments)
                     .then(|| comments::panel(s, t, comments_width))
@@ -197,12 +233,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             ),
     )
     .children(
-        (!s.sidebar_collapsed()).then(|| shell::sidebar_resize(s, t, sidebar_width, resize_width)),
+        (!focus && !s.sidebar_collapsed())
+            .then(|| shell::sidebar_resize(s, t, sidebar_width, resize_width)),
     )
     // Sticky and frozen Table cells are raised. Raise the later root
     // overlays too, so both paint and pointer input follow overlay order.
-    .child(sidebar_surface::view(s, t, expanded_sidebar_width).raise())
+    .children(sidebar_surface::view(s, cx, t, expanded_sidebar_width).map(El::raise))
+    .children(shell::focus_tabs_chrome(s, cx, t).map(El::raise))
+    .children(shell::focus_actions_chrome(s, t).map(El::raise))
+    .children(record_peek::side(s, cx, t, peek_width, comments_width))
     .children(record_peek::center(s, cx, t).map(El::raise))
+    .children(recorder::floating_pill(s, t, sidebar_width, comments_width).map(El::raise))
     .children(text_toolbar::view(s, cx, t).map(El::raise))
     .children(database_new::menu(s, t).map(El::raise))
     .children(database::undated_overlay(s, t).map(El::raise))
@@ -230,6 +271,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     .children(map_clusters::popup(s, t).map(El::raise))
     .children(map_controls::popup(s, t).map(El::raise))
     .children(block_commands::popup(s, t).map(El::raise))
+    .children(recorder::conflict_popup(s, t).map(El::raise))
     .children(software_update::toast(s, t).map(El::raise))
 }
 

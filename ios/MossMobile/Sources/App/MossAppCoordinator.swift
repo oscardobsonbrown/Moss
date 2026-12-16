@@ -104,6 +104,8 @@ public final class MossAppCoordinator {
     public let navigationController: MossNavigationController
     public private(set) var activeWorkspaceId: String = ""
     private var rootShell: RootShellViewController?
+    private var syncPollTimer: Timer?
+    private var lastObservedRemoteGen: UInt64 = 0
 
     public init(window: UIWindow, bridge: MossBridge = .shared) {
         self.window = window
@@ -135,7 +137,38 @@ public final class MossAppCoordinator {
             self?.composeNewPage()
         }
         window.rootViewController = navigationController
+        startSyncObserver()
         applyLaunchRouteIfRequested()
+    }
+
+    public func handleSceneWillEnterForeground() {
+        if let st = try? bridge.syncStatus(), st.enabled {
+            _ = try? bridge.syncNow()
+            pollRemoteSyncUpdates()
+        }
+    }
+
+    public func startSyncObserver() {
+        syncPollTimer?.invalidate()
+        if let st = try? bridge.syncStatus() {
+            lastObservedRemoteGen = st.remoteCommitGen
+        }
+        syncPollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.pollRemoteSyncUpdates()
+            }
+        }
+    }
+
+    private func pollRemoteSyncUpdates() {
+        guard let st = try? bridge.syncStatus(), st.enabled else { return }
+        if st.remoteCommitGen != lastObservedRemoteGen {
+            lastObservedRemoteGen = st.remoteCommitGen
+            if let snap = try? bridge.homeSnapshot(workspaceId: activeWorkspaceId) {
+                activeWorkspaceId = snap.activeWorkspace.id
+            }
+            notifyDataChanged()
+        }
     }
 
     private func applyLaunchRouteIfRequested() {

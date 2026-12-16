@@ -222,6 +222,11 @@ impl Store {
     }
     pub fn create_workspace(&mut self, name: &str, icon: &str) -> Result<Workspace> {
         nonempty(name)?;
+        if icon.starts_with(crate::CUSTOM_ICON_PREFIX) {
+            let asset =
+                crate::custom_icon_asset(icon).ok_or_else(|| invalid("invalid workspace icon"))?;
+            self.read_cover_image(asset)?;
+        }
         let w = Workspace {
             id: new_id(),
             name: name.into(),
@@ -238,6 +243,11 @@ impl Store {
         nonempty(id)?;
         let trimmed = name.trim();
         nonempty(trimmed)?;
+        if icon.starts_with(crate::CUSTOM_ICON_PREFIX) {
+            let asset =
+                crate::custom_icon_asset(icon).ok_or_else(|| invalid("invalid workspace icon"))?;
+            self.read_cover_image(asset)?;
+        }
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -261,6 +271,130 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(updated)
+    }
+    pub fn workspace_counts(&self, workspace_id: &str) -> Result<(u64, u64)> {
+        nonempty(workspace_id)?;
+        let (pages, databases): (i64, i64) = self.conn.query_row(
+            "SELECT \
+                COUNT(CASE WHEN json_extract(data,'$.kind') <> 'record' THEN 1 END), \
+                COUNT(CASE WHEN json_extract(data,'$.kind') = 'database' THEN 1 END) \
+             FROM pages WHERE workspace_id=?1",
+            [workspace_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok((pages.max(0) as u64, databases.max(0) as u64))
+    }
+    pub fn delete_workspace(&mut self, id: &str) -> Result<()> {
+        nonempty(id)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let exists: bool = tx
+            .query_row("SELECT 1 FROM workspaces WHERE id=?1", [id], |_| Ok(()))
+            .optional()?
+            .is_some();
+        if !exists {
+            return Err(invalid("workspace does not exist"));
+        }
+        let total: i64 = tx.query_row("SELECT COUNT(*) FROM workspaces", [], |row| row.get(0))?;
+        if total <= 1 {
+            return Err(invalid("cannot delete the last workspace"));
+        }
+
+        let mut candidate_assets = std::collections::BTreeSet::new();
+        {
+            let mut stmt = tx.prepare(
+                "SELECT json_extract(data,'$.cover.asset') FROM pages \
+                 WHERE workspace_id=?1 AND json_extract(data,'$.cover.kind')='image'",
+            )?;
+            for digest in stmt.query_map([id], |row| row.get::<_, Option<String>>(0))? {
+                if let Some(digest) = digest? {
+                    candidate_assets.insert(digest);
+                }
+            }
+        }
+        {
+            let mut stmt = tx.prepare(
+                "SELECT json_extract(b.data,'$.config.asset') FROM blocks b \
+                 JOIN pages p ON p.id=b.page_id \
+                 WHERE p.workspace_id=?1 AND json_extract(b.data,'$.kind')='image'",
+            )?;
+            for digest in stmt.query_map([id], |row| row.get::<_, Option<String>>(0))? {
+                if let Some(digest) = digest? {
+                    candidate_assets.insert(digest);
+                }
+            }
+        }
+        {
+            let mut stmt = tx.prepare(
+                "SELECT json_extract(before_json,'$.config.asset'), json_extract(after_json,'$.config.asset') \
+                 FROM change_history WHERE workspace_id=?1 AND entity_kind='block'",
+            )?;
+            for pair in stmt.query_map([id], |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                ))
+            })? {
+                let (before, after) = pair?;
+                if let Some(digest) = before {
+                    candidate_assets.insert(digest);
+                }
+                if let Some(digest) = after {
+                    candidate_assets.insert(digest);
+                }
+            }
+        }
+
+        tx.execute("DELETE FROM workspaces WHERE id=?1", [id])?;
+        tx.execute("DELETE FROM search_fts WHERE workspace_id=?1", [id])?;
+
+        let mut removable_assets = Vec::new();
+        if !candidate_assets.is_empty() {
+            let mut still_in_pages = tx.prepare(
+                "SELECT 1 FROM pages WHERE json_extract(data,'$.cover.kind')='image' \
+                 AND json_extract(data,'$.cover.asset')=?1 LIMIT 1",
+            )?;
+            let mut still_in_blocks = tx.prepare(
+                "SELECT 1 FROM blocks WHERE json_extract(data,'$.kind')='image' \
+                 AND json_extract(data,'$.config.asset')=?1 LIMIT 1",
+            )?;
+            let mut still_in_history = tx.prepare(
+                "SELECT 1 FROM change_history WHERE entity_kind='block' \
+                 AND (json_extract(before_json,'$.config.asset')=?1 \
+                      OR json_extract(after_json,'$.config.asset')=?1) LIMIT 1",
+            )?;
+            for digest in candidate_assets {
+                if !crate::page_covers::valid_digest(&digest) {
+                    continue;
+                }
+                let referenced = still_in_pages
+                    .query_row([&digest], |_| Ok(()))
+                    .optional()?
+                    .is_some()
+                    || still_in_blocks
+                        .query_row([&digest], |_| Ok(()))
+                        .optional()?
+                        .is_some()
+                    || still_in_history
+                        .query_row([&digest], |_| Ok(()))
+                        .optional()?
+                        .is_some();
+                if !referenced {
+                    removable_assets.push(digest);
+                }
+            }
+        }
+
+        tx.commit()?;
+        clear_db_cache();
+
+        for digest in removable_assets {
+            if let Ok(path) = crate::page_covers::asset_path(&self.conn, &digest) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+        Ok(())
     }
     pub fn list_pages(&self, workspace_id: &str) -> Result<Vec<Page>> {
         collect_json(&mut self.conn.prepare("SELECT data FROM pages WHERE workspace_id=?1 AND deleted_at IS NULL AND json_extract(data,'$.kind') <> 'record' ORDER BY json_extract(data,'$.created_at'),id")?, [workspace_id])
@@ -504,7 +638,7 @@ impl Store {
         collect_json(
             &mut self
                 .conn
-                .prepare("SELECT data FROM blocks WHERE page_id=?1 ORDER BY sort_order,id")?,
+                .prepare("SELECT data FROM blocks WHERE page_id=?1 ORDER BY rank,sort_order,id")?,
             [page_id],
         )
     }
@@ -588,8 +722,9 @@ impl Store {
         }
         if let Some(expected) = expected {
             let current: Vec<Block> = collect_json(
-                &mut tx
-                    .prepare("SELECT data FROM blocks WHERE page_id=?1 ORDER BY sort_order,id")?,
+                &mut tx.prepare(
+                    "SELECT data FROM blocks WHERE page_id=?1 ORDER BY rank,sort_order,id",
+                )?,
                 [page_id],
             )?;
             let mut base = expected.to_vec();
@@ -648,18 +783,91 @@ impl Store {
         }
         crate::history::record_block_changes(&tx, &page, &saved, actor.as_ref(), coalesce)?;
         crate::comments::update_block_anchors(&tx, page_id, &saved)?;
-        tx.execute("DELETE FROM blocks WHERE page_id=?1", [page_id])?;
+        // Load existing rows so unchanged blocks keep their fractional ranks and avoid redundant writes.
+        let mut existing_rows: std::collections::HashMap<String, (i64, String, String)> =
+            std::collections::HashMap::new();
+        {
+            let mut stmt =
+                tx.prepare("SELECT id, sort_order, rank, data FROM blocks WHERE page_id=?1")?;
+            let rows = stmt.query_map([page_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })?;
+            for row in rows {
+                let (id, sort_order, rank, data) = row?;
+                existing_rows.insert(id, (sort_order, rank, data));
+            }
+        }
+        // Compute order consistent with (sort_order, id) while preserving existing fractional ranks.
+        let mut order_indices: Vec<usize> = (0..saved.len()).collect();
+        order_indices.sort_by(|&a, &b| {
+            saved[a]
+                .sort_order
+                .cmp(&saved[b].sort_order)
+                .then_with(|| saved[a].id.cmp(&saved[b].id))
+        });
+        let ordered_ids: Vec<String> = order_indices
+            .iter()
+            .map(|&idx| saved[idx].id.clone())
+            .collect();
+        let existing_ranks: std::collections::HashMap<String, String> = existing_rows
+            .iter()
+            .map(|(id, (_, rank, _))| (id.clone(), rank.clone()))
+            .collect();
+        let assigned_ranks = crate::block_rank::assign_ranks(&existing_ranks, &ordered_ids);
+        let rank_by_id: std::collections::HashMap<&str, &str> = ordered_ids
+            .iter()
+            .zip(assigned_ranks.iter())
+            .map(|(id, rank)| (id.as_str(), rank.as_str()))
+            .collect();
+
+        let keep_ids: std::collections::HashSet<&str> =
+            saved.iter().map(|b| b.id.as_str()).collect();
+        for old_id in existing_rows.keys() {
+            if !keep_ids.contains(old_id.as_str()) {
+                tx.execute("DELETE FROM blocks WHERE id=?1", [old_id])?;
+            }
+        }
         for b in &saved {
-            tx.execute(
-                "INSERT INTO blocks(id,page_id,sort_order,data) VALUES(?1,?2,?3,?4)",
-                params![b.id, page_id, b.sort_order, encode(b)?],
-            )?;
-            search::index(
-                &tx,
-                &format!("block:{}", b.id),
-                &page,
-                &format!("{} {}", b.text, b.config),
-            )?;
+            let new_rank = rank_by_id[b.id.as_str()];
+            let encoded = encode(b)?;
+            match existing_rows.get(&b.id) {
+                Some((old_sort, old_rank, old_data))
+                    if *old_sort == b.sort_order
+                        && old_rank == new_rank
+                        && *old_data == encoded =>
+                {
+                    // Identical row: skip SQL write and FTS churn.
+                }
+                Some(_) => {
+                    tx.execute(
+                        "UPDATE blocks SET sort_order=?1, rank=?2, data=?3 WHERE id=?4",
+                        params![b.sort_order, new_rank, encoded, b.id],
+                    )?;
+                    search::index(
+                        &tx,
+                        &format!("block:{}", b.id),
+                        &page,
+                        &format!("{} {}", b.text, b.config),
+                    )?;
+                }
+                None => {
+                    tx.execute(
+                        "INSERT INTO blocks(id,page_id,sort_order,rank,data) VALUES(?1,?2,?3,?4,?5)",
+                        params![b.id, page_id, b.sort_order, new_rank, encoded],
+                    )?;
+                    search::index(
+                        &tx,
+                        &format!("block:{}", b.id),
+                        &page,
+                        &format!("{} {}", b.text, b.config),
+                    )?;
+                }
+            }
         }
         tx.commit()?;
         Ok(saved)

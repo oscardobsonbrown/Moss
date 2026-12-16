@@ -478,7 +478,8 @@ fn all_six_views_show_the_same_saved_record_on_the_first_frame() {
         .clone();
     let mut record = s.tab().unwrap().records[0].clone();
     record.values.insert(status, json!("In progress"));
-    record.values.insert(date, json!("2026-11-07"));
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    record.values.insert(date, json!(today));
     s.store.save_record(&record).unwrap();
     s.query_records();
     let mut rt = Runtime::new(
@@ -945,10 +946,7 @@ fn table_inline_grid_and_keyboard_selection_stay_stable() {
     );
     assert!(rt.state.property_picker().is_none());
     press(&mut rt, Key::Enter);
-    assert_eq!(
-        rt.state.property_picker().unwrap().property_id,
-        status
-    );
+    assert_eq!(rt.state.property_picker().unwrap().property_id, status);
     press(&mut rt, Key::Escape);
     rt.frame(1. / 120.);
     rt.state.edit_record_property(&record, Some(date.clone()));
@@ -1158,7 +1156,9 @@ fn calendar_and_timeline_no_date_lists_search_and_open_records() {
         }
         rt.invalidate();
         rt.frame(1. / 120.);
-        if view == 2 { click(&mut rt, "db-view-settings"); }
+        if view == 2 {
+            click(&mut rt, "db-view-settings");
+        }
         click(&mut rt, &format!("{prefix}-no-date"));
         assert!(rt.find(&format!("{prefix}-no-date-search")).is_some());
         press(&mut rt, Key::Text("Find".into()));

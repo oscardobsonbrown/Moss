@@ -30,16 +30,22 @@ mod database_properties;
 mod database_views;
 #[path = "../src/drafts.rs"]
 mod drafts;
+#[path = "../src/editor_clipboard.rs"]
+mod editor_clipboard;
 #[path = "../src/editor_commands.rs"]
 mod editor_commands;
 #[path = "../src/editor_drag.rs"]
 mod editor_drag;
 #[path = "../src/editor_selection.rs"]
 mod editor_selection;
+#[path = "../src/editor_undo.rs"]
+mod editor_undo;
 #[path = "../src/emoji_catalog.rs"]
 mod emoji_catalog;
 #[path = "../src/filter_builder.rs"]
 mod filter_builder;
+#[path = "../src/focus_mode.rs"]
+mod focus_mode;
 #[path = "../src/fonts.rs"]
 mod fonts;
 #[path = "../src/graph_block.rs"]
@@ -78,6 +84,8 @@ mod place_property;
 mod property_controls;
 #[path = "../src/record_open.rs"]
 mod record_open;
+#[path = "../src/recorder.rs"]
+mod recorder;
 #[path = "../src/records.rs"]
 mod records;
 #[path = "../src/relation_titles.rs"]
@@ -119,6 +127,8 @@ mod ui;
 mod updater;
 #[path = "../src/view_management.rs"]
 mod view_management;
+#[path = "../src/workspace_windows.rs"]
+mod workspace_windows;
 use rune::*;
 use state::State;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

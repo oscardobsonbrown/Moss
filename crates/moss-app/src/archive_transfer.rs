@@ -14,8 +14,9 @@ use std::{
 pub struct ArchiveTransfer {
     pub busy: bool,
     pub status: Option<String>,
+    pub imported_workspace_id: Option<String>,
     wake: Option<Waker>,
-    receiver: Option<mpsc::Receiver<Result<bool, String>>>,
+    receiver: Option<mpsc::Receiver<Result<Option<String>, String>>>,
     cancel: Option<Arc<AtomicBool>>,
 }
 impl ArchiveTransfer {
@@ -42,6 +43,7 @@ impl State {
             return;
         }
         self.archive_transfer.busy = true;
+        self.archive_transfer.imported_workspace_id = None;
         self.archive_transfer.status = Some(
             if importing {
                 "Importing workspace…"
@@ -65,7 +67,7 @@ impl State {
                         .and_then(|mut store| {
                             store
                                 .import_workspace_from_file_cancellable(path, &cancel)
-                                .map(|_| true)
+                                .map(|workspace| Some(workspace.id))
                                 .map_err(|e| e.to_string())
                         })
                 } else {
@@ -74,7 +76,7 @@ impl State {
                         .and_then(|store| {
                             store
                                 .export_workspace_to_file_cancellable(&workspace, path, &cancel)
-                                .map(|_| false)
+                                .map(|_| None)
                                 .map_err(|e| e.to_string())
                         })
                 }
@@ -104,13 +106,19 @@ pub fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     s.archive_transfer.cancel = None;
     s.archive_transfer.busy = false;
     s.archive_transfer.status = Some(match result {
-        Ok(true) => {
+        Ok(Some(imported_id)) => {
             if let Ok(workspaces) = s.store.list_workspaces() {
                 s.workspaces = workspaces;
             }
-            "Workspace imported. Restart Moss to open it.".into()
+            s.broadcast_workspaces();
+            if s.ensure_workspace_window(&imported_id) {
+                s.archive_transfer.imported_workspace_id = Some(imported_id);
+                "Workspace imported. Ready to open.".into()
+            } else {
+                "Workspace imported. Restart Moss to open it.".into()
+            }
         }
-        Ok(false) => "Workspace exported.".into(),
+        Ok(None) => "Workspace exported.".into(),
         Err(error) if error.contains("archive transfer cancelled") => {
             "Archive transfer cancelled.".into()
         }

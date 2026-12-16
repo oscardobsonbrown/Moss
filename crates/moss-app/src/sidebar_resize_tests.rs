@@ -152,30 +152,26 @@ fn database_views_and_side_peek_fit_after_sidebar_and_window_resize() {
         }
     }
     rt.state.select_database_view(0);
+    rt.invalidate();
+    rt.frame(1.);
+    let pane_before = rect(&rt, "content");
     rt.state.create_peek(Default::default());
     rt.state.record_peek.as_mut().unwrap().mode = state::PeekMode::Side;
     rt.invalidate();
     rt.frame(1.);
     let pane = rect(&rt, "content");
     let peek = rect(&rt, "record-peek-side");
-    assert_eq!(pane[0], 210.);
-    assert_eq!(pane[2], 320.);
-    assert_eq!(peek[0], pane[0] + pane[2]);
+    // Side peek overlays the right edge using the shared sheet without reflowing sidebar or content.
+    assert_eq!(pane, pane_before);
+    aligned(&rt, 450., 850.);
     assert_eq!(peek[0] + peek[2], 850.);
-    for key in ["db-new", "db-filter"]
-        .into_iter()
-        .chain(rt.find("db-views").is_some().then_some("db-views"))
-    {
-        let r = rect(&rt, key);
-        assert!(
-            r[0] >= pane[0] && r[0] + r[2] <= peek[0] + 1.,
-            "{key}: {r:?}"
-        );
-    }
+    assert_eq!(peek[1], pane[1]);
+    assert_eq!(peek[3], pane[3]);
     rt.state.close_peek();
     rt.invalidate();
     rt.frame(1.);
     aligned(&rt, 450., 850.);
+    assert_eq!(rect(&rt, "content"), pane_before);
     drop(rt);
     std::fs::remove_dir_all(path).unwrap();
 }

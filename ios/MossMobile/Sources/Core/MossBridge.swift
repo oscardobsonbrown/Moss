@@ -474,4 +474,28 @@ public final class MossBridge {
     public func removePerson(id: String) throws {
         let _: JSONValue = try invoke("remove_person", payload: ["id": id])
     }
+
+    // MARK: - Local-First Cloud Sync
+
+    public static let defaultSyncRelayURL = "https://moss-sync-relay.oscardobsonbrown.workers.dev"
+
+    public func syncStatus() throws -> SyncStatusPayload {
+        try invoke("sync_status")
+    }
+
+    public func syncCreateVault(relayUrl: String = defaultSyncRelayURL) throws -> SyncStatusPayload {
+        try invoke("sync_create_vault", payload: ["relay_url": relayUrl])
+    }
+
+    public func syncPairVault(pairingUri: String) throws -> SyncStatusPayload {
+        try invoke("sync_pair_vault", payload: ["pairing_uri": pairingUri])
+    }
+
+    public func syncNow() throws -> SyncStatusPayload {
+        try invoke("sync_now")
+    }
+
+    public func syncDisconnect() throws -> SyncStatusPayload {
+        try invoke("sync_disconnect")
+    }
 }

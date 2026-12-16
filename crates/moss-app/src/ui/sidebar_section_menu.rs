@@ -282,7 +282,7 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                         if page.icon.is_empty() {
                             rune::icon(&phosphor::FILE, 16.).color(t.muted)
                         } else {
-                            t.sized_label(&page.icon, 16., t.text)
+                            super::custom_icon::render(s, &page.icon, 16., t.text, t)
                         },
                         t,
                     )
@@ -362,7 +362,7 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
             .label(title)
             .focus_return(&current.anchor)
             .modal(true, |s: &mut State| s.sidebar_section_menu = None)
-            .transition(Transition::opacity())
+            .transition(super::motion::popover(Side::Right, Align::Start))
             .anchored_fit(&current.anchor, Side::Right, Align::Start, 4.)
             .child(t.label(title, t.muted).px(10.).py(4.))
             .child(body)

@@ -10,8 +10,14 @@ pub fn overlay(s: &State, t: Theme) -> Option<El> {
     if modal == Modal::Workspace {
         return Some(super::workspace_picker::popup(s, t));
     }
+    if modal == Modal::CreateWorkspace {
+        return Some(super::workspace_picker::create_dialog(s, t));
+    }
     if modal == Modal::Settings {
         return Some(super::settings::overlay(s, t));
+    }
+    if modal == Modal::BreadcrumbOverflow {
+        return super::shell::breadcrumb_overflow_popup(s, t);
     }
     if modal == Modal::Views {
         return Some(
@@ -28,7 +34,7 @@ pub fn overlay(s: &State, t: Theme) -> Option<El> {
                 .role("dialog")
                 .label("Database views")
                 .modal(true, |s: &mut State| s.modal = None)
-                .transition(Transition::opacity())
+                .transition(super::motion::popover(Side::Bottom, Align::End))
                 .child(views(s, t).instant_changes())
                 .children(s.error.as_ref().map(|err| label(err, t.text).wrap()))
                 .anchored_fit("db-views", Side::Bottom, Align::End, 4.),
@@ -39,7 +45,9 @@ pub fn overlay(s: &State, t: Theme) -> Option<El> {
         | Modal::Appearance
         | Modal::Views
         | Modal::Workspace
-        | Modal::Settings => unreachable!(),
+        | Modal::CreateWorkspace
+        | Modal::Settings
+        | Modal::BreadcrumbOverflow => unreachable!(),
         Modal::Search => (
             if s.search_new_tab {
                 "Open in new tab"
@@ -55,6 +63,7 @@ pub fn overlay(s: &State, t: Theme) -> Option<El> {
         el().key("modal-scrim")
             .pin(Some(0.), Some(0.), Some(0.), Some(0.))
             .fill(Color::BLACK.alpha(0.18))
+            .transition(super::motion::scrim())
             .center()
             .child(
                 col()
@@ -70,7 +79,7 @@ pub fn overlay(s: &State, t: Theme) -> Option<El> {
                     .role("dialog")
                     .label(name)
                     .modal(true, |s: &mut State| s.modal = None)
-                    .transition(Transition::opacity())
+                    .transition(super::motion::modal())
                     .child(
                         row()
                             .w_full()
@@ -233,13 +242,22 @@ fn trash(s: &State, t: Theme) -> El {
                         .gap(10.)
                         .center_y()
                         .child(
-                            super::theme::sized_label(
-                                format!("{}  {}", p.icon, p.title),
-                                14.,
-                                t.text,
-                            )
-                            .grow(1.)
-                            .truncate(),
+                            row()
+                                .grow(1.)
+                                .min_w(0.)
+                                .gap(8.)
+                                .center_y()
+                                .child(el().size(18., 18.).center().child(if p.icon.is_empty() {
+                                    rune::icon(&super::icons::PAGE_BLANK, 16.).color(t.muted)
+                                } else {
+                                    super::custom_icon::render(s, &p.icon, 16., t.text, t)
+                                }))
+                                .child(
+                                    super::theme::sized_label(&p.title, 14., t.text)
+                                        .grow(1.)
+                                        .min_w(0.)
+                                        .truncate(),
+                                ),
                         )
                         .child(button(format!("restore-{i}"), "Restore", t).on_press_tx(
                             move |s: &mut State, tx| {

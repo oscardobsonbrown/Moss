@@ -269,7 +269,10 @@ fn record_matches_search(rec: &Record, db: &Database, needle: &str) -> bool {
     }
     for prop in &db.properties {
         if let Some(val) = rec.values.get(&prop.id) {
-            if value_to_plain_text(prop, val).to_lowercase().contains(needle) {
+            if value_to_plain_text(prop, val)
+                .to_lowercase()
+                .contains(needle)
+            {
                 return true;
             }
         }
@@ -749,7 +752,11 @@ fn build_chart_points(
         .or_else(|| view.config.get("metric_property_id"))
         .and_then(Value::as_str)
         .and_then(|id| db.properties.iter().find(|p| p.id == id))
-        .or_else(|| db.properties.iter().find(|p| p.kind == PropertyKind::Number));
+        .or_else(|| {
+            db.properties
+                .iter()
+                .find(|p| p.kind == PropertyKind::Number)
+        });
 
     let mut buckets: BTreeMap<String, (f64, usize, String)> = BTreeMap::new();
     for row in rows {
@@ -806,10 +813,12 @@ fn build_map_pins(
         .and_then(|id| db.properties.iter().find(|p| p.id == id))
         .or_else(|| db.properties.iter().find(|p| p.kind == PropertyKind::Place));
 
-    let subtitle_prop = db
-        .properties
-        .iter()
-        .find(|p| matches!(p.kind, PropertyKind::Number | PropertyKind::Select | PropertyKind::Status));
+    let subtitle_prop = db.properties.iter().find(|p| {
+        matches!(
+            p.kind,
+            PropertyKind::Number | PropertyKind::Select | PropertyKind::Status
+        )
+    });
 
     let Some(pp) = place_prop else {
         return Vec::new();
@@ -853,7 +862,11 @@ fn build_dashboard_metrics(db: &Database, rows: &[MobileRecordRow]) -> Vec<Dashb
         subtitle: db.name.clone(),
     }];
 
-    if let Some(num_prop) = db.properties.iter().find(|p| p.kind == PropertyKind::Number) {
+    if let Some(num_prop) = db
+        .properties
+        .iter()
+        .find(|p| p.kind == PropertyKind::Number)
+    {
         let values: Vec<f64> = rows
             .iter()
             .filter_map(|r| r.values.get(&num_prop.id).and_then(Value::as_f64))
@@ -880,7 +893,11 @@ fn build_dashboard_metrics(db: &Database, rows: &[MobileRecordRow]) -> Vec<Dashb
         });
     }
 
-    if let Some(status_prop) = db.properties.iter().find(|p| p.kind == PropertyKind::Status) {
+    if let Some(status_prop) = db
+        .properties
+        .iter()
+        .find(|p| p.kind == PropertyKind::Status)
+    {
         let active_count = rows
             .iter()
             .filter(|r| {

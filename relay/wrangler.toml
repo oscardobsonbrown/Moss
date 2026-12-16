@@ -1,0 +1,16 @@
+name = "moss-sync-relay"
+main = "src/index.ts"
+compatibility_date = "2025-11-01"
+
+[durable_objects]
+bindings = [
+  { name = "VAULTS", class_name = "VaultDurableObject" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["VaultDurableObject"]
+
+[[r2_buckets]]
+binding = "BLOBS"
+bucket_name = "moss-sync-blobs"

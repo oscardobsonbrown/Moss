@@ -21,8 +21,19 @@ use std::{
     time::Duration,
 };
 
+const MAX_CONNECTIONS: usize = 64;
+const IDLE_READ_TIMEOUT: Duration = Duration::from_secs(120);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+
+struct PresenceEntry {
+    connection_id: usize,
+    workspace: String,
+    page: String,
+    actor_name: String,
+}
+
 type Handles = Arc<Mutex<BTreeMap<String, rune::AppHandle<State>>>>;
-type Presence = Arc<Mutex<HashMap<String, (String, String, String)>>>;
+type Presence = Arc<Mutex<HashMap<String, PresenceEntry>>>;
 type Connections = Arc<Mutex<HashMap<usize, UnixStream>>>;
 unsafe extern "C" {
     fn geteuid() -> u32;
@@ -165,7 +176,7 @@ pub fn start(data_dir: &Path, handles: Handles) -> io::Result<LocalService> {
                     if stream.set_nonblocking(false).is_err() {
                         continue;
                     }
-                    if connections.fetch_add(1, Ordering::AcqRel) >= 16 {
+                    if connections.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
                         connections.fetch_sub(1, Ordering::AcqRel);
                         continue;
                     }
@@ -184,14 +195,15 @@ pub fn start(data_dir: &Path, handles: Handles) -> io::Result<LocalService> {
                         done.clone(),
                     );
                     thread::spawn(move || {
-                        handle_client(stream, &token, &handles, &presence, &stop);
+                        handle_client(id, stream, &token, &handles, &presence, &stop);
                         open.lock().unwrap().remove(&id);
                         connections.fetch_sub(1, Ordering::AcqRel);
                     });
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(50))
+                    thread::sleep(Duration::from_millis(20))
                 }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
             }
         }
@@ -206,15 +218,65 @@ pub fn start(data_dir: &Path, handles: Handles) -> io::Result<LocalService> {
     })
 }
 
+fn encode_response(response: &Response) -> Option<Vec<u8>> {
+    let mut data = match serde_json::to_vec(response) {
+        Ok(data) if data.len() < MAX_MESSAGE => data,
+        Ok(_) => {
+            serde_json::to_vec(&Response::error("Response exceeds the local service limit")).ok()?
+        }
+        Err(_) => return None,
+    };
+    data.push(b'\n');
+    Some(data)
+}
+
+fn clear_presence(handles: &Handles, presence: &Presence, connection_id: usize, session_id: &str) {
+    let removed = {
+        let mut map = presence.lock().unwrap();
+        if map
+            .get(session_id)
+            .is_some_and(|entry| entry.connection_id == connection_id)
+        {
+            map.remove(session_id)
+        } else {
+            None
+        }
+    };
+    if let Some(entry) = removed {
+        set_presence(handles, presence, &entry.workspace, &entry.page);
+    }
+}
+
 fn handle_client(
-    mut stream: UnixStream,
+    connection_id: usize,
+    stream: UnixStream,
     token: &str,
     handles: &Handles,
     presence: &Presence,
     stop: &Arc<AtomicBool>,
 ) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(120)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+    handle_client_with_timeout(
+        connection_id,
+        stream,
+        token,
+        handles,
+        presence,
+        stop,
+        IDLE_READ_TIMEOUT,
+    );
+}
+
+fn handle_client_with_timeout(
+    connection_id: usize,
+    mut stream: UnixStream,
+    token: &str,
+    handles: &Handles,
+    presence: &Presence,
+    stop: &Arc<AtomicBool>,
+    idle_read_timeout: Duration,
+) {
+    let _ = stream.set_read_timeout(Some(idle_read_timeout));
+    let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
     let Ok(reader) = stream.try_clone() else {
         return;
     };
@@ -226,11 +288,26 @@ fn handle_client(
             .by_ref()
             .take((MAX_MESSAGE + 1) as u64)
             .read_until(b'\n', &mut bytes);
-        if result.is_err()
-            || bytes.is_empty()
-            || bytes.len() > MAX_MESSAGE
-            || !bytes.ends_with(b"\n")
-        {
+        match result {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                if stop.load(Ordering::Acquire) || !bytes.is_empty() {
+                    break;
+                }
+                if let Some(session_id) = session.as_deref() {
+                    clear_presence(handles, presence, connection_id, session_id);
+                }
+                continue;
+            }
+            Err(_) => break,
+        }
+        if bytes.len() > MAX_MESSAGE || !bytes.ends_with(b"\n") {
             break;
         }
         if stop.load(Ordering::Acquire) {
@@ -261,33 +338,31 @@ fn handle_client(
         let session_id = request.session_id.clone();
         let response = dispatch(request, handles, presence, stop);
         if response.ok && !page.is_empty() {
-            let old = presence
-                .lock()
-                .unwrap()
-                .insert(session_id, (workspace.clone(), page.clone(), name));
+            let old = presence.lock().unwrap().insert(
+                session_id,
+                PresenceEntry {
+                    connection_id,
+                    workspace: workspace.clone(),
+                    page: page.clone(),
+                    actor_name: name,
+                },
+            );
             set_presence(handles, presence, &workspace, &page);
-            if let Some((old_workspace, old_page, _)) =
-                old.filter(|(old, previous, _)| *old != workspace || *previous != page)
+            if let Some(old_entry) =
+                old.filter(|entry| entry.workspace != workspace || entry.page != page)
             {
-                set_presence(handles, presence, &old_workspace, &old_page);
+                set_presence(handles, presence, &old_entry.workspace, &old_entry.page);
             }
         }
-        let Ok(mut data) = serde_json::to_vec(&response) else {
+        let Some(data) = encode_response(&response) else {
             break;
         };
-        if data.len() > MAX_MESSAGE {
-            break;
-        }
-        data.push(b'\n');
         if stream.write_all(&data).is_err() {
             break;
         }
     }
-    if let Some(session) = session {
-        let removed = presence.lock().unwrap().remove(&session);
-        if let Some((workspace, page, _)) = removed {
-            set_presence(handles, presence, &workspace, &page);
-        }
+    if let Some(session_id) = session.as_deref() {
+        clear_presence(handles, presence, connection_id, session_id);
     }
 }
 
@@ -299,11 +374,11 @@ fn set_presence(handles: &Handles, presence: &Presence, workspace: &str, page: &
         let presence = presence.clone();
         handle.update(move |s, _| {
             let presence = presence.lock().unwrap();
-            s.collaboration_live = presence.values().any(|(w, _, _)| w == &workspace);
+            s.collaboration_live = presence.values().any(|entry| entry.workspace == workspace);
             let agents = presence
                 .iter()
-                .filter(|(_, (w, p, _))| w == &workspace && p == &page)
-                .map(|(id, (_, _, name))| (id.clone(), name.clone()))
+                .filter(|(_, entry)| entry.workspace == workspace && entry.page == page)
+                .map(|(id, entry)| (id.clone(), entry.actor_name.clone()))
                 .collect();
             s.set_agent_presence(&page, agents);
         });
@@ -376,6 +451,434 @@ fn within_subtree(store: &moss_core::Store, page_id: &str, root: &str) -> Result
     Ok(false)
 }
 
+const MAX_APPEND_BLOCKS: usize = 200;
+const MAX_BLOCK_DEPTH: u32 = 6;
+const DEFAULT_READ_RECORDS_LIMIT: u32 = 200;
+const MAX_READ_RECORDS_LIMIT: u32 = 500;
+
+fn parse_property_kind(raw: &str) -> Result<moss_core::PropertyKind, String> {
+    match raw {
+        "text" => Ok(moss_core::PropertyKind::Text),
+        "number" => Ok(moss_core::PropertyKind::Number),
+        "date" => Ok(moss_core::PropertyKind::Date),
+        "select" => Ok(moss_core::PropertyKind::Select),
+        "multi_select" => Ok(moss_core::PropertyKind::MultiSelect),
+        "status" => Ok(moss_core::PropertyKind::Status),
+        "checkbox" => Ok(moss_core::PropertyKind::Checkbox),
+        "url" => Ok(moss_core::PropertyKind::Url),
+        "email" => Ok(moss_core::PropertyKind::Email),
+        "phone" => Ok(moss_core::PropertyKind::Phone),
+        "place" => Ok(moss_core::PropertyKind::Place),
+        "title" => Err(
+            "Title property is created automatically; use title_property_name to customize it"
+                .into(),
+        ),
+        other => Err(format!(
+            "Unsupported property kind '{other}'; supported kinds are text, number, date, select, multi_select, status, checkbox, url, email, phone, place"
+        )),
+    }
+}
+
+fn parse_options_arg(value: Option<&Value>) -> Result<Vec<String>, String> {
+    let Some(value) = value.filter(|v| !v.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let items = value
+        .as_array()
+        .ok_or("Options must be an array of strings")?;
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let name = item
+            .as_str()
+            .ok_or("Options must be an array of strings")?
+            .trim();
+        if name.is_empty() {
+            return Err("Option name cannot be empty".into());
+        }
+        if !seen.insert(name.to_owned()) {
+            return Err("Option names must be unique".into());
+        }
+        out.push(name.to_owned());
+    }
+    Ok(out)
+}
+
+fn build_property_spec(spec: &Value) -> Result<moss_core::Property, String> {
+    let obj = spec
+        .as_object()
+        .ok_or("Each property definition must be an object")?;
+    let name = obj
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or("Missing property name")?
+        .trim();
+    if name.is_empty() {
+        return Err("Property name cannot be empty".into());
+    }
+    let kind_raw = obj
+        .get("kind")
+        .and_then(Value::as_str)
+        .ok_or("Missing property kind")?;
+    let kind = parse_property_kind(kind_raw)?;
+    let options = parse_options_arg(obj.get("options"))?;
+    if !options.is_empty()
+        && !matches!(
+            kind,
+            moss_core::PropertyKind::Select | moss_core::PropertyKind::MultiSelect
+        )
+    {
+        return Err("Only select and multi_select properties accept initial options".into());
+    }
+    let id = moss_core::new_id();
+    let config = match kind {
+        moss_core::PropertyKind::Select | moss_core::PropertyKind::MultiSelect => {
+            let colored: Vec<Value> = options
+                .iter()
+                .enumerate()
+                .map(|(index, option)| {
+                    json!({
+                        "name": option,
+                        "color": moss_core::auto_option_color(&id, index),
+                    })
+                })
+                .collect();
+            json!({"options": colored})
+        }
+        moss_core::PropertyKind::Status => {
+            json!({"options": ["Not started", "In progress", "Done"]})
+        }
+        _ => json!({}),
+    };
+    Ok(moss_core::Property {
+        id,
+        name: name.to_owned(),
+        kind,
+        config,
+    })
+}
+
+fn is_valid_date_str(raw: &str) -> bool {
+    chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d").is_ok()
+        || chrono::DateTime::parse_from_rfc3339(raw).is_ok()
+        || chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
+        || chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M").is_ok()
+}
+
+fn validate_date_value(value: &Value) -> Result<(), String> {
+    match value {
+        Value::String(s) if is_valid_date_str(s) => Ok(()),
+        Value::Object(map) => {
+            let start = map
+                .get("start")
+                .and_then(Value::as_str)
+                .ok_or("Date object must include a valid 'start' date string")?;
+            if !is_valid_date_str(start) {
+                return Err(format!("Invalid date start value '{start}'"));
+            }
+            if let Some(end_val) = map.get("end").filter(|v| !v.is_null()) {
+                let end = end_val
+                    .as_str()
+                    .ok_or("Date 'end' must be a valid date string")?;
+                if !is_valid_date_str(end) {
+                    return Err(format!("Invalid date end value '{end}'"));
+                }
+            }
+            Ok(())
+        }
+        _ => Err(
+            "Date value must be an ISO date string (YYYY-MM-DD or RFC3339) or an object with 'start'"
+                .into(),
+        ),
+    }
+}
+
+fn property_has_option(property: &moss_core::Property, target: &str) -> bool {
+    property
+        .config
+        .get("options")
+        .and_then(Value::as_array)
+        .is_some_and(|items| {
+            items
+                .iter()
+                .any(|entry| moss_core::option_name(entry) == Some(target))
+        })
+}
+
+fn normalize_record_values(
+    db: &moss_core::Database,
+    raw: Option<&Value>,
+) -> Result<(BTreeMap<String, Value>, Vec<(String, String)>), String> {
+    let Some(raw) = raw.filter(|v| !v.is_null()) else {
+        return Ok((BTreeMap::new(), Vec::new()));
+    };
+    let map = raw
+        .as_object()
+        .ok_or("Record values must be a JSON object mapping property_id to value")?;
+    let mut normalized = BTreeMap::new();
+    let mut missing_options: Vec<(String, String)> = Vec::new();
+    for (property_id, value) in map {
+        let property = db
+            .properties
+            .iter()
+            .find(|p| p.id == *property_id)
+            .ok_or_else(|| format!("Unknown property_id '{property_id}'"))?;
+        if property.kind == moss_core::PropertyKind::Title {
+            return Err("Set the record title using the 'title' parameter, not in 'values'".into());
+        }
+        if matches!(
+            property.kind,
+            moss_core::PropertyKind::Formula
+                | moss_core::PropertyKind::Rollup
+                | moss_core::PropertyKind::CreatedTime
+                | moss_core::PropertyKind::EditedTime
+                | moss_core::PropertyKind::UniqueId
+                | moss_core::PropertyKind::Button
+        ) {
+            return Err(format!(
+                "Property '{}' is computed or read-only and cannot be set directly",
+                property.name
+            ));
+        }
+        if value.is_null() {
+            continue;
+        }
+        match property.kind {
+            moss_core::PropertyKind::Text
+            | moss_core::PropertyKind::Url
+            | moss_core::PropertyKind::Email
+            | moss_core::PropertyKind::Phone => {
+                if !value.is_string() {
+                    return Err(format!(
+                        "Property '{}' expects a string value",
+                        property.name
+                    ));
+                }
+                normalized.insert(property_id.clone(), value.clone());
+            }
+            moss_core::PropertyKind::Number => {
+                if !value.is_number() {
+                    return Err(format!(
+                        "Property '{}' expects a number value",
+                        property.name
+                    ));
+                }
+                normalized.insert(property_id.clone(), value.clone());
+            }
+            moss_core::PropertyKind::Checkbox => {
+                if !value.is_boolean() {
+                    return Err(format!(
+                        "Property '{}' expects a boolean value",
+                        property.name
+                    ));
+                }
+                normalized.insert(property_id.clone(), value.clone());
+            }
+            moss_core::PropertyKind::Date => {
+                validate_date_value(value)?;
+                normalized.insert(property_id.clone(), value.clone());
+            }
+            moss_core::PropertyKind::Select | moss_core::PropertyKind::Status => {
+                let option = value
+                    .as_str()
+                    .ok_or_else(|| format!("Property '{}' expects a string value", property.name))?
+                    .trim();
+                if option.is_empty() {
+                    continue;
+                }
+                if !property_has_option(property, option) {
+                    missing_options.push((property_id.clone(), option.to_owned()));
+                }
+                normalized.insert(property_id.clone(), Value::String(option.to_owned()));
+            }
+            moss_core::PropertyKind::MultiSelect => {
+                let items = value.as_array().ok_or_else(|| {
+                    format!(
+                        "Property '{}' expects an array of tag strings",
+                        property.name
+                    )
+                })?;
+                let mut seen = std::collections::HashSet::new();
+                let mut tags = Vec::with_capacity(items.len());
+                for item in items {
+                    let tag = item
+                        .as_str()
+                        .ok_or_else(|| {
+                            format!(
+                                "Property '{}' expects an array of tag strings",
+                                property.name
+                            )
+                        })?
+                        .trim();
+                    if tag.is_empty() {
+                        return Err(format!(
+                            "Property '{}' cannot contain an empty tag",
+                            property.name
+                        ));
+                    }
+                    if seen.insert(tag.to_owned()) {
+                        if !property_has_option(property, tag) {
+                            missing_options.push((property_id.clone(), tag.to_owned()));
+                        }
+                        tags.push(Value::String(tag.to_owned()));
+                    }
+                }
+                if !tags.is_empty() {
+                    normalized.insert(property_id.clone(), Value::Array(tags));
+                }
+            }
+            moss_core::PropertyKind::Relation => {
+                let items = value.as_array().ok_or_else(|| {
+                    format!(
+                        "Property '{}' expects an array of record IDs",
+                        property.name
+                    )
+                })?;
+                if !items.iter().all(Value::is_string) {
+                    return Err(format!(
+                        "Property '{}' expects an array of record ID strings",
+                        property.name
+                    ));
+                }
+                normalized.insert(property_id.clone(), value.clone());
+            }
+            moss_core::PropertyKind::Place => {
+                if !value.is_object() {
+                    return Err(format!(
+                        "Property '{}' expects a place object",
+                        property.name
+                    ));
+                }
+                normalized.insert(property_id.clone(), value.clone());
+            }
+            moss_core::PropertyKind::Person | moss_core::PropertyKind::Files => {
+                normalized.insert(property_id.clone(), value.clone());
+            }
+            moss_core::PropertyKind::Title
+            | moss_core::PropertyKind::Formula
+            | moss_core::PropertyKind::Rollup
+            | moss_core::PropertyKind::CreatedTime
+            | moss_core::PropertyKind::EditedTime
+            | moss_core::PropertyKind::UniqueId
+            | moss_core::PropertyKind::Button => unreachable!(),
+        }
+    }
+    Ok((normalized, missing_options))
+}
+
+fn parse_block_kind(raw: &str) -> Result<moss_core::BlockKind, String> {
+    match raw {
+        "paragraph" => Ok(moss_core::BlockKind::Paragraph),
+        "heading1" => Ok(moss_core::BlockKind::Heading1),
+        "heading2" => Ok(moss_core::BlockKind::Heading2),
+        "heading3" => Ok(moss_core::BlockKind::Heading3),
+        "bulleted_list" => Ok(moss_core::BlockKind::BulletedList),
+        "numbered_list" => Ok(moss_core::BlockKind::NumberedList),
+        "todo" => Ok(moss_core::BlockKind::Todo),
+        "toggle" => Ok(moss_core::BlockKind::Toggle),
+        "quote" => Ok(moss_core::BlockKind::Quote),
+        "callout" => Ok(moss_core::BlockKind::Callout),
+        "code" => Ok(moss_core::BlockKind::Code),
+        "divider" => Ok(moss_core::BlockKind::Divider),
+        "child_page" => Ok(moss_core::BlockKind::ChildPage),
+        "bookmark" => Ok(moss_core::BlockKind::Bookmark),
+        other => Err(format!(
+            "Unsupported block kind '{other}'; supported kinds are paragraph, heading1, heading2, heading3, bulleted_list, numbered_list, todo, toggle, quote, callout, code, divider, child_page, bookmark"
+        )),
+    }
+}
+
+fn build_appended_block(
+    store: &moss_core::Store,
+    workspace: &str,
+    page_id: &str,
+    spec: &Value,
+) -> Result<moss_core::Block, String> {
+    let obj = spec.as_object().ok_or("Each block must be an object")?;
+    let kind = parse_block_kind(
+        obj.get("kind")
+            .and_then(Value::as_str)
+            .ok_or("Missing block kind")?,
+    )?;
+    let depth = match obj.get("depth").filter(|v| !v.is_null()) {
+        Some(val) => {
+            let d = val
+                .as_u64()
+                .ok_or("Block depth must be a non-negative integer")?;
+            if d > u64::from(MAX_BLOCK_DEPTH) {
+                return Err(format!("Block depth cannot exceed {MAX_BLOCK_DEPTH}"));
+            }
+            d as u32
+        }
+        None => 0,
+    };
+    if depth > 0 && !crate::ui::editor_layout::is_indentable_kind(kind) {
+        return Err("Only indentable text and list blocks can have non-zero depth".into());
+    }
+    let checked = match obj.get("checked").filter(|v| !v.is_null()) {
+        Some(val) => val.as_bool().ok_or("Block 'checked' must be a boolean")?,
+        None => false,
+    };
+    if checked && kind != moss_core::BlockKind::Todo {
+        return Err("Only 'todo' blocks can set checked=true".into());
+    }
+    let text = match obj.get("text").filter(|v| !v.is_null()) {
+        Some(val) => val.as_str().ok_or("Block 'text' must be a string")?,
+        None => "",
+    };
+    let mut block = moss_core::Block {
+        id: moss_core::new_id(),
+        page_id: page_id.to_owned(),
+        kind,
+        text: String::new(),
+        checked,
+        depth,
+        sort_order: 0,
+        config: Value::Null,
+    };
+    match kind {
+        moss_core::BlockKind::Divider => {
+            if !text.is_empty() {
+                return Err("Divider blocks cannot contain text".into());
+            }
+        }
+        moss_core::BlockKind::ChildPage => {
+            let target_id = obj
+                .get("page_id")
+                .and_then(Value::as_str)
+                .ok_or("child_page block requires a target 'page_id'")?;
+            if target_id == page_id {
+                return Err("A page cannot embed a child_page link to itself".into());
+            }
+            let target = store
+                .get_page(target_id)
+                .map_err(|e| e.to_string())?
+                .ok_or("Linked target page not found")?;
+            if target.workspace_id != workspace || target.deleted_at.is_some() {
+                return Err("Linked target page is unavailable".into());
+            }
+            block.config = json!({"page_id": target.id});
+        }
+        moss_core::BlockKind::Bookmark => {
+            let url = obj
+                .get("url")
+                .and_then(Value::as_str)
+                .ok_or("bookmark block requires a 'url'")?
+                .trim();
+            if !(url.starts_with("https://") || url.starts_with("http://")) {
+                return Err("bookmark 'url' must start with http:// or https://".into());
+            }
+            block.config = json!({"url": url});
+        }
+        _ => {
+            block.config = json!({});
+            let edit = rune::TextEdit::new(text).rich();
+            crate::rich_text::save(&mut block, &edit);
+        }
+    }
+    Ok(block)
+}
+
 fn process(s: &mut State, request: &Request, presence: &Presence) -> Response {
     fn run(s: &mut State, request: &Request, presence: &Presence) -> Result<Value, String> {
         let workspace = &request.workspace_id;
@@ -426,6 +929,82 @@ fn process(s: &mut State, request: &Request, presence: &Presence) -> Response {
             s.refresh_pages();
             return Ok(json!({"page":page}));
         }
+        if request.method == "create_database" {
+            let title = field("title")?;
+            let parent = match args.get("parent_id") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(id)) => Some(id.as_str()),
+                Some(_) => return Err("parent_id must be a string or null".into()),
+            };
+            if let Some(id) = parent {
+                let parent_page = s
+                    .store
+                    .get_page(id)
+                    .map_err(|e| e.to_string())?
+                    .ok_or("Parent page not found")?;
+                if parent_page.workspace_id != *workspace || parent_page.deleted_at.is_some() {
+                    return Err("Parent page is unavailable".into());
+                }
+            }
+            let title_property_name = match args.get("title_property_name") {
+                None | Some(Value::Null) => "Name".to_owned(),
+                Some(Value::String(name)) => {
+                    let trimmed = name.trim();
+                    if trimmed.is_empty() {
+                        return Err("title_property_name cannot be empty".into());
+                    }
+                    trimmed.to_owned()
+                }
+                Some(_) => return Err("title_property_name must be a string".into()),
+            };
+            let mut properties = vec![moss_core::Property {
+                id: moss_core::new_id(),
+                name: title_property_name,
+                kind: moss_core::PropertyKind::Title,
+                config: json!({}),
+            }];
+            if let Some(specs) = args.get("properties").filter(|v| !v.is_null()) {
+                let items = specs
+                    .as_array()
+                    .ok_or("properties must be an array of property definitions")?;
+                for spec in items {
+                    properties.push(build_property_spec(spec)?);
+                }
+            }
+            let db_name = if title.trim().is_empty() {
+                "Untitled database".to_owned()
+            } else {
+                title.to_owned()
+            };
+            let definition = moss_core::Database {
+                id: moss_core::new_id(),
+                page_id: String::new(),
+                name: db_name,
+                properties,
+                views: vec![moss_core::DatabaseView {
+                    id: moss_core::new_id(),
+                    name: "Table".into(),
+                    kind: moss_core::ViewKind::Table,
+                    query: moss_core::RecordQuery::default(),
+                    config: json!({}),
+                }],
+            };
+            let page = s
+                .store
+                .create_database_page(workspace, parent, title, "▦", definition)
+                .map_err(|e| e.to_string())?;
+            let database = s
+                .store
+                .get_database_by_page(&page.id)
+                .map_err(|e| e.to_string())?
+                .ok_or("Database missing after creation")?;
+            if let Some(parent) = parent {
+                s.keep_draft_for_page(parent);
+                s.refresh_child_pages(parent);
+            }
+            s.refresh_pages();
+            return Ok(json!({"page": page, "database": database}));
+        }
         let page_id = field("page_id")?;
         let mut page = s
             .store
@@ -445,7 +1024,12 @@ fn process(s: &mut State, request: &Request, presence: &Presence) -> Response {
         let needs_actor = matches!(
             request.method.as_str(),
             "edit_block"
+                | "append_blocks"
                 | "edit_cell"
+                | "create_record"
+                | "add_property"
+                | "add_property_option"
+                | "move_page"
                 | "create_comment"
                 | "reply_comment"
                 | "resolve_comment"
@@ -669,17 +1253,463 @@ fn process(s: &mut State, request: &Request, presence: &Presence) -> Response {
                         blocks = visible;
                         has_draft = true;
                     }
-                    Ok(
-                        json!({"page":page,"blocks":blocks,"stored_blocks":stored_blocks,"live_view":has_draft,"unsaved":unsaved,"editing":editing}),
-                    )
+                    let mut payload = json!({
+                        "page": page,
+                        "blocks": blocks,
+                        "stored_blocks": stored_blocks,
+                        "live_view": has_draft,
+                        "unsaved": unsaved,
+                        "editing": editing,
+                    });
+                    if page.kind == moss_core::PageKind::Database {
+                        let database = s
+                            .store
+                            .get_database_by_page(page_id)
+                            .map_err(|e| e.to_string())?
+                            .ok_or("Database not found")?;
+                        let limit = args
+                            .get("limit")
+                            .and_then(Value::as_u64)
+                            .map(|n| (n as u32).clamp(1, MAX_READ_RECORDS_LIMIT))
+                            .unwrap_or(DEFAULT_READ_RECORDS_LIMIT);
+                        let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0);
+                        let query = moss_core::RecordQuery {
+                            limit: limit + 1,
+                            offset,
+                            ..Default::default()
+                        };
+                        let mut records = s
+                            .store
+                            .query_records(&database.id, &query)
+                            .map_err(|e| e.to_string())?;
+                        let has_more_records = records.len() > limit as usize;
+                        records.truncate(limit as usize);
+                        if let Some(cell) = &s.editing_cell {
+                            let belongs = s
+                                .store
+                                .get_record(&cell.record_id)
+                                .ok()
+                                .flatten()
+                                .is_some_and(|r| r.database_id == database.id);
+                            if belongs {
+                                unsaved = true;
+                                editing.push(json!({
+                                    "actor": "You",
+                                    "record_id": cell.record_id,
+                                    "property_id": cell.property_id,
+                                }));
+                            }
+                        }
+                        let obj = payload.as_object_mut().unwrap();
+                        obj.insert("unsaved".into(), json!(unsaved));
+                        obj.insert("editing".into(), json!(editing));
+                        obj.insert("database".into(), json!(database));
+                        obj.insert("records".into(), json!(records));
+                        obj.insert("has_more_records".into(), json!(has_more_records));
+                        obj.insert("records_offset".into(), json!(offset));
+                    } else if page.kind == moss_core::PageKind::Record {
+                        if let Some(record) = s
+                            .store
+                            .get_record_by_page(page_id)
+                            .map_err(|e| e.to_string())?
+                        {
+                            let database = s
+                                .store
+                                .get_database(&record.database_id)
+                                .map_err(|e| e.to_string())?;
+                            let obj = payload.as_object_mut().unwrap();
+                            obj.insert("record".into(), json!(record));
+                            if let Some(db) = database {
+                                obj.insert("database".into(), json!(db));
+                            }
+                        }
+                    }
+                    Ok(payload)
+                }
+                "add_property" => {
+                    if page.kind != moss_core::PageKind::Database {
+                        return Err("Page is not a database".into());
+                    }
+                    let db = s
+                        .store
+                        .get_database_by_page(page_id)
+                        .map_err(|e| e.to_string())?
+                        .ok_or("Database not found")?;
+                    if s.database_property_editor
+                        .as_ref()
+                        .is_some_and(|editor| editor.database_id == db.id)
+                    {
+                        return Err("A property editor is open for this database in Moss".into());
+                    }
+                    let name = field("name")?.trim();
+                    if name.is_empty() {
+                        return Err("Property name cannot be empty".into());
+                    }
+                    let kind = parse_property_kind(field("kind")?)?;
+                    let options = parse_options_arg(args.get("options"))?;
+                    if !options.is_empty()
+                        && !matches!(
+                            kind,
+                            moss_core::PropertyKind::Select | moss_core::PropertyKind::MultiSelect
+                        )
+                    {
+                        return Err(
+                            "Only select and multi_select properties accept initial options".into(),
+                        );
+                    }
+                    let updated = if matches!(
+                        kind,
+                        moss_core::PropertyKind::Select | moss_core::PropertyKind::MultiSelect
+                    ) && !options.is_empty()
+                    {
+                        s.store
+                            .add_options_property(&db.id, name, kind, &options)
+                            .map_err(|e| e.to_string())?
+                    } else {
+                        s.store
+                            .add_property(&db.id, name, kind)
+                            .map_err(|e| e.to_string())?
+                    };
+                    let property = updated
+                        .properties
+                        .last()
+                        .cloned()
+                        .ok_or("Added property missing")?;
+                    s.sync_database_schema(&updated);
+                    Ok(json!({"property": property, "database": updated}))
+                }
+                "add_property_option" => {
+                    if page.kind != moss_core::PageKind::Database {
+                        return Err("Page is not a database".into());
+                    }
+                    let db = s
+                        .store
+                        .get_database_by_page(page_id)
+                        .map_err(|e| e.to_string())?
+                        .ok_or("Database not found")?;
+                    if s.database_property_editor
+                        .as_ref()
+                        .is_some_and(|editor| editor.database_id == db.id)
+                    {
+                        return Err("A property editor is open for this database in Moss".into());
+                    }
+                    let property_id = field("property_id")?;
+                    if s.property_picker().is_some_and(|picker| {
+                        picker.property_id == property_id && picker.option_editor.is_some()
+                    }) {
+                        return Err("An option editor is open for this property in Moss".into());
+                    }
+                    let property = db
+                        .properties
+                        .iter()
+                        .find(|p| p.id == property_id)
+                        .cloned()
+                        .ok_or("Property not found")?;
+                    let option_name = field("name")?.trim();
+                    if option_name.is_empty() {
+                        return Err("Option name cannot be empty".into());
+                    }
+                    let color = match args.get("color") {
+                        None | Some(Value::Null) => None,
+                        Some(Value::String(c)) => Some(c.as_str()),
+                        Some(_) => return Err("color must be a string or null".into()),
+                    };
+                    let updated = s
+                        .store
+                        .add_property_option(&db.id, &property, option_name, color)
+                        .map_err(|e| e.to_string())?;
+                    let updated_property = updated
+                        .properties
+                        .iter()
+                        .find(|p| p.id == property_id)
+                        .cloned()
+                        .ok_or("Property missing after update")?;
+                    s.sync_database_schema(&updated);
+                    Ok(json!({"property": updated_property, "database": updated}))
+                }
+                "create_record" => {
+                    if page.kind != moss_core::PageKind::Database {
+                        return Err("Page is not a database".into());
+                    }
+                    let mut db = s
+                        .store
+                        .get_database_by_page(page_id)
+                        .map_err(|e| e.to_string())?
+                        .ok_or("Database not found")?;
+                    let title = field("title")?;
+                    let (values, missing_options) =
+                        normalize_record_values(&db, args.get("values"))?;
+                    if !missing_options.is_empty()
+                        && s.database_property_editor
+                            .as_ref()
+                            .is_some_and(|editor| editor.database_id == db.id)
+                    {
+                        return Err(
+                            "A property editor is open for this database in Moss; retry after closing it"
+                                .into(),
+                        );
+                    }
+                    let created = s
+                        .store
+                        .create_record(&db.id, title, &values)
+                        .map_err(|e| e.to_string())?;
+                    let record_page = s
+                        .store
+                        .ensure_record_page(&created.id)
+                        .map_err(|e| e.to_string())?;
+                    let record = s
+                        .store
+                        .get_record(&created.id)
+                        .map_err(|e| e.to_string())?
+                        .ok_or("Record missing after creation")?;
+                    let mut schema_changed = false;
+                    for (prop_id, opt_name) in missing_options {
+                        if let Some(prop) = db.properties.iter().find(|p| p.id == prop_id).cloned()
+                            && let Ok(updated) =
+                                s.store.add_property_option(&db.id, &prop, &opt_name, None)
+                        {
+                            db = updated;
+                            schema_changed = true;
+                        }
+                    }
+                    if schema_changed {
+                        s.sync_database_schema(&db);
+                    }
+                    for tab in &mut s.tabs {
+                        if tab.database.as_ref().is_some_and(|d| d.id == db.id) {
+                            if !tab.records.iter().any(|r| r.id == record.id) {
+                                tab.records.push(record.clone());
+                            }
+                            if tab.created_record_ids.len() == 100 {
+                                tab.created_record_ids.remove(0);
+                            }
+                            tab.created_record_ids.push(record.id.clone());
+                            tab.record_has_content.insert(record.id.clone(), false);
+                        }
+                    }
+                    crate::table_window::note_created(s, &db.id);
+                    s.database_views.board.invalidate();
+                    s.database_views.calendar.invalidate();
+                    s.refresh_table_summaries();
+                    Ok(json!({"record": record, "page": record_page}))
+                }
+                "move_page" => {
+                    if page.kind == moss_core::PageKind::Record {
+                        return Err(
+                            "Record pages belong to their database and cannot be moved".into()
+                        );
+                    }
+                    let expected_parent = match args.get("expected_parent_id") {
+                        Some(Value::Null) => None,
+                        Some(Value::String(id)) => Some(id.clone()),
+                        None => return Err("Missing expected_parent_id".into()),
+                        Some(_) => return Err("expected_parent_id must be a string or null".into()),
+                    };
+                    if page.parent_id != expected_parent {
+                        return Err("Page parent changed; read it again".into());
+                    }
+                    if s.sidebar_page_menu
+                        .as_ref()
+                        .is_some_and(|menu| menu.page.id == page_id && menu.renaming)
+                    {
+                        return Err("Finish editing the page name in Moss before moving it".into());
+                    }
+                    let new_parent = match args.get("parent_id") {
+                        None | Some(Value::Null) => None,
+                        Some(Value::String(id)) => Some(id.clone()),
+                        Some(_) => return Err("parent_id must be a string or null".into()),
+                    };
+                    if let Some(target_id) = new_parent.as_deref() {
+                        let target = s
+                            .store
+                            .get_page(target_id)
+                            .map_err(|e| e.to_string())?
+                            .ok_or("Target parent page not found")?;
+                        if target.workspace_id != *workspace || target.deleted_at.is_some() {
+                            return Err("Target parent page is unavailable".into());
+                        }
+                        if target.kind == moss_core::PageKind::Database {
+                            return Err(
+                                "Cannot move a page under a database; use create_record to add rows to a database"
+                                    .into(),
+                            );
+                        }
+                    }
+                    let old_parent = page.parent_id.clone();
+                    s.store
+                        .move_sidebar_page(workspace, page_id, new_parent.as_deref(), None)
+                        .map_err(|e| e.to_string())?;
+                    let updated = s
+                        .store
+                        .get_page(page_id)
+                        .map_err(|e| e.to_string())?
+                        .ok_or("Page missing after move")?;
+                    for tab in &mut s.tabs {
+                        if tab.page.id == page_id {
+                            tab.page.parent_id = updated.parent_id.clone();
+                            tab.page.sidebar_order = updated.sidebar_order.clone();
+                        }
+                    }
+                    s.update_child_page(&updated);
+                    s.refresh_tab_ancestors();
+                    if let Some(old) = old_parent.as_deref() {
+                        s.refresh_child_pages(old);
+                    }
+                    if let Some(parent) = new_parent.as_deref() {
+                        s.keep_draft_for_page(parent);
+                        s.refresh_child_pages(parent);
+                    }
+                    s.refresh_pages();
+                    Ok(json!({"page": updated}))
+                }
+                "append_blocks" => {
+                    if page.kind == moss_core::PageKind::Database {
+                        return Err(
+                            "Database pages do not store body blocks; append blocks to a document or record page"
+                                .into(),
+                        );
+                    }
+                    for tab in s.tabs.iter().filter(|t| t.page.id == page_id) {
+                        if tab.dirty_blocks
+                            || tab
+                                .blocks
+                                .iter()
+                                .any(|b| b.edit.focused || b.edit.preedit.is_some())
+                        {
+                            return Err(
+                                "This page is being edited in Moss; retry after the edit is saved"
+                                    .into(),
+                            );
+                        }
+                    }
+                    if let Some(peek) = s.record_peek.as_ref().filter(|p| p.page.id == page_id)
+                        && (peek.dirty_blocks
+                            || peek
+                                .blocks
+                                .iter()
+                                .any(|b| b.edit.focused || b.edit.preedit.is_some()))
+                    {
+                        return Err(
+                            "This page is being edited in Moss; retry after the edit is saved"
+                                .into(),
+                        );
+                    }
+                    if s.block_commands
+                        .as_ref()
+                        .is_some_and(|menu| menu.page_id == page_id)
+                    {
+                        return Err(
+                            "This page has an open block menu in Moss; retry after closing it"
+                                .into(),
+                        );
+                    }
+                    let items = args
+                        .get("blocks")
+                        .and_then(Value::as_array)
+                        .ok_or("Missing blocks array")?;
+                    if items.is_empty() {
+                        return Err("blocks must contain at least one block".into());
+                    }
+                    if items.len() > MAX_APPEND_BLOCKS {
+                        return Err(format!(
+                            "Cannot append more than {MAX_APPEND_BLOCKS} blocks in one call"
+                        ));
+                    }
+                    let after_block_id = match args.get("after_block_id") {
+                        None | Some(Value::Null) => None,
+                        Some(Value::String(id)) => Some(id.as_str()),
+                        Some(_) => return Err("after_block_id must be a string or null".into()),
+                    };
+                    let before = s.store.get_blocks(page_id).map_err(|e| e.to_string())?;
+                    if let Some(expected_val) = args.get("expected_blocks").filter(|v| !v.is_null())
+                    {
+                        let expected: Vec<moss_core::Block> =
+                            serde_json::from_value(expected_val.clone())
+                                .map_err(|e| format!("Invalid expected_blocks: {e}"))?;
+                        if before != expected {
+                            return Err("Blocks changed; read the page again".into());
+                        }
+                    }
+                    let insert_at = match after_block_id {
+                        Some(target_id) => {
+                            let pos = before
+                                .iter()
+                                .position(|b| b.id == target_id)
+                                .ok_or("after_block_id not found on this page")?;
+                            pos + 1
+                        }
+                        None => before.len(),
+                    };
+                    let mut new_blocks = Vec::with_capacity(items.len());
+                    for spec in items {
+                        new_blocks.push(build_appended_block(&s.store, workspace, page_id, spec)?);
+                    }
+                    let created_ids: Vec<String> =
+                        new_blocks.iter().map(|b| b.id.clone()).collect();
+                    let mut next = Vec::with_capacity(before.len() + new_blocks.len());
+                    next.extend_from_slice(&before[..insert_at]);
+                    next.extend(new_blocks);
+                    next.extend_from_slice(&before[insert_at..]);
+                    for (index, block) in next.iter_mut().enumerate() {
+                        block.sort_order = index as i64;
+                    }
+                    let saved = s
+                        .store
+                        .save_editor_blocks_if_unchanged(page_id, &before, &next)
+                        .map_err(|e| e.to_string())?;
+                    let created_blocks: Vec<moss_core::Block> = created_ids
+                        .iter()
+                        .filter_map(|id| saved.iter().find(|b| b.id == *id).cloned())
+                        .collect();
+                    for tab in &mut s.tabs {
+                        if tab.page.id == page_id && !tab.dirty_blocks {
+                            tab.choosing_type = false;
+                            tab.saved_blocks = saved.clone();
+                            tab.blocks = saved
+                                .iter()
+                                .cloned()
+                                .map(|block| {
+                                    let edit = crate::rich_text::load(&block);
+                                    crate::state::EditableBlock { block, edit }
+                                })
+                                .collect();
+                        }
+                    }
+                    if let Some(peek) = s
+                        .record_peek
+                        .as_mut()
+                        .filter(|p| p.page.id == page_id && !p.dirty_blocks)
+                    {
+                        peek.saved_blocks = saved.clone();
+                        peek.blocks = saved
+                            .iter()
+                            .cloned()
+                            .map(|block| {
+                                let edit = crate::rich_text::load(&block);
+                                crate::state::EditableBlock { block, edit }
+                            })
+                            .collect();
+                        if let Ok(links) =
+                            crate::page_blocks::load_links(&s.store, workspace, &saved)
+                        {
+                            peek.page_links = links;
+                        }
+                    }
+                    s.keep_draft_for_page(page_id);
+                    s.sync_gallery_preview(page_id, &saved);
+                    s.sync_record_content(page_id, &saved);
+                    s.refresh_page_links();
+                    s.external_refresh_pending = true;
+                    s.refresh_pages();
+                    Ok(json!({"created_blocks": created_blocks, "blocks": saved}))
                 }
                 "status" => {
                     let actors: Vec<_> = presence
                         .lock()
                         .unwrap()
                         .values()
-                        .filter(|(w, p, _)| w == workspace && p == page_id)
-                        .map(|(_, _, name)| name.clone())
+                        .filter(|entry| entry.workspace == *workspace && entry.page == page_id)
+                        .map(|entry| entry.actor_name.clone())
                         .collect();
                     Ok(json!({"connected":true,"participants":actors}))
                 }
@@ -726,7 +1756,12 @@ fn process(s: &mut State, request: &Request, presence: &Presence) -> Response {
                             | moss_core::BlockKind::Heading1
                             | moss_core::BlockKind::Heading2
                             | moss_core::BlockKind::Heading3
+                            | moss_core::BlockKind::BulletedList
+                            | moss_core::BlockKind::NumberedList
+                            | moss_core::BlockKind::Todo
+                            | moss_core::BlockKind::Toggle
                             | moss_core::BlockKind::Quote
+                            | moss_core::BlockKind::Callout
                             | moss_core::BlockKind::Code
                     ) || expected
                         .config
@@ -788,6 +1823,9 @@ fn process(s: &mut State, request: &Request, presence: &Presence) -> Response {
                     );
                     let record = result.map_err(|e| e.to_string())?;
                     s.sync_record(&record);
+                    s.database_views.board.invalidate();
+                    s.database_views.calendar.invalidate();
+                    s.refresh_table_summaries();
                     Ok(json!({"record":record}))
                 }
                 "list_comments" => Ok(json!(
@@ -1117,6 +2155,665 @@ mod tests {
             prepare(&root).unwrap_err().kind(),
             io::ErrorKind::PermissionDenied
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn idle_timeout_clears_presence_without_closing_connection() {
+        let handles: Handles = Arc::new(Mutex::new(BTreeMap::new()));
+        let presence: Presence = Arc::new(Mutex::new(HashMap::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (server_stream, mut client_stream) = UnixStream::pair().unwrap();
+        client_stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        presence.lock().unwrap().insert(
+            "session-1".into(),
+            PresenceEntry {
+                connection_id: 7,
+                workspace: "w".into(),
+                page: "p".into(),
+                actor_name: "Agent".into(),
+            },
+        );
+        let handles_thread = handles.clone();
+        let presence_thread = presence.clone();
+        let stop_thread = stop.clone();
+        let server = thread::spawn(move || {
+            handle_client_with_timeout(
+                7,
+                server_stream,
+                "secret",
+                &handles_thread,
+                &presence_thread,
+                &stop_thread,
+                Duration::from_millis(40),
+            );
+        });
+
+        let mut reader = BufReader::new(client_stream.try_clone().unwrap());
+        let req = Request {
+            token: "secret".into(),
+            session_id: "session-1".into(),
+            actor_name: "Agent".into(),
+            workspace_id: String::new(),
+            method: "list_workspaces".into(),
+            args: json!({}),
+        };
+        writeln!(client_stream, "{}", serde_json::to_string(&req).unwrap()).unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let first: Response = serde_json::from_str(&line).unwrap();
+        assert!(first.ok);
+
+        // Wait past the 40ms idle timeout: stale presence must clear, but the live socket stays open.
+        thread::sleep(Duration::from_millis(100));
+        assert!(!presence.lock().unwrap().contains_key("session-1"));
+
+        writeln!(client_stream, "{}", serde_json::to_string(&req).unwrap()).unwrap();
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let second: Response = serde_json::from_str(&line).unwrap();
+        assert!(second.ok);
+
+        // A stalled partial request without newline must still disconnect on timeout.
+        client_stream.write_all(b"{\"partial\":").unwrap();
+        thread::sleep(Duration::from_millis(100));
+        line.clear();
+        assert_eq!(reader.read_line(&mut line).unwrap(), 0);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn oversized_response_encodes_error_within_limit() {
+        let huge = Response::ok(json!({"blob": "a".repeat(MAX_MESSAGE)}));
+        let encoded = encode_response(&huge).unwrap();
+        assert!(encoded.len() <= MAX_MESSAGE);
+        assert!(encoded.ends_with(b"\n"));
+        let decoded: Response = serde_json::from_slice(&encoded).unwrap();
+        assert!(!decoded.ok);
+        assert!(
+            decoded.result["error"]
+                .as_str()
+                .unwrap()
+                .contains("exceeds")
+        );
+    }
+
+    #[test]
+    fn multiple_concurrent_clients_and_reconnects_succeed() {
+        let root = PathBuf::from("/tmp").join(format!("mcp-{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir(&root).unwrap();
+        let handles: Handles = Arc::new(Mutex::new(BTreeMap::new()));
+        let service = start(&root, handles).unwrap();
+        let token = fs::read_to_string(root.join("mcp/token")).unwrap();
+        let socket_path = root.join("mcp/service.sock");
+
+        let mut threads = Vec::new();
+        for worker in 0..8 {
+            let token = token.clone();
+            let socket_path = socket_path.clone();
+            threads.push(thread::spawn(move || {
+                let mut stream = UnixStream::connect(&socket_path).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                for seq in 0..4 {
+                    let req = Request {
+                        token: token.clone(),
+                        session_id: format!("session-{worker}"),
+                        actor_name: format!("Agent {worker}"),
+                        workspace_id: String::new(),
+                        method: "list_workspaces".into(),
+                        args: json!({"seq": seq}),
+                    };
+                    writeln!(stream, "{}", serde_json::to_string(&req).unwrap()).unwrap();
+                    let mut line = String::new();
+                    let n = reader.read_line(&mut line).unwrap();
+                    assert!(n > 0);
+                    let response: Response = serde_json::from_str(&line).unwrap();
+                    assert!(response.ok, "{response:?}");
+                }
+            }));
+        }
+        for handle in threads {
+            handle.join().unwrap();
+        }
+
+        drop(service);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn database_properties_records_cells_and_blocks_end_to_end() {
+        let root = PathBuf::from("/tmp").join(format!("mcp-db-{}", uuid::Uuid::new_v4().simple()));
+        let mut s = State::open(root.clone(), None).unwrap();
+        let presence = Arc::new(Mutex::new(HashMap::new()));
+        let ws = s.workspace.id.clone();
+        let call = |s: &mut State, method: &str, args: Value| {
+            let req = Request {
+                token: String::new(),
+                session_id: "health-coach".into(),
+                actor_name: "Health Coach".into(),
+                workspace_id: ws.clone(),
+                method: method.into(),
+                args,
+            };
+            process(s, &req, &presence)
+        };
+
+        // 1. Create a parent document.
+        let parent_resp = call(
+            &mut s,
+            "create_page",
+            json!({"parent_id": null, "title": "Nutrition"}),
+        );
+        assert!(parent_resp.ok, "{:?}", parent_resp.result);
+        let parent_id = parent_resp.result["page"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // 2. Create a table database under the parent document with initial text property.
+        let db_resp = call(
+            &mut s,
+            "create_database",
+            json!({
+                "parent_id": parent_id,
+                "title": "Weekly Meal Plans",
+                "title_property_name": "Week",
+                "properties": [
+                    {"name": "Notes", "kind": "text"}
+                ]
+            }),
+        );
+        assert!(db_resp.ok, "{:?}", db_resp.result);
+        let db_page_id = db_resp.result["page"]["id"].as_str().unwrap().to_owned();
+        assert_eq!(db_resp.result["page"]["kind"], "database");
+        assert_eq!(db_resp.result["page"]["parent_id"], parent_id);
+        let initial_props = db_resp.result["database"]["properties"].as_array().unwrap();
+        assert_eq!(initial_props.len(), 2);
+        assert_eq!(initial_props[0]["kind"], "title");
+        assert_eq!(initial_props[0]["name"], "Week");
+        let notes_prop_id = initial_props[1]["id"].as_str().unwrap().to_owned();
+        assert_eq!(initial_props[1]["kind"], "text");
+
+        // Open the database in a tab so live UI synchronization is also exercised.
+        s.open_page(&db_page_id, true);
+
+        // 3. Add date, multi_select (Recipes tags), and number properties.
+        let date_resp = call(
+            &mut s,
+            "add_property",
+            json!({"page_id": db_page_id, "name": "Date", "kind": "date"}),
+        );
+        assert!(date_resp.ok, "{:?}", date_resp.result);
+        let date_prop_id = date_resp.result["property"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let recipes_resp = call(
+            &mut s,
+            "add_property",
+            json!({
+                "page_id": db_page_id,
+                "name": "Recipes",
+                "kind": "multi_select",
+                "options": ["Overnight Oats", "Chicken Salad"]
+            }),
+        );
+        assert!(recipes_resp.ok, "{:?}", recipes_resp.result);
+        let recipes_prop_id = recipes_resp.result["property"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let kcal_resp = call(
+            &mut s,
+            "add_property",
+            json!({"page_id": db_page_id, "name": "Daily Calories", "kind": "number"}),
+        );
+        assert!(kcal_resp.ok, "{:?}", kcal_resp.result);
+        let kcal_prop_id = kcal_resp.result["property"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // Add an extra selectable option explicitly (and verify idempotency).
+        let opt_resp = call(
+            &mut s,
+            "add_property_option",
+            json!({
+                "page_id": db_page_id,
+                "property_id": recipes_prop_id,
+                "name": "Salmon Bowl",
+                "color": "blue"
+            }),
+        );
+        assert!(opt_resp.ok, "{:?}", opt_resp.result);
+        let opt_dup = call(
+            &mut s,
+            "add_property_option",
+            json!({
+                "page_id": db_page_id,
+                "property_id": recipes_prop_id,
+                "name": "Salmon Bowl"
+            }),
+        );
+        assert!(opt_dup.ok, "{:?}", opt_dup.result);
+        assert_eq!(
+            opt_dup.result["property"]["config"]["options"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+
+        // 4. Create records with initial date, multi_select tags (including an auto-registered new tag), text, and number.
+        let rec1_resp = call(
+            &mut s,
+            "create_record",
+            json!({
+                "page_id": db_page_id,
+                "title": "Week of Dec 14",
+                "values": {
+                    notes_prop_id.clone(): "High protein focus",
+                    date_prop_id.clone(): "2026-12-14",
+                    recipes_prop_id.clone(): ["Overnight Oats", "Salmon Bowl", "Turkey Chili"],
+                    kcal_prop_id.clone(): 2200
+                }
+            }),
+        );
+        assert!(rec1_resp.ok, "{:?}", rec1_resp.result);
+        let rec1_id = rec1_resp.result["record"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let rec1_page_id = rec1_resp.result["record"]["page_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(rec1_resp.result["page"]["id"], rec1_page_id);
+        assert_eq!(rec1_resp.result["page"]["kind"], "record");
+
+        let rec2_resp = call(
+            &mut s,
+            "create_record",
+            json!({
+                "page_id": db_page_id,
+                "title": "Week of Dec 21",
+                "values": {
+                    date_prop_id.clone(): {"start": "2026-12-21", "end": "2026-12-27"},
+                    recipes_prop_id.clone(): ["Chicken Salad"]
+                }
+            }),
+        );
+        assert!(rec2_resp.ok, "{:?}", rec2_resp.result);
+
+        // Reject invalid date or wrong type on create_record.
+        let bad_date = call(
+            &mut s,
+            "create_record",
+            json!({
+                "page_id": db_page_id,
+                "title": "Bad",
+                "values": { date_prop_id.clone(): "not-a-date" }
+            }),
+        );
+        assert!(!bad_date.ok);
+
+        // 5. Read database back and verify schema, auto-registered tag option, records, cell values, and pagination.
+        let read_db = call(&mut s, "read_page", json!({"page_id": db_page_id}));
+        assert!(read_db.ok, "{:?}", read_db.result);
+        let props = read_db.result["database"]["properties"].as_array().unwrap();
+        assert_eq!(props.len(), 5);
+        let recipes_schema = props.iter().find(|p| p["id"] == recipes_prop_id).unwrap();
+        let option_names: Vec<&str> = recipes_schema["config"]["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|o| o["name"].as_str())
+            .collect();
+        assert!(option_names.contains(&"Overnight Oats"));
+        assert!(option_names.contains(&"Chicken Salad"));
+        assert!(option_names.contains(&"Salmon Bowl"));
+        assert!(option_names.contains(&"Turkey Chili"));
+
+        let records = read_db.result["records"].as_array().unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(read_db.result["has_more_records"], false);
+        let found_rec1 = records.iter().find(|r| r["id"] == rec1_id).unwrap();
+        assert_eq!(found_rec1["title"], "Week of Dec 14");
+        assert_eq!(found_rec1["values"][&date_prop_id], "2026-12-14");
+        assert_eq!(
+            found_rec1["values"][&recipes_prop_id],
+            json!(["Overnight Oats", "Salmon Bowl", "Turkey Chili"])
+        );
+        assert_eq!(found_rec1["values"][&kcal_prop_id], 2200);
+        assert_eq!(found_rec1["values"][&notes_prop_id], "High protein focus");
+
+        // Pagination via limit + offset.
+        let paged = call(
+            &mut s,
+            "read_page",
+            json!({"page_id": db_page_id, "limit": 1, "offset": 0}),
+        );
+        assert!(paged.ok, "{:?}", paged.result);
+        assert_eq!(paged.result["records"].as_array().unwrap().len(), 1);
+        assert_eq!(paged.result["has_more_records"], true);
+
+        // 6. Update cells via existing edit_cell (and verify optimistic concurrency).
+        let stale_edit = call(
+            &mut s,
+            "edit_cell",
+            json!({
+                "page_id": db_page_id,
+                "record_id": rec1_id,
+                "property_id": date_prop_id,
+                "expected": "2026-01-01",
+                "value": "2026-12-15"
+            }),
+        );
+        assert!(!stale_edit.ok);
+
+        let edit_tags = call(
+            &mut s,
+            "edit_cell",
+            json!({
+                "page_id": db_page_id,
+                "record_id": rec1_id,
+                "property_id": recipes_prop_id,
+                "expected": ["Overnight Oats", "Salmon Bowl", "Turkey Chili"],
+                "value": ["Overnight Oats", "Salmon Bowl"]
+            }),
+        );
+        assert!(edit_tags.ok, "{:?}", edit_tags.result);
+        assert_eq!(
+            edit_tags.result["record"]["values"][&recipes_prop_id],
+            json!(["Overnight Oats", "Salmon Bowl"])
+        );
+
+        // 7. Append blocks to the record page and verify read_page + edit_block + insert-after.
+        let append_rec = call(
+            &mut s,
+            "append_blocks",
+            json!({
+                "page_id": rec1_page_id,
+                "expected_blocks": [],
+                "blocks": [
+                    {"kind": "heading2", "text": "Shopping List"},
+                    {"kind": "todo", "text": "Buy salmon fillets", "checked": false},
+                    {"kind": "bulleted_list", "text": "Rolled oats", "depth": 0},
+                    {"kind": "divider"}
+                ]
+            }),
+        );
+        assert!(append_rec.ok, "{:?}", append_rec.result);
+        let created_blocks = append_rec.result["created_blocks"].as_array().unwrap();
+        assert_eq!(created_blocks.len(), 4);
+        let heading_id = created_blocks[0]["id"].as_str().unwrap().to_owned();
+        let bullet_block = created_blocks[2].clone();
+
+        // Insert after the heading block.
+        let insert_mid = call(
+            &mut s,
+            "append_blocks",
+            json!({
+                "page_id": rec1_page_id,
+                "after_block_id": heading_id,
+                "blocks": [{"kind": "paragraph", "text": "Prep on Sunday afternoon."}]
+            }),
+        );
+        assert!(insert_mid.ok, "{:?}", insert_mid.result);
+        let all_blocks = insert_mid.result["blocks"].as_array().unwrap();
+        assert_eq!(all_blocks.len(), 5);
+        assert_eq!(all_blocks[1]["text"], "Prep on Sunday afternoon.");
+        assert_eq!(all_blocks[1]["sort_order"], 1);
+        assert_eq!(all_blocks[2]["kind"], "todo");
+        assert_eq!(all_blocks[2]["sort_order"], 2);
+
+        // Edit the appended bulleted list block via edit_block (use stored block with updated sort_order).
+        let read_rec = call(&mut s, "read_page", json!({"page_id": rec1_page_id}));
+        assert!(read_rec.ok, "{:?}", read_rec.result);
+        assert_eq!(read_rec.result["record"]["id"], rec1_id);
+        assert_eq!(read_rec.result["database"]["page_id"], db_page_id);
+        let stored_bullet = read_rec.result["stored_blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["id"] == bullet_block["id"])
+            .unwrap()
+            .clone();
+        let edited_bullet = call(
+            &mut s,
+            "edit_block",
+            json!({
+                "page_id": rec1_page_id,
+                "block_id": bullet_block["id"],
+                "expected": stored_bullet,
+                "text": "Organic rolled oats"
+            }),
+        );
+        assert!(edited_bullet.ok, "{:?}", edited_bullet.result);
+
+        // Append a child_page link block referencing the database onto the parent document.
+        let append_parent = call(
+            &mut s,
+            "append_blocks",
+            json!({
+                "page_id": parent_id,
+                "blocks": [
+                    {"kind": "paragraph", "text": "Weekly meal plans live below:"},
+                    {"kind": "child_page", "page_id": db_page_id}
+                ]
+            }),
+        );
+        assert!(append_parent.ok, "{:?}", append_parent.result);
+        let parent_blocks = append_parent.result["blocks"].as_array().unwrap();
+        assert_eq!(parent_blocks[1]["kind"], "child_page");
+        assert_eq!(parent_blocks[1]["config"]["page_id"], db_page_id);
+
+        // Verify history recorded the MCP agent actor.
+        let history = call(&mut s, "page_history", json!({"page_id": db_page_id}));
+        assert!(history.ok, "{:?}", history.result);
+        assert!(
+            history
+                .result
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["actor"]["name"] == "Health Coach")
+        );
+
+        drop(s);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn guards_active_edits_and_move_page_invariants() {
+        let root =
+            PathBuf::from("/tmp").join(format!("mcp-guards-{}", uuid::Uuid::new_v4().simple()));
+        let mut s = State::open(root.clone(), None).unwrap();
+        let presence = Arc::new(Mutex::new(HashMap::new()));
+        let ws = s.workspace.id.clone();
+        let call = |s: &mut State, method: &str, args: Value| {
+            let req = Request {
+                token: String::new(),
+                session_id: "guard-test".into(),
+                actor_name: "Agent".into(),
+                workspace_id: ws.clone(),
+                method: method.into(),
+                args,
+            };
+            process(s, &req, &presence)
+        };
+
+        let doc_a = call(
+            &mut s,
+            "create_page",
+            json!({"parent_id": null, "title": "Folder A"}),
+        )
+        .result["page"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let doc_b = call(
+            &mut s,
+            "create_page",
+            json!({"parent_id": null, "title": "Folder B"}),
+        )
+        .result["page"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let db_resp = call(
+            &mut s,
+            "create_database",
+            json!({"parent_id": doc_a, "title": "Meals"}),
+        );
+        assert!(db_resp.ok, "{:?}", db_resp.result);
+        let db_page_id = db_resp.result["page"]["id"].as_str().unwrap().to_owned();
+        let rec_resp = call(
+            &mut s,
+            "create_record",
+            json!({"page_id": db_page_id, "title": "Monday"}),
+        );
+        assert!(rec_resp.ok, "{:?}", rec_resp.result);
+        let rec_page_id = rec_resp.result["record"]["page_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // Guard: append_blocks rejects database pages.
+        assert!(
+            !call(
+                &mut s,
+                "append_blocks",
+                json!({"page_id": db_page_id, "blocks": [{"kind": "paragraph", "text": "nope"}]})
+            )
+            .ok
+        );
+
+        // Guard: append_blocks rejects when a block on the page is focused in Moss.
+        s.open_page(&doc_a, true);
+        s.tabs[s.active].blocks[0].edit.focused = true;
+        assert!(
+            !call(
+                &mut s,
+                "append_blocks",
+                json!({"page_id": doc_a, "blocks": [{"kind": "paragraph", "text": "blocked"}]})
+            )
+            .ok
+        );
+        s.tabs[s.active].blocks[0].edit.focused = false;
+        let ok_append = call(
+            &mut s,
+            "append_blocks",
+            json!({"page_id": doc_a, "blocks": [{"kind": "paragraph", "text": "allowed"}]}),
+        );
+        assert!(ok_append.ok, "{:?}", ok_append.result);
+        // Stale expected_blocks is rejected.
+        assert!(
+            !call(
+                &mut s,
+                "append_blocks",
+                json!({
+                    "page_id": doc_a,
+                    "expected_blocks": [],
+                    "blocks": [{"kind": "paragraph", "text": "stale"}]
+                })
+            )
+            .ok
+        );
+
+        // Guard: add_property is rejected when property editor is open for the database.
+        s.open_page(&db_page_id, true);
+        s.open_database_property(None);
+        assert!(
+            !call(
+                &mut s,
+                "add_property",
+                json!({"page_id": db_page_id, "name": "Blocked", "kind": "text"})
+            )
+            .ok
+        );
+        s.close_database_property();
+        assert!(
+            call(
+                &mut s,
+                "add_property",
+                json!({"page_id": db_page_id, "name": "Allowed", "kind": "text"})
+            )
+            .ok
+        );
+
+        // move_page: move database from doc_a to doc_b with optimistic concurrency.
+        assert!(
+            !call(
+                &mut s,
+                "move_page",
+                json!({
+                    "page_id": db_page_id,
+                    "expected_parent_id": null,
+                    "parent_id": doc_b
+                })
+            )
+            .ok
+        );
+        let moved = call(
+            &mut s,
+            "move_page",
+            json!({
+                "page_id": db_page_id,
+                "expected_parent_id": doc_a,
+                "parent_id": doc_b
+            }),
+        );
+        assert!(moved.ok, "{:?}", moved.result);
+        assert_eq!(moved.result["page"]["parent_id"], doc_b);
+
+        // move_page rejects moving a record page and moving a page under a database.
+        assert!(
+            !call(
+                &mut s,
+                "move_page",
+                json!({
+                    "page_id": rec_page_id,
+                    "expected_parent_id": db_page_id,
+                    "parent_id": doc_b
+                })
+            )
+            .ok
+        );
+        assert!(
+            !call(
+                &mut s,
+                "move_page",
+                json!({
+                    "page_id": doc_a,
+                    "expected_parent_id": null,
+                    "parent_id": db_page_id
+                })
+            )
+            .ok
+        );
+
+        // move_page moves back to workspace root (parent_id: null).
+        let to_root = call(
+            &mut s,
+            "move_page",
+            json!({
+                "page_id": db_page_id,
+                "expected_parent_id": doc_b,
+                "parent_id": null
+            }),
+        );
+        assert!(to_root.ok, "{:?}", to_root.result);
+        assert!(to_root.result["page"]["parent_id"].is_null());
+
+        drop(s);
         fs::remove_dir_all(root).unwrap();
     }
 }

@@ -22,8 +22,83 @@ fn reposition(start: f32, delta: f32, overflow: f32, cancelled: bool) -> f32 {
         (start - delta / overflow).clamp(0., 1.)
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum CoverToolbarTone {
+    Light,
+    Dark,
+    Image,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct CoverToolbarColors {
+    pub text: Color,
+    pub muted: Color,
+    pub hover: Color,
+}
+
+pub(super) fn active_cover<'a>(s: &'a State, page: &'a Page) -> Option<&'a PageCover> {
+    let editor = s
+        .page_cover
+        .editor
+        .as_ref()
+        .filter(|e| e.page_id == page.id);
+    editor
+        .filter(|e| e.reposition)
+        .and_then(|e| e.draft.as_ref())
+        .or(page.cover.as_ref())
+}
+
+pub(super) fn extends_under_toolbar(s: &State, surface: &str) -> bool {
+    !s.focus_mode.enabled && matches!(surface, "document" | "database")
+}
+
 fn banner_height(surface: &str) -> f32 {
     if surface == "database" { 240. } else { 360. }
+}
+
+pub(super) fn banner_height_for(s: &State, surface: &str) -> f32 {
+    let base = banner_height(surface);
+    if extends_under_toolbar(s, surface) {
+        base + super::PAGE_TOOLBAR_HEIGHT
+    } else {
+        base
+    }
+}
+
+pub(super) fn toolbar_scroll_progress(scroll_y: f32, cover_height: f32) -> f32 {
+    let end = (cover_height - super::PAGE_TOOLBAR_HEIGHT - 16.).max(1.);
+    let start = (end - 120.).max(0.);
+    let k = ((scroll_y - start) / (end - start).max(1.)).clamp(0., 1.);
+    k * k * (3. - 2. * k)
+}
+
+pub(super) fn cover_toolbar_tone(cover: &PageCover, t: Theme) -> CoverToolbarTone {
+    let top_color = match cover {
+        PageCover::Color { color } => parse_color(color).unwrap_or(t.sidebar),
+        PageCover::Gradient { start, .. } => parse_color(start).unwrap_or(t.sidebar),
+        PageCover::Image { .. } => return CoverToolbarTone::Image,
+    };
+    let luminance = 0.2126 * top_color.r + 0.7152 * top_color.g + 0.0722 * top_color.b;
+    if luminance > 0.18 {
+        CoverToolbarTone::Light
+    } else {
+        CoverToolbarTone::Dark
+    }
+}
+
+pub(super) fn cover_toolbar_colors(tone: CoverToolbarTone) -> CoverToolbarColors {
+    match tone {
+        CoverToolbarTone::Light => CoverToolbarColors {
+            text: Color::BLACK.alpha(0.84),
+            muted: Color::BLACK.alpha(0.72),
+            hover: Color::BLACK.alpha(0.08),
+        },
+        CoverToolbarTone::Dark | CoverToolbarTone::Image => CoverToolbarColors {
+            text: Color::WHITE.alpha(0.92),
+            muted: Color::WHITE.alpha(0.84),
+            hover: Color::WHITE.alpha(0.14),
+        },
+    }
 }
 
 fn fade_geometry(height: f32, dark: bool) -> (f32, usize) {
@@ -113,14 +188,11 @@ pub fn view(s: &State, page: &Page, t: Theme, surface: &str) -> El {
         .editor
         .as_ref()
         .filter(|e| e.page_id == page.id);
-    let cover = editor
-        .filter(|e| e.reposition)
-        .and_then(|e| e.draft.as_ref())
-        .or(page.cover.as_ref());
-    let Some(cover) = cover else {
+    let Some(cover) = active_cover(s, page) else {
         return el().h(0.);
     };
-    let height = banner_height(surface);
+    let under_toolbar = extends_under_toolbar(s, surface);
+    let height = banner_height_for(s, surface);
     let (fade_height, fade_bands) = fade_geometry(height, t.dark);
     let fade_top = height - fade_height;
     let fade_key = format!("cover-banner-fade-{}-{surface}", page.id);
@@ -131,7 +203,15 @@ pub fn view(s: &State, page: &Page, t: Theme, surface: &str) -> El {
         .w_full()
         .h(height)
         .clip_rounded(0.)
-        .on_layout_tx(move |s: &mut State, rect, _| {
+        .on_layout_tx(move |s: &mut State, rect, tx| {
+            if s.page_cover
+                .widths
+                .get(&layout_key)
+                .is_some_and(|prev| (*prev - rect[2]).abs() < 0.5)
+            {
+                tx.live_only();
+                return;
+            }
             if !s.page_cover.widths.contains_key(&layout_key) && s.page_cover.widths.len() >= 32 {
                 if let Some(key) = s.page_cover.widths.keys().next().cloned() {
                     s.page_cover.widths.remove(&key);
@@ -283,8 +363,30 @@ pub fn view(s: &State, page: &Page, t: Theme, surface: &str) -> El {
             .inert(),
         );
     }
+    if under_toolbar && matches!(cover, PageCover::Image { .. }) {
+        let scrim_stops = [
+            (0.00, Color::BLACK.alpha(0.42)),
+            (0.22, Color::BLACK.alpha(0.32)),
+            (0.45, Color::BLACK.alpha(0.20)),
+            (0.68, Color::BLACK.alpha(0.09)),
+            (0.86, Color::BLACK.alpha(0.025)),
+            (1.00, Color::BLACK.alpha(0.00)),
+        ];
+        banner = banner.child(
+            el().key(format!("cover-banner-scrim-{}-{surface}", page.id))
+                .pin(Some(0.), Some(0.), Some(0.), None)
+                .h(56.)
+                .linear_gradient(std::f32::consts::PI, scrim_stops)
+                .inert()
+                .a11y_hidden(),
+        );
+    }
     if let Some(retry) = retry_button {
-        banner = banner.child(retry);
+        banner = banner.child(if under_toolbar {
+            retry.mt(super::PAGE_TOOLBAR_HEIGHT + 8.).ml(16.)
+        } else {
+            retry
+        });
     }
     if editor.is_some_and(|e| e.reposition) {
         banner = banner.on_drag(move |s: &mut State, event, tx| {
@@ -715,7 +817,11 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
             }
         })
     };
-    Some(panel.anchored(&editor.anchor, Side::Bottom, Align::End, 6.))
+    Some(
+        panel
+            .transition(super::motion::popover(Side::Bottom, Align::End))
+            .anchored(&editor.anchor, Side::Bottom, Align::End, 6.),
+    )
 }
 
 #[cfg(test)]
@@ -797,6 +903,8 @@ mod tests {
                 );
                 rt.frame(0.);
                 rt.frame(1. / 60.);
+                let content = rt.presented("content").unwrap().0;
+                let toolbar = rt.presented("page-toolbar").unwrap().0;
                 let banner = rt
                     .presented(&format!("cover-banner-{page_id}-document"))
                     .unwrap()
@@ -805,7 +913,9 @@ mod tests {
                     .presented(&format!("cover-banner-fade-{page_id}-document"))
                     .unwrap()
                     .0;
-                assert!((banner[3] - banner_height("document")).abs() < 0.5);
+                assert!((banner[1] - content[1]).abs() < 0.5);
+                assert!((toolbar[1] - banner[1]).abs() < 0.5);
+                assert!((banner[3] - banner_height_for(&rt.state, "document")).abs() < 0.5);
                 assert!((fade[1] + fade[3] - (banner[1] + banner[3])).abs() < 0.5);
 
                 let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
@@ -906,6 +1016,328 @@ mod tests {
             rt.state.page_cover.editor.as_ref().unwrap().draft,
             Some(PageCover::Image { position, .. }) if (position - 0.5).abs() > 0.05
         ));
+        drop(rt);
+        let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn cover_extends_behind_page_toolbar_on_document_and_database_and_respects_focus_mode() {
+        for is_database in [false, true] {
+            let path = std::env::temp_dir().join(format!("moss-cover-hdr-{}", moss_core::new_id()));
+            let mut state = State::open(path.clone(), None).unwrap();
+            state.new_page(is_database, None);
+            let page_id = state.tabs[state.active].page.id.clone();
+            state.tabs[state.active].page.cover = Some(PageCover::Color {
+                color: "#acc7df".into(),
+            });
+            let surface = if is_database { "database" } else { "document" };
+            let mut rt = Runtime::new(state, crate::ui::view, (1000., 800.), Env::new(true, 1.));
+            rt.frame(0.);
+            rt.frame(1. / 60.);
+
+            let content = rt.presented("content").unwrap().0;
+            let toolbar = rt.presented("page-toolbar").unwrap().0;
+            let banner = rt
+                .presented(&format!("cover-banner-{page_id}-{surface}"))
+                .unwrap()
+                .0;
+            assert!((banner[1] - content[1]).abs() < 0.5, "surface={surface}");
+            assert!((toolbar[1] - content[1]).abs() < 0.5, "surface={surface}");
+            assert!(
+                (banner[3] - (banner_height(surface) + super::super::PAGE_TOOLBAR_HEIGHT)).abs()
+                    < 0.5,
+                "surface={surface}: banner={banner:?}"
+            );
+
+            // Breadcrumb icon and Page actions remain clickable over the cover.
+            let (ax, ay) = rt.find("page-actions").unwrap();
+            rt.pointer_down(ax, ay);
+            rt.pointer_up(ax, ay);
+            rt.frame(1. / 60.);
+            assert_eq!(rt.state.modal, Some(crate::state::Modal::PageActions));
+            rt.state.modal = None;
+
+            // Focus mode hides page-toolbar and uses the base banner height from y=0.
+            rt.state.focus_mode.enabled = true;
+            rt.invalidate();
+            rt.frame(1. / 60.);
+            assert!(rt.find("page-toolbar").is_none());
+            let focus_banner = rt
+                .presented(&format!("cover-banner-{page_id}-{surface}"))
+                .unwrap()
+                .0;
+            assert!(focus_banner[1].abs() < 0.5);
+            assert!((focus_banner[3] - banner_height(surface)).abs() < 0.5);
+
+            drop(rt);
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+
+    #[test]
+    fn cover_toolbar_tone_and_scroll_progress_adapt_cleanly() {
+        let dark = Theme::new(true);
+        let light = Theme::new(false);
+        assert_eq!(
+            cover_toolbar_tone(
+                &PageCover::Color {
+                    color: "#acc7df".into()
+                },
+                dark
+            ),
+            CoverToolbarTone::Light
+        );
+        assert_eq!(
+            cover_toolbar_tone(
+                &PageCover::Gradient {
+                    start: "#2b5876".into(),
+                    end: "#4e4376".into()
+                },
+                light
+            ),
+            CoverToolbarTone::Dark
+        );
+        assert_eq!(
+            cover_toolbar_tone(
+                &PageCover::Image {
+                    asset: "0".repeat(64),
+                    position: 0.5
+                },
+                dark
+            ),
+            CoverToolbarTone::Image
+        );
+        let h = banner_height("document") + super::super::PAGE_TOOLBAR_HEIGHT;
+        assert_eq!(toolbar_scroll_progress(0., h), 0.);
+        assert_eq!(toolbar_scroll_progress(200., h), 0.);
+        let mid = toolbar_scroll_progress(284., h);
+        assert!(mid > 0.2 && mid < 0.8, "mid={mid}");
+        assert_eq!(
+            toolbar_scroll_progress(h - super::super::PAGE_TOOLBAR_HEIGHT, h),
+            1.
+        );
+    }
+
+    #[test]
+    fn scrolling_covered_document_fades_in_toolbar_backdrop_and_restores_at_top() {
+        let path = std::env::temp_dir().join(format!("moss-cover-scroll-{}", moss_core::new_id()));
+        let mut state = State::open(path.clone(), None).unwrap();
+        state.prefs.dark = Some(true);
+        state.new_page(false, None);
+        let active = state.active;
+        let page_id = state.tabs[active].page.id.clone();
+        state.tabs[active].page.cover = Some(PageCover::Color {
+            color: "#acc7df".into(),
+        });
+        state.tabs[active].blocks = (0..40)
+            .map(|i| {
+                let block = moss_core::Block::paragraph(&page_id, format!("Line {i}"), i as i64);
+                let edit = TextEdit::new(&block.text);
+                crate::state::EditableBlock { block, edit }
+            })
+            .collect();
+        let mut rt = Runtime::new(state, crate::ui::view, (1000., 760.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.frame(1. / 60.);
+
+        assert_eq!(rt.state.tabs[active].toolbar_backdrop.get(), 0.);
+        assert_eq!(rt.state.tabs[active].toolbar_over_cover.get(), 1.);
+
+        let content = rt.presented("content").unwrap().0;
+        let (cx, cy) = (content[0] + content[2] * 0.5, content[1] + 200.);
+        for _ in 0..8 {
+            rt.wheel_event(WheelEvent::new(0., -100.).at(cx, cy));
+            rt.frame(1. / 60.);
+        }
+        assert!(
+            rt.state.tabs[active].scroll.get().offset[1] > 360.,
+            "scroll={:?}",
+            rt.state.tabs[active].scroll.get()
+        );
+        assert_eq!(rt.state.tabs[active].toolbar_backdrop.get(), 1.);
+        assert_eq!(rt.state.tabs[active].toolbar_over_cover.get(), 0.);
+
+        for _ in 0..10 {
+            rt.wheel_event(WheelEvent::new(0., 120.).at(cx, cy));
+            rt.frame(1. / 60.);
+        }
+        assert!(rt.state.tabs[active].scroll.get().offset[1] < 1.);
+        assert_eq!(rt.state.tabs[active].toolbar_backdrop.get(), 0.);
+        assert_eq!(rt.state.tabs[active].toolbar_over_cover.get(), 1.);
+
+        drop(rt);
+        let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
+    #[ignore = "renders cover header review PNGs to /tmp/moss-cover-header-review"]
+    fn render_cover_header_review_snapshots() {
+        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer, write_png};
+        let out = std::path::Path::new("/tmp/moss-cover-header-review");
+        std::fs::create_dir_all(out).unwrap();
+        let gpu = Gpu::headless();
+        let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+        let size = (1100u32, 700u32);
+        let cases = [
+            (
+                "dark-dawn",
+                true,
+                PageCover::Gradient {
+                    start: "#acc7df".into(),
+                    end: "#efd3c2".into(),
+                },
+                false,
+            ),
+            (
+                "dark-midnight",
+                true,
+                PageCover::Gradient {
+                    start: "#2b5876".into(),
+                    end: "#4e4376".into(),
+                },
+                false,
+            ),
+            (
+                "dark-dawn-scrolled",
+                true,
+                PageCover::Gradient {
+                    start: "#acc7df".into(),
+                    end: "#efd3c2".into(),
+                },
+                true,
+            ),
+            (
+                "light-dawn",
+                false,
+                PageCover::Gradient {
+                    start: "#acc7df".into(),
+                    end: "#efd3c2".into(),
+                },
+                false,
+            ),
+        ];
+        for (name, dark, cover, scroll_down) in cases {
+            let path =
+                std::env::temp_dir().join(format!("moss-cover-snap-{}", moss_core::new_id()));
+            let mut state = State::open(path.clone(), None).unwrap();
+            state.prefs.dark = Some(dark);
+            state.new_page(false, None);
+            let active = state.active;
+            let page_id = state.tabs[active].page.id.clone();
+            state.tabs[active].page.icon = "🕹️".into();
+            state.tabs[active].page.title = "Command Centre".into();
+            state.tabs[active].title = TextEdit::new("Command Centre");
+            state.tabs[active].title.focused = false;
+            state.tabs[active].page.cover = Some(cover);
+            state.tabs[active].blocks = (0..35)
+                .map(|i| {
+                    let block = moss_core::Block::paragraph(
+                        &page_id,
+                        format!("Workspace note block {i} with sample text"),
+                        i as i64,
+                    );
+                    let edit = TextEdit::new(&block.text);
+                    crate::state::EditableBlock { block, edit }
+                })
+                .collect();
+            let mut rt = Runtime::new(
+                state,
+                crate::ui::view,
+                (size.0 as f32, size.1 as f32),
+                Env::new(dark, 2.),
+            );
+            rt.frame(0.);
+            rt.frame(1. / 60.);
+            if scroll_down {
+                let content = rt.presented("content").unwrap().0;
+                let (cx, cy) = (content[0] + content[2] * 0.5, content[1] + 200.);
+                for _ in 0..8 {
+                    rt.wheel_event(WheelEvent::new(0., -100.).at(cx, cy));
+                    rt.frame(1. / 60.);
+                }
+            }
+            let px = (size.0 * 2, size.1 * 2);
+            let target = Offscreen::with_format(&gpu.device, px.0, px.1, OFFSCREEN_FORMAT);
+            renderer.upload_images(&gpu.device, &gpu.queue, &mut rt.images);
+            renderer.prepare_surfaces(&gpu.device, &gpu.queue, &rt.surfaces, px);
+            renderer.prepare(
+                &gpu.device,
+                &gpu.queue,
+                &mut rt.text.atlas,
+                &rt.instances,
+                px,
+            );
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            renderer.draw(&mut encoder, &target.view, rt.clear_color());
+            target.copy(&mut encoder);
+            renderer.submit(&gpu.queue, encoder);
+            let rgba = target.read(&gpu.device);
+            write_png(&out.join(format!("{name}.png")), px.0, px.1, &rgba).unwrap();
+            drop(rt);
+            let _ = std::fs::remove_dir_all(path);
+        }
+
+        // Focus mode: resting and top-right actions hover over Dawn cover
+        let path = std::env::temp_dir().join(format!("moss-focus-snap-{}", moss_core::new_id()));
+        let mut state = State::open(path.clone(), None).unwrap();
+        state.prefs.dark = Some(true);
+        state.new_page(false, None);
+        let active = state.active;
+        let page_id = state.tabs[active].page.id.clone();
+        state.tabs[active].page.icon = "🕹️".into();
+        state.tabs[active].page.title = "Command Centre".into();
+        state.tabs[active].title = TextEdit::new("Command Centre");
+        state.tabs[active].title.focused = false;
+        state.tabs[active].page.cover = Some(PageCover::Gradient {
+            start: "#acc7df".into(),
+            end: "#efd3c2".into(),
+        });
+        state.tabs[active].blocks = vec![crate::state::EditableBlock {
+            block: moss_core::Block::paragraph(&page_id, "Notes for launch week.", 0),
+            edit: TextEdit::new("Notes for launch week."),
+        }];
+        state.focus_mode.enabled = true;
+        let mut rt = Runtime::new(
+            state,
+            crate::ui::view,
+            (size.0 as f32, size.1 as f32),
+            Env::new(true, 2.),
+        );
+        let snap = |rt: &mut Runtime<State>, renderer: &mut Renderer, name: &str| {
+            let px = (size.0 * 2, size.1 * 2);
+            let target = Offscreen::with_format(&gpu.device, px.0, px.1, OFFSCREEN_FORMAT);
+            renderer.upload_images(&gpu.device, &gpu.queue, &mut rt.images);
+            renderer.prepare_surfaces(&gpu.device, &gpu.queue, &rt.surfaces, px);
+            renderer.prepare(
+                &gpu.device,
+                &gpu.queue,
+                &mut rt.text.atlas,
+                &rt.instances,
+                px,
+            );
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            renderer.draw(&mut encoder, &target.view, rt.clear_color());
+            target.copy(&mut encoder);
+            renderer.submit(&gpu.queue, encoder);
+            let rgba = target.read(&gpu.device);
+            write_png(&out.join(format!("{name}.png")), px.0, px.1, &rgba).unwrap();
+        };
+        rt.frame(0.);
+        rt.frame(1. / 60.);
+        snap(&mut rt, &mut renderer, "focus-rest");
+
+        rt.pointer_move(size.0 as f32 - 20., 20.);
+        for _ in 0..20 {
+            rt.frame(1. / 60.);
+        }
+        snap(&mut rt, &mut renderer, "focus-actions-hover");
+
+        rt.pointer_move(size.0 as f32 * 0.5, 10.);
+        for _ in 0..20 {
+            rt.frame(1. / 60.);
+        }
+        snap(&mut rt, &mut renderer, "focus-tabs-hover");
+
         drop(rt);
         let _ = std::fs::remove_dir_all(path);
     }

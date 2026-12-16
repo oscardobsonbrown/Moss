@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		03BDAE98CB60B7B128B49E40 /* DatabaseViewsExtended.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37D37878DE3E4D60F12277BD /* DatabaseViewsExtended.swift */; };
+		086C77C7B7E8391230ECFC77 /* SyncQRScannerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9B5C2968AD0531A6A419676 /* SyncQRScannerViewController.swift */; };
 		0936AF047CB35A2DD07AC447 /* BlockCells.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82FEAC0B26038886376A4D17 /* BlockCells.swift */; };
 		0B04BCE6ABEFEAC979AF9288 /* RootShellViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D71A11A9344F5EF5ED19B83 /* RootShellViewController.swift */; };
 		0D432A9B77908D48AA9AB5D6 /* DatabaseSettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88E90BB89519AB695486B2DE /* DatabaseSettingsSheet.swift */; };
@@ -95,6 +96,7 @@
 		B02A813B926147D7C902FAD6 /* PageViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageViewController.swift; sourceTree = "<group>"; };
 		B2DB341E769027CF561EB328 /* HomeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeViewController.swift; sourceTree = "<group>"; };
 		B7FD48B1F3D4CD929CAF80B0 /* MossAppCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MossAppCoordinator.swift; sourceTree = "<group>"; };
+		B9B5C2968AD0531A6A419676 /* SyncQRScannerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncQRScannerViewController.swift; sourceTree = "<group>"; };
 		BA479BBDA11D6CEEFE71055B /* GeistSerif.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = GeistSerif.ttf; sourceTree = "<group>"; };
 		C472B6574BDFCFF68D18B8D4 /* MossIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MossIcons.swift; sourceTree = "<group>"; };
 		D98160E196BC3C11EF573FF8 /* SearchSheetViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchSheetViewController.swift; sourceTree = "<group>"; };
@@ -199,6 +201,7 @@
 				2D71A11A9344F5EF5ED19B83 /* RootShellViewController.swift */,
 				D98160E196BC3C11EF573FF8 /* SearchSheetViewController.swift */,
 				3F5CF256D54588ACCE327CC9 /* SettingsViewController.swift */,
+				B9B5C2968AD0531A6A419676 /* SyncQRScannerViewController.swift */,
 				763013315C3869581CF43F57 /* TrashSheetViewController.swift */,
 			);
 			path = Shell;
@@ -388,6 +391,7 @@
 				2D0371E60726E7959DA633E2 /* SceneDelegate.swift in Sources */,
 				D7C53E1F9EAD372D0A0B49DE /* SearchSheetViewController.swift in Sources */,
 				D38995D524CE05AC60B83492 /* SettingsViewController.swift in Sources */,
+				086C77C7B7E8391230ECFC77 /* SyncQRScannerViewController.swift in Sources */,
 				BFABCCC7E3476DCCD57AF14E /* TrashSheetViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

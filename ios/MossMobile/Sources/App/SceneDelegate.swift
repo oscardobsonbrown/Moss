@@ -18,4 +18,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         coordinator.start()
         window.makeKeyAndVisible()
     }
+
+    func sceneWillEnterForeground(_ scene: UIScene) {
+        coordinator?.handleSceneWillEnterForeground()
+    }
 }

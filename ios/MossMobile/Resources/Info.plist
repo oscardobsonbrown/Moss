@@ -22,6 +22,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSCameraUsageDescription</key>
+	<string>Moss scans pairing QR codes to enable end-to-end encrypted sync.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Moss attaches local photos to pages and database items.</string>
 	<key>UIAppFonts</key>

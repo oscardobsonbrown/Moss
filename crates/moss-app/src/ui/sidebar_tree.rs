@@ -81,7 +81,7 @@ pub fn page_row(
     t: Theme,
 ) -> El {
     let active = s.tab().is_some_and(|tab| tab.page.id == page.id);
-    let compact = s.sidebar_collapsed() && !s.sidebar_reveal.visible;
+    let compact = s.sidebar_compact();
     let build = || {
         let id = page.id.clone();
         let title = if page.title.is_empty() {
@@ -196,13 +196,13 @@ pub fn page_row(
                 let icon = if page.icon.is_empty() {
                     rune::icon(&super::icons::PAGE_BLANK, 16.).color(t.muted)
                 } else {
-                    super::theme::sized_label(&page.icon, 16., t.text)
+                    super::custom_icon::render(s, &page.icon, 16., t.text, t)
                 };
                 let slot = el()
                     .key(icon_key)
                     .size(20., 20.)
                     .offset(if compact { -8. } else { 0. }, 0.)
-                    .offset_motion(tok::motion::SNAP_EXIT)
+                    .offset_motion(super::motion::SIDEBAR)
                     .center()
                     .radius(4.)
                     .hover(if compact {
@@ -322,7 +322,7 @@ pub fn page_row(
                     .focus_selected(active)
                     .focusable(!compact)
                     .opacity(if compact { 0. } else { 1. })
-                    .opacity_motion(tok::motion::SNAP_EXIT)
+                    .opacity_motion(super::motion::SIDEBAR)
                     .child(
                         text(title)
                             .font(TextStyle::new(14., 400.).family(Family::Sans))
@@ -353,7 +353,7 @@ pub fn page_row(
                     .gap(0.)
                     .center_y()
                     .opacity(if compact { 0. } else { 1. })
-                    .opacity_motion(tok::motion::SNAP_EXIT)
+                    .opacity_motion(super::motion::SIDEBAR)
                     .child(track_row_press(
                         action(s, menu_key, "Page actions", &MORE, t)
                             .help("Remove, rename and more...")
@@ -403,7 +403,11 @@ pub fn page_row(
         rune::memo(
             format!("sidebar-page-row-memo-{prefix}-{source}-{}", page.id),
             (
-                (&page.title, &page.icon),
+                (
+                    &page.title,
+                    &page.icon,
+                    super::custom_icon::memo_state(s, &page.icon),
+                ),
                 (has_children, expanded, depth, active),
                 (compact, width.to_bits(), s.sidebar_keyboard_controls),
                 (

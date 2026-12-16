@@ -9,6 +9,8 @@ public final class SettingsViewController: UIViewController, UIDocumentPickerDel
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     private var prefs: MobilePrefs?
     private var homeSnapshot: HomeSnapshot?
+    private var syncStatus: SyncStatusPayload?
+    private var syncFeedback: String?
 
     public init(coordinator: MossAppCoordinator) {
         self.coordinator = coordinator
@@ -23,7 +25,18 @@ public final class SettingsViewController: UIViewController, UIDocumentPickerDel
         view.backgroundColor = MossTheme.canvas
         prefs = try? coordinator.bridge.mobilePrefs()
         homeSnapshot = try? coordinator.bridge.homeSnapshot(workspaceId: coordinator.activeWorkspaceId)
+        syncStatus = try? coordinator.bridge.syncStatus()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleExternalDataChange),
+            name: .mossDataDidChange,
+            object: nil
+        )
         setupHeaderAndTable()
+    }
+
+    @objc private func handleExternalDataChange() {
+        reloadPrefs()
     }
 
     private func setupHeaderAndTable() {
@@ -91,10 +104,130 @@ public final class SettingsViewController: UIViewController, UIDocumentPickerDel
     private func reloadPrefs() {
         prefs = try? coordinator.bridge.mobilePrefs()
         homeSnapshot = try? coordinator.bridge.homeSnapshot(workspaceId: coordinator.activeWorkspaceId)
+        syncStatus = try? coordinator.bridge.syncStatus()
         if let theme = prefs?.theme {
             MossTheme.applyThemePreference(theme, to: coordinator.window)
         }
         tableView.reloadData()
+    }
+
+    private func presentQRScanner() {
+        let scanner = SyncQRScannerViewController()
+        scanner.modalPresentationStyle = .fullScreen
+        scanner.onScanPairingURI = { [weak self] uri in
+            self?.pairWithURI(uri)
+        }
+        scanner.onRequestManualEntry = { [weak self] in
+            self?.promptPastePairingURI()
+        }
+        present(scanner, animated: true)
+    }
+
+    private func promptPastePairingURI() {
+        let alert = UIAlertController(
+            title: "Pair with Mac",
+            message: "Paste the moss-sync://v1 pairing link from Moss Settings → Sync on your Mac.",
+            preferredStyle: .alert
+        )
+        alert.addTextField { tf in
+            tf.placeholder = "moss-sync://v1?relay=..."
+            tf.autocapitalizationType = .none
+            tf.autocorrectionType = .no
+        }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Pair", style: .default) { [weak self] _ in
+            let uri = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !uri.isEmpty else { return }
+            self?.pairWithURI(uri)
+        })
+        present(alert, animated: true)
+    }
+
+    private func pairWithURI(_ uri: String) {
+        do {
+            syncStatus = try coordinator.bridge.syncPairVault(pairingUri: uri)
+            syncFeedback = "Paired! Pulling encrypted workspace…"
+            MossHaptics.success()
+            coordinator.startSyncObserver()
+            tableView.reloadData()
+        } catch {
+            showSyncError(error.localizedDescription)
+        }
+    }
+
+    private func promptCreateSyncedVault() {
+        let alert = UIAlertController(
+            title: "Start new synced vault",
+            message: "Enter your Cloudflare relay URL. Moss will encrypt your local data before uploading.",
+            preferredStyle: .alert
+        )
+        alert.addTextField { tf in
+            tf.text = MossBridge.defaultSyncRelayURL
+            tf.placeholder = MossBridge.defaultSyncRelayURL
+            tf.keyboardType = .URL
+            tf.autocapitalizationType = .none
+            tf.autocorrectionType = .no
+        }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Enable sync", style: .default) { [weak self] _ in
+            guard let self else { return }
+            let url = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            do {
+                self.syncStatus = try self.coordinator.bridge.syncCreateVault(relayUrl: url)
+                self.syncFeedback = "Encrypted sync enabled."
+                MossHaptics.success()
+                self.coordinator.startSyncObserver()
+                self.tableView.reloadData()
+            } catch {
+                self.showSyncError(error.localizedDescription)
+            }
+        })
+        present(alert, animated: true)
+    }
+
+    private func triggerSyncNow() {
+        do {
+            syncStatus = try coordinator.bridge.syncNow()
+            syncFeedback = "Sync requested."
+            MossHaptics.tap()
+            tableView.reloadData()
+        } catch {
+            showSyncError(error.localizedDescription)
+        }
+    }
+
+    private func copyPairingLink() {
+        guard let uri = syncStatus?.pairingUri else { return }
+        UIPasteboard.general.string = uri
+        syncFeedback = "Pairing link copied to clipboard."
+        MossHaptics.success()
+        tableView.reloadData()
+    }
+
+    private func confirmDisconnectSync() {
+        let alert = UIAlertController(
+            title: "Disconnect cloud sync?",
+            message: "All synced pages and databases stay on this iPhone, and future edits remain local-only.",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Disconnect", style: .destructive) { [weak self] _ in
+            guard let self else { return }
+            do {
+                self.syncStatus = try self.coordinator.bridge.syncDisconnect()
+                self.syncFeedback = "Sync disconnected."
+                self.tableView.reloadData()
+            } catch {
+                self.showSyncError(error.localizedDescription)
+            }
+        })
+        present(alert, animated: true)
+    }
+
+    private func showSyncError(_ message: String) {
+        let alert = UIAlertController(title: "Sync error", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
     }
 
     private func exportArchive() {
@@ -254,22 +387,24 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
         return list
     }
 
-    public func numberOfSections(in tableView: UITableView) -> Int { 4 }
+    public func numberOfSections(in tableView: UITableView) -> Int { 5 }
 
     public func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         switch section {
-        case 0: "Preferences"
-        case 1: "Sidebar Sections"
-        case 2: "Local Notifications"
+        case 0: "Cloud Sync"
+        case 1: "Preferences"
+        case 2: "Sidebar Sections"
+        case 3: "Local Notifications"
         default: "Local Storage & Portability"
         }
     }
 
     public func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch section {
-        case 0: 3
-        case 1: sidebarSectionEntries.count
-        case 2: 2
+        case 0: (syncStatus?.enabled == true) ? 4 : 3
+        case 1: 3
+        case 2: sidebarSectionEntries.count
+        case 3: 2
         default: 3
         }
     }
@@ -293,13 +428,70 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
         )
 
         switch (indexPath.section, indexPath.row) {
-        case (0, 0):
+        case (0, let row):
+            if let st = syncStatus, st.enabled {
+                switch row {
+                case 0:
+                    if st.syncing {
+                        cell.textLabel?.text = "Syncing changes…"
+                    } else if let err = st.lastError {
+                        cell.textLabel?.text = "Sync paused"
+                        cell.textLabel?.textColor = .systemRed
+                        cell.detailTextLabel?.text = err
+                    } else if st.lastSyncAt != nil {
+                        cell.textLabel?.text = "Synced · Seq \(st.lastServerSeq)"
+                        cell.textLabel?.textColor = MossTheme.accent
+                        cell.detailTextLabel?.text = syncFeedback ?? (st.relayUrl ?? "")
+                    } else {
+                        cell.textLabel?.text = "Connected"
+                        cell.textLabel?.textColor = MossTheme.accent
+                        cell.detailTextLabel?.text = syncFeedback ?? (st.relayUrl ?? "")
+                    }
+                    if cell.detailTextLabel?.text == nil {
+                        cell.detailTextLabel?.text = st.relayUrl ?? ""
+                    }
+                case 1:
+                    cell.textLabel?.text = "Sync now"
+                    cell.detailTextLabel?.text = "\(st.pendingOutbox) pending local changes"
+                    cell.accessoryType = .disclosureIndicator
+                    cell.selectionStyle = .default
+                case 2:
+                    cell.textLabel?.text = "Copy pairing link"
+                    cell.detailTextLabel?.text = "Pair another Mac or iPhone to this vault"
+                    cell.accessoryType = .disclosureIndicator
+                    cell.selectionStyle = .default
+                default:
+                    cell.textLabel?.text = "Disconnect sync"
+                    cell.textLabel?.textColor = .systemRed
+                    cell.detailTextLabel?.text = "Keep all local notes on this iPhone"
+                    cell.selectionStyle = .default
+                }
+            } else {
+                switch row {
+                case 0:
+                    cell.textLabel?.text = "Scan Mac QR code"
+                    cell.detailTextLabel?.text = "Open Moss Settings → Sync on Mac to pair"
+                    cell.accessoryType = .disclosureIndicator
+                    cell.selectionStyle = .default
+                case 1:
+                    cell.textLabel?.text = "Paste pairing link…"
+                    cell.detailTextLabel?.text = "Join an existing encrypted vault"
+                    cell.accessoryType = .disclosureIndicator
+                    cell.selectionStyle = .default
+                default:
+                    cell.textLabel?.text = "Start new synced vault"
+                    cell.detailTextLabel?.text = "End-to-end encrypted via Cloudflare relay"
+                    cell.accessoryType = .disclosureIndicator
+                    cell.selectionStyle = .default
+                }
+            }
+        case (1, 0):
             cell.textLabel?.text = "Workspace icon"
             cell.detailTextLabel?.text = "Shown in the top-left switcher button"
             cell.selectionStyle = .default
             let currentIcon = homeSnapshot?.activeWorkspace.icon ?? "M"
             cell.accessoryView = makeIconPreviewView(for: currentIcon)
-        case (0, 1):
+        case (1, 1):
             cell.textLabel?.text = "Theme"
             cell.detailTextLabel?.text = "Choose appearance on this iPhone"
             let btn = UIButton(type: .system)
@@ -324,7 +516,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
             })
             btn.sizeToFit()
             cell.accessoryView = btn
-        case (0, 2):
+        case (1, 2):
             cell.textLabel?.text = "Start week on Monday"
             cell.detailTextLabel?.text = "Applies to Calendar and Timeline views"
             let toggle = UISwitch()
@@ -335,7 +527,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                 self?.reloadPrefs()
             }, for: .valueChanged)
             cell.accessoryView = toggle
-        case (1, let row):
+        case (2, let row):
             let entry = sidebarSectionEntries[row]
             let hiddenSet = Set(homeSnapshot?.hiddenSections ?? [])
             cell.textLabel?.text = entry.title
@@ -354,7 +546,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                 self.reloadPrefs()
             }, for: .valueChanged)
             cell.accessoryView = toggle
-        case (2, 0):
+        case (3, 0):
             cell.textLabel?.text = "Date reminders"
             cell.detailTextLabel?.text = "Local notifications for database dates"
             let toggle = UISwitch()
@@ -365,7 +557,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                 self?.reloadPrefs()
             }, for: .valueChanged)
             cell.accessoryView = toggle
-        case (2, 1):
+        case (3, 1):
             cell.textLabel?.text = "Local comments"
             cell.detailTextLabel?.text = "Show unresolved comment indicators"
             let toggle = UISwitch()
@@ -376,12 +568,12 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                 self?.reloadPrefs()
             }, for: .valueChanged)
             cell.accessoryView = toggle
-        case (3, 0):
+        case (4, 0):
             cell.textLabel?.text = "Export .moss archive"
             cell.detailTextLabel?.text = "Lossless backup of this local workspace"
             cell.accessoryType = .disclosureIndicator
             cell.selectionStyle = .default
-        case (3, 1):
+        case (4, 1):
             cell.textLabel?.text = "Import .moss archive"
             cell.detailTextLabel?.text = "Restore into a separate local workspace"
             cell.accessoryType = .disclosureIndicator
@@ -396,12 +588,25 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
 
     public func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        if indexPath.section == 0 && indexPath.row == 0 {
+        switch (indexPath.section, indexPath.row) {
+        case (0, let row):
+            if syncStatus?.enabled == true {
+                if row == 1 { triggerSyncNow() }
+                else if row == 2 { copyPairingLink() }
+                else if row == 3 { confirmDisconnectSync() }
+            } else {
+                if row == 0 { presentQRScanner() }
+                else if row == 1 { promptPastePairingURI() }
+                else if row == 2 { promptCreateSyncedVault() }
+            }
+        case (1, 0):
             presentWorkspaceIconPicker()
-        } else if indexPath.section == 3 && indexPath.row == 0 {
+        case (4, 0):
             exportArchive()
-        } else if indexPath.section == 3 && indexPath.row == 1 {
+        case (4, 1):
             importArchive()
+        default:
+            break
         }
     }
 }

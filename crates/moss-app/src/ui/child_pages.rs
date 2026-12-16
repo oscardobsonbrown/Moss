@@ -4,7 +4,7 @@ use rune::*;
 
 use super::phosphor::FILE_TEXT as PAGE;
 
-pub fn view(tab: &Tab, t: Theme) -> Option<El> {
+pub fn view(s: &State, tab: &Tab, t: Theme) -> Option<El> {
     let Some(children) = tab.child_pages.as_ref() else {
         if !matches!(
             tab.page.kind,
@@ -58,7 +58,7 @@ pub fn view(tab: &Tab, t: Theme) -> Option<El> {
                         .child(if child.page.icon.is_empty() {
                             rune::icon(&PAGE, 16.).color(t.muted)
                         } else {
-                            t.sized_label(&child.page.icon, 16., t.text)
+                            super::custom_icon::render(s, &child.page.icon, 16., t.text, t)
                         }),
                 )
                 .child(t.sized_label(title, 15., t.text).truncate().min_w(0.))

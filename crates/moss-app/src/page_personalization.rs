@@ -1,16 +1,49 @@
 use crate::{emoji_catalog, state::State};
 use rune::TextEdit;
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PageIconTab {
+    #[default]
+    Emoji,
+    Custom,
+}
 
 pub struct PageIconPicker {
     pub page_id: String,
+    pub generation: u64,
     pub expected_icon: String,
     pub anchor: String,
+    pub tab: PageIconTab,
     pub selected: usize,
     pub category: Option<&'static str>,
     pub page: usize,
+    pub loading: bool,
+    pub custom_icons: Vec<String>,
     pub error: Option<String>,
 }
 impl State {
+    pub(crate) fn collect_custom_icon_assets(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for icon in &self.recent_page_icons {
+            if let Some(asset) = moss_core::custom_icon_asset(icon) {
+                if seen.insert(asset.to_owned()) {
+                    out.push(asset.to_owned());
+                }
+            }
+        }
+        if let Ok(stored) = self.store.list_custom_icon_assets(&self.workspace.id, 24) {
+            for asset in stored {
+                if seen.insert(asset.clone()) {
+                    out.push(asset);
+                }
+            }
+        }
+        out.truncate(24);
+        out
+    }
+
     pub fn open_page_icon_picker(&mut self, page_id: &str, anchor: &str) {
         self.open_page_icon_picker_with_options(page_id, anchor, false);
     }
@@ -47,6 +80,8 @@ impl State {
                 return;
             }
         };
+        let generation = self.page_cover.next_generation();
+        let custom_icons = self.collect_custom_icon_assets();
         self.page_icon_search = TextEdit::new("");
         self.page_icon_search.focused = true;
         if !keep_sidebar_menu {
@@ -54,13 +89,41 @@ impl State {
         }
         self.page_icon_picker = Some(PageIconPicker {
             page_id: page.id,
+            generation,
             expected_icon: page.icon,
             anchor: anchor.into(),
+            tab: PageIconTab::Emoji,
             selected: 0,
             category: None,
             page: 0,
+            loading: false,
+            custom_icons,
             error: None,
         });
+    }
+    pub fn set_page_icon_tab(&mut self, tab: PageIconTab) {
+        if let Some(picker) = &mut self.page_icon_picker {
+            picker.tab = tab;
+            picker.error = None;
+            self.page_icon_search.focused = tab == PageIconTab::Emoji;
+        }
+    }
+    pub fn upload_page_icon(&mut self, page_id: &str, generation: u64, path: PathBuf) {
+        let Some(picker) = self.page_icon_picker.as_ref() else {
+            return;
+        };
+        if picker.page_id != page_id || picker.generation != generation || picker.loading {
+            return;
+        }
+        let expected_icon = picker.expected_icon.clone();
+        if let Err(error) = self.spawn_page_icon_upload(page_id, generation, expected_icon, path) {
+            if let Some(picker) = &mut self.page_icon_picker {
+                picker.error = Some(error);
+            }
+        } else if let Some(picker) = &mut self.page_icon_picker {
+            picker.loading = true;
+            picker.error = None;
+        }
     }
     pub fn dismiss_page_icon_picker(&mut self) {
         if self
@@ -81,6 +144,7 @@ impl State {
             {
                 let picker = self.page_icon_picker.as_mut().unwrap();
                 picker.expected_icon = page.icon;
+                picker.loading = false;
                 picker.error = None;
             }
             Ok(_) => {
@@ -114,6 +178,7 @@ impl State {
             }
             Err(error) => {
                 if let Some(picker) = &mut self.page_icon_picker {
+                    picker.loading = false;
                     picker.error = Some(format!("Page icon is not saved: {error}"));
                 }
             }

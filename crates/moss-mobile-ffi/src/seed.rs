@@ -1,8 +1,8 @@
 use crate::prefs::{DatabaseTemplate, LocalAutomation, MobilePrefs, TemplateBlock};
 use moss_core::comments::CommentAnchor;
 use moss_core::{
-    Block, BlockKind, Database, DatabaseView, PageCover, PageKind, Property,
-    PropertyKind, Record, RecordQuery, Store, ViewKind, new_id, now,
+    Block, BlockKind, Database, DatabaseView, PageCover, PageKind, Property, PropertyKind, Record,
+    RecordQuery, Store, ViewKind, new_id, now,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -25,7 +25,13 @@ pub fn seed_mobile_showcase(store: &mut Store, prefs: &mut MobilePrefs) -> Resul
 
     // Command Centre (root page, favorited, has nested children)
     let mut command_centre = store
-        .create_page(&personal.id, None, "Command Centre", "🕹️", PageKind::Document)
+        .create_page(
+            &personal.id,
+            None,
+            "Command Centre",
+            "🕹️",
+            PageKind::Document,
+        )
         .map_err(|e| e.to_string())?;
     command_centre.cover = Some(PageCover::Gradient {
         start: "#1F2937".into(),
@@ -280,16 +286,40 @@ pub fn seed_mobile_showcase(store: &mut Store, prefs: &mut MobilePrefs) -> Resul
         .create_page(&personal.id, None, "HYPRA", "⚡", PageKind::Document)
         .map_err(|e| e.to_string())?;
     let personal_brand = store
-        .create_page(&personal.id, Some(&hypra.id), "Personal Brand", "🧑", PageKind::Document)
+        .create_page(
+            &personal.id,
+            Some(&hypra.id),
+            "Personal Brand",
+            "🧑",
+            PageKind::Document,
+        )
         .map_err(|e| e.to_string())?;
     let assembly = store
-        .create_page(&personal.id, Some(&hypra.id), "Assembly", "🌱", PageKind::Document)
+        .create_page(
+            &personal.id,
+            Some(&hypra.id),
+            "Assembly",
+            "🌱",
+            PageKind::Document,
+        )
         .map_err(|e| e.to_string())?;
     let concorde = store
-        .create_page(&personal.id, Some(&hypra.id), "Concorde", "✈️", PageKind::Document)
+        .create_page(
+            &personal.id,
+            Some(&hypra.id),
+            "Concorde",
+            "✈️",
+            PageKind::Document,
+        )
         .map_err(|e| e.to_string())?;
     let supagym = store
-        .create_page(&personal.id, Some(&hypra.id), "Supagym", "🏋️", PageKind::Document)
+        .create_page(
+            &personal.id,
+            Some(&hypra.id),
+            "Supagym",
+            "🏋️",
+            PageKind::Document,
+        )
         .map_err(|e| e.to_string())?;
 
     store
@@ -1148,11 +1178,41 @@ fn seed_projects_database(store: &mut Store, page_id: &str) -> Result<(), String
     store.save_database(&db).map_err(|e| e.to_string())?;
 
     let rows = [
-        ("Moss iOS Liquid Glass Shell", "In Progress", "2026-12-01", "2026-12-10", "Oscar"),
-        ("TextKit 2 Block Editor", "In Progress", "2026-12-04", "2026-12-16", "Maya Patel"),
-        ("All 10 Database Views", "Review", "2026-12-06", "2026-12-18", "Alex Chen"),
-        ("Offline .moss Archive Transfer", "Backlog", "2026-12-12", "2026-12-22", "Oscar"),
-        ("Phosphor Icon Pipeline", "Shipped", "2026-11-26", "2026-12-03", "Alex Chen"),
+        (
+            "Moss iOS Liquid Glass Shell",
+            "In Progress",
+            "2026-12-01",
+            "2026-12-10",
+            "Oscar",
+        ),
+        (
+            "TextKit 2 Block Editor",
+            "In Progress",
+            "2026-12-04",
+            "2026-12-16",
+            "Maya Patel",
+        ),
+        (
+            "All 10 Database Views",
+            "Review",
+            "2026-12-06",
+            "2026-12-18",
+            "Alex Chen",
+        ),
+        (
+            "Offline .moss Archive Transfer",
+            "Backlog",
+            "2026-12-12",
+            "2026-12-22",
+            "Oscar",
+        ),
+        (
+            "Phosphor Icon Pipeline",
+            "Shipped",
+            "2026-11-26",
+            "2026-12-03",
+            "Alex Chen",
+        ),
     ];
     for (title, status, start, end, owner) in rows {
         let mut values = BTreeMap::new();

@@ -772,3 +772,28 @@ nonisolated public struct DatabaseSummary: Codable, Hashable, Sendable {
 nonisolated public struct CreateRecordResponse: Codable, Hashable, Sendable {
     public let page: Page
 }
+
+nonisolated public struct SyncStatusPayload: Codable, Hashable, Sendable {
+    public let enabled: Bool
+    public let syncing: Bool
+    public let vaultId: String?
+    public let relayUrl: String?
+    public let pairingUri: String?
+    public let lastServerSeq: Int64
+    public let pendingOutbox: Int
+    public let lastError: String?
+    public let lastSyncAt: String?
+    public let remoteCommitGen: UInt64
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, syncing
+        case vaultId = "vault_id"
+        case relayUrl = "relay_url"
+        case pairingUri = "pairing_uri"
+        case lastServerSeq = "last_server_seq"
+        case pendingOutbox = "pending_outbox"
+        case lastError = "last_error"
+        case lastSyncAt = "last_sync_at"
+        case remoteCommitGen = "remote_commit_gen"
+    }
+}

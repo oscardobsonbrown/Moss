@@ -454,3 +454,57 @@ fn parents_with_children_batches_live_non_record_descendants() {
     assert!(!found.contains(&trashed_only.id));
     assert!(!found.contains(&foreign.id));
 }
+
+#[test]
+fn page_ancestors_returns_root_first_chain_for_nested_and_record_pages() {
+    let mut store = Store::in_memory().unwrap();
+    let ws = store.create_workspace("Crumbs", "").unwrap();
+    let other = store.create_workspace("Other", "").unwrap();
+    let root = store
+        .create_page(&ws.id, None, "Work", "🏢", PageKind::Document)
+        .unwrap();
+    let mid = store
+        .create_page(&ws.id, Some(&root.id), "Projects", "📁", PageKind::Document)
+        .unwrap();
+    let db = Database {
+        id: new_id(),
+        page_id: String::new(),
+        name: "Tasks".into(),
+        properties: vec![Property {
+            id: "title".into(),
+            name: "Name".into(),
+            kind: PropertyKind::Title,
+            config: serde_json::json!({}),
+        }],
+        views: vec![],
+    };
+    let db_page = store
+        .create_database_page(&ws.id, Some(&mid.id), "Tasks", "", db.clone())
+        .unwrap();
+    let record = store
+        .create_record(&db.id, "Ship v1", &Default::default())
+        .unwrap();
+    let record_page = store.ensure_record_page(&record.id).unwrap();
+
+    assert!(store.page_ancestors(&ws.id, &root.id).unwrap().is_empty());
+    assert!(
+        store
+            .page_ancestors(&other.id, &record_page.id)
+            .unwrap()
+            .is_empty()
+    );
+    let ids: Vec<_> = store
+        .page_ancestors(&ws.id, &record_page.id)
+        .unwrap()
+        .into_iter()
+        .map(|item| (item.id, item.title, item.icon, item.kind))
+        .collect();
+    assert_eq!(
+        ids,
+        vec![
+            (root.id, "Work".into(), "🏢".into(), PageKind::Document),
+            (mid.id, "Projects".into(), "📁".into(), PageKind::Document),
+            (db_page.id, "Tasks".into(), "".into(), PageKind::Database),
+        ]
+    );
+}

@@ -91,7 +91,10 @@ pub fn view(s: &State, tab: &Tab, db: &Database, t: Theme) -> El {
                 .w(width)
         };
         col().offset(-width, 0.).offset_motion(Anim::INSTANT).child(
-            row().w(width * 3.).items_start().live_offset(&slide.offset)
+            row()
+                .w(width * 3.)
+                .items_start()
+                .live_offset(&slide.offset)
                 .child(neighbor(false))
                 .child(current.w(width))
                 .child(neighbor(true)),
@@ -99,8 +102,11 @@ pub fn view(s: &State, tab: &Tab, db: &Database, t: Theme) -> El {
     } else {
         current.live_offset(&slide.offset)
     };
-    let viewport = col().key("calendar-slide-viewport")
-        .w_full().min_w(0.).clip_rounded(0.)
+    let viewport = col()
+        .key("calendar-slide-viewport")
+        .w_full()
+        .min_w(0.)
+        .clip_rounded(0.)
         .on_layout_tx(|s: &mut State, rect, tx| {
             if (s.database_views.calendar.slide.width - rect[2]).abs() > 0.5 {
                 s.database_views.calendar.slide.resize(rect[2]);
@@ -109,13 +115,20 @@ pub fn view(s: &State, tab: &Tab, db: &Database, t: Theme) -> El {
             }
         })
         .child(content);
-    col().w_full().min_w(0.).gap(4.).child(calendar_header(s, tab, view, t)).child(viewport)
+    col()
+        .w_full()
+        .min_w(0.)
+        .gap(4.)
+        .child(calendar_header(s, tab, view, t))
+        .child(viewport)
 }
 
 fn calendar_header(s: &State, tab: &Tab, view: &moss_core::DatabaseView, t: Theme) -> El {
     let period = tab.calendar_month;
     let is_week = calendar_view::week(view);
-    let Some((first, last)) = calendar_view::bounds_for(period, view, s.prefs.week_start()) else { return row() };
+    let Some((first, last)) = calendar_view::bounds_for(period, view, s.prefs.week_start()) else {
+        return row();
+    };
     let label = if is_week {
         format!("{} – {}", first.format("%d %b"), last.format("%d %b %Y"))
     } else {
@@ -126,7 +139,11 @@ fn calendar_header(s: &State, tab: &Tab, view: &moss_core::DatabaseView, t: Them
         .w_full()
         .center_y()
         .gap(4.)
-        .child(t.label(label, t.text).font(TextStyle::new(14., 600.).family(t.family)).grow(1.))
+        .child(
+            t.label(label, t.text)
+                .font(TextStyle::new(14., 600.).family(t.family))
+                .grow(1.),
+        )
         .child(
             navigation_button("calendar-prev", "Previous", "‹", t).on_press_tx(
                 move |s: &mut State, tx| {
@@ -193,7 +210,9 @@ fn period_view(
     projection: Option<&moss_core::calendar::CalendarProjection>,
     current: bool,
 ) -> El {
-    let Some(view) = db.views.get(tab.view) else { return col() };
+    let Some(view) = db.views.get(tab.view) else {
+        return col();
+    };
     let Some(prop) = calendar_view::date_property(db, view) else {
         return col().padding(16.).child(t.label(
             "Choose a date property in Calendar layout settings.",
@@ -215,7 +234,11 @@ fn period_view(
         .unwrap_or(&tab.records);
     let today = chrono::Local::now().date_naive();
     let mut content = col()
-        .key(if current { "calendar-grid".to_owned() } else { format!("calendar-preview-{period}") })
+        .key(if current {
+            "calendar-grid".to_owned()
+        } else {
+            format!("calendar-preview-{period}")
+        })
         .w_full()
         .min_w(0.)
         .gap(4.);
@@ -366,16 +389,19 @@ fn period_view(
                 } else {
                     Color::TRANSPARENT
                 })
-                .child(t.label(
-                    day_label,
-                    if date == today {
-                        Color::WHITE
-                    } else if muted {
-                        t.faint
-                    } else {
-                        t.text
-                    },
-                ).key(format!("calendar-date-label-{date}")));
+                .child(
+                    t.label(
+                        day_label,
+                        if date == today {
+                            Color::WHITE
+                        } else if muted {
+                            t.faint
+                        } else {
+                            t.text
+                        },
+                    )
+                    .key(format!("calendar-date-label-{date}")),
+                );
             let add = row()
                 .key(format!("calendar-add-{date}"))
                 .size(26., 26.)
@@ -385,7 +411,8 @@ fn period_view(
                 .focusable(true)
                 .focus_ring(2., 0., t.blue)
                 .child(
-                    row().key(format!("calendar-add-visual-{date}"))
+                    row()
+                        .key(format!("calendar-add-visual-{date}"))
                         .size(22., 22.)
                         .center()
                         .radius(6.)
@@ -421,7 +448,10 @@ fn period_view(
                 )
                 .hover_group()
                 .on_drawn_layout_tx(move |s: &mut State, rect, tx| {
-                    s.database_views.calendar.day_rects.insert((period, date), rect);
+                    s.database_views
+                        .calendar
+                        .day_rects
+                        .insert((period, date), rect);
                     tx.live_only();
                 })
                 .child(
@@ -529,6 +559,7 @@ fn card(
         .to_owned();
     let icon = if let Some(a) = projection.and_then(|p| p.appearance.get(&record.id)) {
         super::record_icon::appearance(
+            s,
             &a.icon,
             a.has_body_content,
             if floating {
@@ -542,6 +573,7 @@ fn card(
         )
     } else {
         super::record_icon::view(
+            s,
             tab,
             record,
             if floating {
@@ -668,7 +700,10 @@ fn card(
             let property_id = property.id.clone();
             let kind = property.kind;
             let anchor = if let Some(period) = preview_period {
-                format!("calendar-preview-value-{period}-{}-{}-{date}", record.id, property.id)
+                format!(
+                    "calendar-preview-value-{period}-{}-{}-{date}",
+                    record.id, property.id
+                )
             } else if floating {
                 format!("calendar-drag-value-{}", property.id)
             } else {

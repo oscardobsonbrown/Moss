@@ -441,7 +441,7 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                 }
             }
         })
-        .transition(Transition::opacity())
+        .transition(super::motion::popover(Side::Bottom, Align::End))
         .child(content);
 
     Some(panel.anchored_fit(builder.anchor.clone(), Side::Bottom, Align::End, 6.))

@@ -1,13 +1,16 @@
 mod prefs;
 mod seed;
+mod sync;
 mod views;
 
-use crate::prefs::{CustomSection, DatabaseTemplate, LocalAutomation, LocalPerson, MobilePrefs, TemplateBlock};
+use crate::prefs::{
+    CustomSection, DatabaseTemplate, LocalAutomation, LocalPerson, MobilePrefs, TemplateBlock,
+};
 use crate::views::{build_database_view_data, format_record_row};
 use moss_core::comments::CommentAnchor;
 use moss_core::{
-    Block, BlockKind, Database, DatabaseView, Page, PageCover, PageFont, PageKind,
-    PageSettings, Property, PropertyKind, RecordQuery, SearchHit, Store, ViewKind, new_id,
+    Block, BlockKind, Database, DatabaseView, Page, PageCover, PageFont, PageKind, PageSettings,
+    Property, PropertyKind, RecordQuery, SearchHit, Store, ViewKind, new_id,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -26,6 +29,7 @@ pub struct MossHandle {
 struct MossRuntime {
     store: Store,
     prefs: MobilePrefs,
+    sync: sync::MobileSync,
 }
 
 #[derive(Deserialize)]
@@ -158,10 +162,16 @@ pub unsafe extern "C" fn moss_open(
         return std::ptr::null_mut();
     }
     let _ = prefs.save(&dir);
+    let mut mobile_sync = sync::MobileSync::default();
+    mobile_sync.start_if_configured(&dir, &store);
 
     let handle = Box::new(MossHandle {
         data_dir: dir,
-        inner: Mutex::new(MossRuntime { store, prefs }),
+        inner: Mutex::new(MossRuntime {
+            store,
+            prefs,
+            sync: mobile_sync,
+        }),
     });
     Box::into_raw(handle)
 }
@@ -201,7 +211,11 @@ pub unsafe extern "C" fn moss_invoke(
         Ok(guard) => guard,
         Err(_) => return to_c_string(err_json("store lock poisoned")),
     };
+    let before_changes = rt.store.local_change_count();
     let result = dispatch(&mut rt, &handle_ref.data_dir, &env.op, &env.payload);
+    if result.is_ok() && rt.sync.is_enabled() && rt.store.local_change_count() != before_changes {
+        rt.sync.wake_worker();
+    }
     match result {
         Ok(val) => to_c_string(ok_json(val)),
         Err(msg) => to_c_string(err_json(&msg)),
@@ -346,7 +360,10 @@ fn dispatch(
         "get_page_children" => {
             let workspace_id = req_str(p, "workspace_id")?;
             let parent_id = req_str(p, "parent_id")?;
-            let all_pages = rt.store.list_pages(workspace_id).map_err(|e| e.to_string())?;
+            let all_pages = rt
+                .store
+                .list_pages(workspace_id)
+                .map_err(|e| e.to_string())?;
             let non_record: Vec<&Page> = all_pages
                 .iter()
                 .filter(|pg| pg.deleted_at.is_none() && pg.kind != PageKind::Record)
@@ -437,7 +454,9 @@ fn dispatch(
 
             let database_view = if page.kind == PageKind::Database {
                 if let Ok(Some(db)) = rt.store.get_database_by_page(&page.id) {
-                    Some(build_database_view_data(&rt.store, &db.id, view_id, "", 0, 200)?)
+                    Some(build_database_view_data(
+                        &rt.store, &db.id, view_id, "", 0, 200,
+                    )?)
                 } else {
                     None
                 }
@@ -668,7 +687,10 @@ fn dispatch(
         "list_trash" => {
             let workspace_id = req_str(p, "workspace_id")?;
             let needle = opt_str(p, "query").unwrap_or("").to_lowercase();
-            let mut pages = rt.store.list_trash(workspace_id).map_err(|e| e.to_string())?;
+            let mut pages = rt
+                .store
+                .list_trash(workspace_id)
+                .map_err(|e| e.to_string())?;
             if !needle.is_empty() {
                 pages.retain(|pg| pg.title.to_lowercase().contains(&needle));
             }
@@ -727,10 +749,7 @@ fn dispatch(
         "set_section_limit" => {
             let workspace_id = req_str(p, "workspace_id")?;
             let section = req_str(p, "section")?;
-            let limit = p
-                .get("limit")
-                .and_then(Value::as_u64)
-                .map(|n| n as usize);
+            let limit = p.get("limit").and_then(Value::as_u64).map(|n| n as usize);
             rt.prefs.set_section_limit(workspace_id, section, limit);
             rt.prefs.save(data_dir)?;
             Ok(json!({ "section": section, "limit": limit }))
@@ -932,10 +951,15 @@ fn dispatch(
 
             // Stamp today's date on first Date property if absent (matches video "Date Added: November 30, 2025")
             if let Ok(Some(db)) = rt.store.get_database(database_id) {
-                if let Some(date_prop) = db.properties.iter().find(|pr| pr.kind == PropertyKind::Date)
+                if let Some(date_prop) = db
+                    .properties
+                    .iter()
+                    .find(|pr| pr.kind == PropertyKind::Date)
                 {
                     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-                    values.entry(date_prop.id.clone()).or_insert_with(|| json!(today));
+                    values
+                        .entry(date_prop.id.clone())
+                        .or_insert_with(|| json!(today));
                 }
             }
 
@@ -1139,7 +1163,10 @@ fn dispatch(
                 view.query = query;
             }
             if let Some(group_val) = p.get("group_by") {
-                view.query.group_by = group_val.as_str().filter(|s| !s.is_empty()).map(ToOwned::to_owned);
+                view.query.group_by = group_val
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned);
             }
             if let Some(patch) = p.get("config_patch").and_then(Value::as_object) {
                 if !view.config.is_object() {
@@ -1229,7 +1256,10 @@ fn dispatch(
 
         "list_databases" => {
             let workspace_id = req_str(p, "workspace_id")?;
-            let pages = rt.store.list_pages(workspace_id).map_err(|e| e.to_string())?;
+            let pages = rt
+                .store
+                .list_pages(workspace_id)
+                .map_err(|e| e.to_string())?;
             let mut result = Vec::new();
             for pg in pages {
                 if pg.deleted_at.is_none() && pg.kind == PageKind::Database {
@@ -1460,6 +1490,34 @@ fn dispatch(
             Ok(json!({ "removed": id }))
         }
 
+        "sync_status" => serde_json::to_value(rt.sync.status()).map_err(|e| e.to_string()),
+
+        "sync_create_vault" => {
+            let relay_url = req_str(p, "relay_url")?;
+            let status = rt
+                .sync
+                .create_vault(&mut rt.store, data_dir, relay_url, None)?;
+            serde_json::to_value(status).map_err(|e| e.to_string())
+        }
+
+        "sync_pair_vault" => {
+            let pairing_uri = req_str(p, "pairing_uri")?;
+            let status = rt
+                .sync
+                .pair_vault(&mut rt.store, data_dir, pairing_uri, None)?;
+            serde_json::to_value(status).map_err(|e| e.to_string())
+        }
+
+        "sync_now" => {
+            rt.sync.wake_worker();
+            serde_json::to_value(rt.sync.status()).map_err(|e| e.to_string())
+        }
+
+        "sync_disconnect" => {
+            let status = rt.sync.disconnect(&mut rt.store, data_dir)?;
+            serde_json::to_value(status).map_err(|e| e.to_string())
+        }
+
         other => Err(format!("unknown operation `{other}`")),
     }
 }
@@ -1491,7 +1549,10 @@ mod tests {
         // 1. Home snapshot
         let home = invoke(handle, "get_home_snapshot", json!({}));
         assert_eq!(home["ok"], true);
-        let ws_id = home["data"]["active_workspace"]["id"].as_str().unwrap().to_owned();
+        let ws_id = home["data"]["active_workspace"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         assert!(home["data"]["workspaces"].as_array().unwrap().len() >= 2);
         assert!(!home["data"]["recents"].as_array().unwrap().is_empty());
         assert!(!home["data"]["favorites"].as_array().unwrap().is_empty());
@@ -1533,9 +1594,19 @@ mod tests {
             } else if kind == "chart" {
                 assert!(!res["data"]["chart_points"].as_array().unwrap().is_empty());
             } else if kind == "dashboard" {
-                assert!(!res["data"]["dashboard_metrics"].as_array().unwrap().is_empty());
+                assert!(
+                    !res["data"]["dashboard_metrics"]
+                        .as_array()
+                        .unwrap()
+                        .is_empty()
+                );
             } else if kind == "calendar" {
-                assert!(!res["data"]["calendar_events"].as_array().unwrap().is_empty());
+                assert!(
+                    !res["data"]["calendar_events"]
+                        .as_array()
+                        .unwrap()
+                        .is_empty()
+                );
             } else if kind == "timeline" {
                 assert!(!res["data"]["timeline_items"].as_array().unwrap().is_empty());
             }
@@ -1551,7 +1622,10 @@ mod tests {
         let rec_page_id = created["data"]["page"]["id"].as_str().unwrap().to_owned();
         let rec_open = invoke(handle, "open_page", json!({ "page_id": rec_page_id }));
         assert_eq!(rec_open["ok"], true);
-        assert_eq!(rec_open["data"]["record_context"]["record"]["title"], "Leica Q3");
+        assert_eq!(
+            rec_open["data"]["record_context"]["record"]["title"],
+            "Leica Q3"
+        );
 
         // 4. FTS5 search
         let search = invoke(

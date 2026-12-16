@@ -648,3 +648,97 @@ fn update_workspace_persists_name_and_icon_and_rejects_empty_names() {
     assert!(store.update_workspace(&workspace.id, "   ", "🪴").is_err());
     assert!(store.update_workspace("missing-id", "Valid", "").is_err());
 }
+
+#[test]
+fn delete_workspace_cascades_data_preserves_other_workspaces_and_blocks_last() {
+    let dir = std::env::temp_dir().join(format!("moss-delete-ws-{}", crate::new_id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut store = Store::open(dir.join("workspace.sqlite3")).unwrap();
+
+    let first = store.create_workspace("First", "◈").unwrap();
+    assert!(store.delete_workspace(&first.id).is_err());
+    assert!(store.delete_workspace("missing-id").is_err());
+
+    let second = store.create_workspace("Second", "🪴").unwrap();
+    let doc_a = store
+        .create_page(&first.id, None, "UniqueAlpha", "", PageKind::Document)
+        .unwrap();
+    let _db_a = database(&mut store, &first.id);
+    let doc_b = store
+        .create_page(&second.id, None, "UniqueBeta", "", PageKind::Document)
+        .unwrap();
+
+    assert_eq!(store.workspace_counts(&first.id).unwrap(), (2, 1));
+    assert_eq!(store.workspace_counts(&second.id).unwrap(), (1, 0));
+
+    // Add a unique cover image to first and a shared cover image to both.
+    let mut unique_png = Vec::new();
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        2,
+        2,
+        image::Rgba([255, 0, 0, 255]),
+    ))
+    .write_to(
+        &mut std::io::Cursor::new(&mut unique_png),
+        image::ImageFormat::Png,
+    )
+    .unwrap();
+    let mut shared_png = Vec::new();
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        2,
+        2,
+        image::Rgba([0, 255, 0, 255]),
+    ))
+    .write_to(
+        &mut std::io::Cursor::new(&mut shared_png),
+        image::ImageFormat::Png,
+    )
+    .unwrap();
+    let unique_digest = store.import_cover_image(&unique_png).unwrap();
+    let shared_digest = store.import_cover_image(&shared_png).unwrap();
+    store
+        .set_page_cover_if_unchanged(
+            &first.id,
+            &doc_a.id,
+            &None,
+            Some(crate::PageCover::Image {
+                asset: unique_digest.clone(),
+                position: 0.5,
+            }),
+        )
+        .unwrap();
+    let mut img_block = Block::paragraph(&doc_a.id, "", 0);
+    img_block.kind = crate::BlockKind::Image;
+    img_block.config = serde_json::json!({"asset": shared_digest});
+    store.save_blocks(&doc_a.id, &[img_block]).unwrap();
+    store
+        .set_page_cover_if_unchanged(
+            &second.id,
+            &doc_b.id,
+            &None,
+            Some(crate::PageCover::Image {
+                asset: shared_digest.clone(),
+                position: 0.5,
+            }),
+        )
+        .unwrap();
+
+    store.delete_workspace(&first.id).unwrap();
+
+    let remaining = store.list_workspaces().unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, second.id);
+    assert!(store.list_pages(&first.id).unwrap().is_empty());
+    assert!(store.search("UniqueAlpha", None, 10).unwrap().is_empty());
+    assert_eq!(store.search("UniqueBeta", None, 10).unwrap().len(), 1);
+
+    // Unique cover asset removed; shared image asset preserved for the remaining workspace.
+    assert!(!dir.join("cover-assets").join(&unique_digest).exists());
+    assert!(dir.join("cover-assets").join(&shared_digest).exists());
+
+    // Cannot delete the last remaining workspace.
+    assert!(store.delete_workspace(&second.id).is_err());
+
+    drop(store);
+    std::fs::remove_dir_all(dir).unwrap();
+}
