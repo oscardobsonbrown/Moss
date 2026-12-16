@@ -14,7 +14,7 @@ pub(crate) fn init(conn: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS pages_suggestions ON pages(workspace_id,json_extract(data,'$.created_at'),id)
             WHERE deleted_at IS NULL AND json_extract(data,'$.kind') <> 'record';
         CREATE INDEX IF NOT EXISTS pages_expired_trash ON pages(deleted_at) WHERE deleted_at IS NOT NULL;
-        CREATE TABLE IF NOT EXISTS blocks(id TEXT PRIMARY KEY, page_id TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE, sort_order INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data)));
+        CREATE TABLE IF NOT EXISTS blocks(id TEXT PRIMARY KEY, page_id TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE, sort_order INTEGER NOT NULL, rank TEXT NOT NULL DEFAULT '', data TEXT NOT NULL CHECK(json_valid(data)));
         CREATE INDEX IF NOT EXISTS blocks_page ON blocks(page_id, sort_order);
         CREATE INDEX IF NOT EXISTS blocks_import_source ON blocks(json_extract(data,'$.config.import_source_path'))
             WHERE json_extract(data,'$.config.import_source_path') IS NOT NULL;
@@ -64,7 +64,74 @@ pub(crate) fn init(conn: &Connection) -> Result<()> {
         "#)?;
     }
     crate::recordings::install_schema(conn)?;
+    crate::workspace_prefs::install_schema(conn)?;
+    if version < 2 {
+        migrate_block_ranks(conn)?;
+    }
     conn.execute("DELETE FROM pages WHERE deleted_at IS NOT NULL AND julianday(deleted_at) <= julianday('now', '-30 days')", [])?;
     conn.execute("DELETE FROM records WHERE deleted_at IS NOT NULL AND julianday(deleted_at) <= julianday('now', '-30 days')", [])?;
     Ok(())
+}
+
+fn migrate_block_ranks(conn: &Connection) -> Result<()> {
+    let has_rank = conn
+        .prepare("PRAGMA table_info(blocks)")?
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<Result<Vec<_>>>()?
+        .iter()
+        .any(|name| name == "rank");
+    conn.execute_batch("BEGIN IMMEDIATE;")?;
+    let res = (|| -> Result<()> {
+        if !has_rank {
+            conn.execute(
+                "ALTER TABLE blocks ADD COLUMN rank TEXT NOT NULL DEFAULT ''",
+                [],
+            )?;
+        }
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS blocks_page_rank ON blocks(page_id, rank, id)",
+            [],
+        )?;
+        let mut page_ids = Vec::new();
+        {
+            let mut stmt = conn.prepare("SELECT DISTINCT page_id FROM blocks WHERE rank = ''")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            for row in rows {
+                page_ids.push(row?);
+            }
+        }
+        for page_id in page_ids {
+            let mut ids = Vec::new();
+            let mut existing = std::collections::HashMap::new();
+            {
+                let mut stmt = conn.prepare(
+                    "SELECT id, rank FROM blocks WHERE page_id=?1 ORDER BY CASE WHEN rank='' THEN 1 ELSE 0 END, rank, sort_order, id",
+                )?;
+                let rows = stmt.query_map([&page_id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?;
+                for row in rows {
+                    let (id, rank) = row?;
+                    if !rank.is_empty() {
+                        existing.insert(id.clone(), rank);
+                    }
+                    ids.push(id);
+                }
+            }
+            let ranks = crate::block_rank::assign_ranks(&existing, &ids);
+            let mut update = conn.prepare_cached("UPDATE blocks SET rank=?1 WHERE id=?2")?;
+            for (id, rank) in ids.iter().zip(ranks.iter()) {
+                update.execute(rusqlite::params![rank, id])?;
+            }
+        }
+        conn.execute_batch("PRAGMA user_version = 2;")?;
+        Ok(())
+    })();
+    match res {
+        Ok(()) => conn.execute_batch("COMMIT;"),
+        Err(err) => {
+            let _ = conn.execute_batch("ROLLBACK;");
+            Err(err)
+        }
+    }
 }

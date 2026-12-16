@@ -30,6 +30,7 @@ pub fn overlay(s: &State, t: Theme) -> El {
     let body = match s.settings.section {
         SettingsSection::Preferences => preferences_page(s, t),
         SettingsSection::Connections => connections_page(s, t),
+        SettingsSection::Sync => sync_page(s, t),
         SettingsSection::General => general_page(s, t),
         SettingsSection::ImportExport => import_export_page(s, t),
     };
@@ -175,6 +176,14 @@ fn sidebar(s: &State, width: f32, t: Theme) -> El {
             "Connections",
             &phosphor::LINK,
             SettingsSection::Connections,
+            s.settings.section,
+            t,
+        ))
+        .child(sidebar_nav_item(
+            "settings-nav-sync",
+            "Sync",
+            &phosphor::ARROW_CLOCKWISE,
+            SettingsSection::Sync,
             s.settings.section,
             t,
         ))
@@ -739,6 +748,397 @@ fn connection_card(
                 ),
         )
         .child(preview)
+}
+
+fn sync_page(s: &State, t: Theme) -> El {
+    let snap = s.sync_snapshot();
+    let feedback_el = s.settings.sync_error.as_ref().map_or_else(
+        || {
+            s.settings.sync_feedback.map_or_else(
+                || el().h(18.).inert().a11y_hidden(),
+                |msg| {
+                    text(msg)
+                        .key("sync-settings-feedback")
+                        .font(TextStyle::new(12.5, 500.).family(Family::Sans).lh(18.))
+                        .color(t.blue)
+                        .min_h(18.)
+                        .live_region(LiveRegion::Polite)
+                        .wrap()
+                },
+            )
+        },
+        |err| {
+            text(err)
+                .key("sync-settings-error")
+                .font(TextStyle::new(12.5, 500.).family(Family::Sans).lh(18.))
+                .color(t.error)
+                .min_h(18.)
+                .live_region(LiveRegion::Polite)
+                .wrap()
+        },
+    );
+
+    if !snap.enabled {
+        let relay_field = super::inputs::invalid(
+            super::inputs::field(
+                &s.settings.sync_relay_url,
+                "settings-sync-relay-url",
+                "https://moss-sync-relay.<subdomain>.workers.dev",
+                t,
+            )
+            .label("Cloudflare relay URL")
+            .on_edit(|s: &mut State| &mut s.settings.sync_relay_url)
+            .on_input_change(|s: &mut State, tx| {
+                s.settings.sync_error = None;
+                s.settings.sync_feedback = None;
+                tx.instant();
+            })
+            .on_submit(|s: &mut State, tx| {
+                tx.instant();
+                s.sync_create_vault();
+            }),
+            s.settings.sync_error.is_some(),
+            t,
+        );
+        let pair_field = super::inputs::field(
+            &s.settings.sync_pairing_input,
+            "settings-sync-pairing-uri",
+            "moss-sync://v1?relay=...&vault=...&key=...",
+            t,
+        )
+        .label("Pairing link")
+        .on_edit(|s: &mut State| &mut s.settings.sync_pairing_input)
+        .on_input_change(|s: &mut State, tx| {
+            s.settings.sync_error = None;
+            s.settings.sync_feedback = None;
+            tx.instant();
+        })
+        .on_submit(|s: &mut State, tx| {
+            tx.instant();
+            s.sync_pair_vault();
+        });
+
+        return col()
+            .key("settings-page-sync")
+            .w_full()
+            .child(section_header("Cloud sync", false, t))
+            .child(
+                col()
+                    .w_full()
+                    .pt(10.)
+                    .gap(12.)
+                    .child(description_text(
+                        "Keep your Mac and iPhone workspaces in sync through your own zero-knowledge Cloudflare relay. All reads and writes stay on local SQLite, and changes are end-to-end encrypted before leaving this device.",
+                        t,
+                    ))
+                    .child(
+                        col()
+                            .w_full()
+                            .padding(14.)
+                            .gap(10.)
+                            .radius(8.)
+                            .fill(t.sidebar)
+                            .border(1., t.line)
+                            .child(
+                                text("Start a new synced vault")
+                                    .font(TextStyle::new(13.5, 500.).family(Family::Sans).lh(18.))
+                                    .color(t.text),
+                            )
+                            .child(description_text(
+                                "Enter the URL of your deployed Cloudflare Worker relay. Moss will generate a 256-bit encryption key on this Mac.",
+                                t,
+                            ))
+                            .child(relay_field)
+                            .child(
+                                row().w_full().gap(8.).center_y().child(
+                                    action_button_with_icon(
+                                        "settings-sync-enable",
+                                        "Enable sync",
+                                        Some(&phosphor::ARROW_CLOCKWISE),
+                                        true,
+                                        t,
+                                    )
+                                    .on_press_tx(|s: &mut State, tx| {
+                                        tx.instant();
+                                        s.sync_create_vault();
+                                    }),
+                                ),
+                            ),
+                    )
+                    .child(
+                        col()
+                            .w_full()
+                            .padding(14.)
+                            .gap(10.)
+                            .radius(8.)
+                            .fill(t.sidebar)
+                            .border(1., t.line)
+                            .child(
+                                text("Pair with an existing device")
+                                    .font(TextStyle::new(13.5, 500.).family(Family::Sans).lh(18.))
+                                    .color(t.text),
+                            )
+                            .child(description_text(
+                                "Paste a moss-sync://v1 pairing link copied from another Mac or iPhone to join the same encrypted vault.",
+                                t,
+                            ))
+                            .child(pair_field)
+                            .child(
+                                row().w_full().gap(8.).center_y().child(
+                                    action_button("settings-sync-pair", "Pair device", false, t)
+                                        .on_press_tx(|s: &mut State, tx| {
+                                            tx.instant();
+                                            s.sync_pair_vault();
+                                        }),
+                                ),
+                            ),
+                    )
+                    .child(feedback_el),
+            );
+    }
+
+    let status_text = if snap.worker.syncing {
+        "Syncing changes…".to_owned()
+    } else if let Some(err) = &snap.worker.last_error {
+        format!("Sync paused ({err})")
+    } else if snap.worker.last_sync_at.is_some() {
+        format!(
+            "Synced · Seq {} · {} pending",
+            snap.worker.last_server_seq, snap.worker.pending_outbox
+        )
+    } else {
+        "Connected · Waiting for first sync…".to_owned()
+    };
+    let status_color = if snap.worker.last_error.is_some() {
+        t.error
+    } else {
+        t.blue
+    };
+    let vault_id_display = snap.vault_id.as_deref().unwrap_or("");
+    let relay_display = snap.relay_url.as_deref().unwrap_or("");
+    let key_display = if s.settings.sync_show_recovery_key {
+        snap.recovery_key.as_deref().unwrap_or("")
+    } else {
+        "•••••••••••••••••••••••••••••••••••••••••••"
+    };
+
+    col()
+        .key("settings-page-sync")
+        .w_full()
+        .child(section_header("Cloud sync", false, t))
+        .child(
+            col()
+                .w_full()
+                .pt(10.)
+                .gap(12.)
+                .child(
+                    col()
+                        .key("settings-sync-status-card")
+                        .w_full()
+                        .padding(14.)
+                        .gap(10.)
+                        .radius(8.)
+                        .fill(t.sidebar)
+                        .border(1., t.line)
+                        .child(
+                            row()
+                                .w_full()
+                                .gap(10.)
+                                .center_y()
+                                .child(
+                                    col()
+                                        .grow(1.)
+                                        .min_w(0.)
+                                        .gap(2.)
+                                        .child(
+                                            text(status_text)
+                                                .key("settings-sync-status-text")
+                                                .font(
+                                                    TextStyle::new(13.5, 500.)
+                                                        .family(Family::Sans)
+                                                        .lh(18.),
+                                                )
+                                                .color(status_color)
+                                                .wrap(),
+                                        )
+                                        .child(description_text(relay_display, t)),
+                                )
+                                .child(
+                                    action_button_with_icon(
+                                        "settings-sync-now",
+                                        "Sync now",
+                                        Some(&phosphor::ARROW_CLOCKWISE),
+                                        false,
+                                        t,
+                                    )
+                                    .on_press_tx(|s: &mut State, tx| {
+                                        tx.instant();
+                                        s.sync_now();
+                                    }),
+                                )
+                                .child(
+                                    destructive_button(
+                                        "settings-sync-disconnect",
+                                        "Disconnect",
+                                        false,
+                                        false,
+                                        t,
+                                    )
+                                    .on_press_tx(|s: &mut State, tx| {
+                                        tx.instant();
+                                        s.sync_disconnect();
+                                    }),
+                                ),
+                        ),
+                )
+                .child(section_header("Pair iPhone or another Mac", true, t))
+                .child(
+                    row()
+                        .key("settings-sync-pairing-card")
+                        .w_full()
+                        .padding(14.)
+                        .gap(16.)
+                        .radius(8.)
+                        .fill(t.sidebar)
+                        .border(1., t.line)
+                        .children(snap.qr.as_ref().map(|qr| qr_code_view(qr, 148.)))
+                        .child(
+                            col()
+                                .grow(1.)
+                                .min_w(0.)
+                                .gap(10.)
+                                .child(description_text(
+                                    "Scan this QR code in Moss for iPhone, or copy the pairing link. Anyone with this link can decrypt your vault—keep it private.",
+                                    t,
+                                ))
+                                .child(
+                                    row()
+                                        .w_full()
+                                        .gap(8.)
+                                        .child(
+                                            action_button_with_icon(
+                                                "settings-sync-copy-uri",
+                                                "Copy pairing link",
+                                                Some(&phosphor::COPY),
+                                                true,
+                                                t,
+                                            )
+                                            .on_press_tx(|s: &mut State, tx| {
+                                                tx.instant();
+                                                s.copy_sync_pairing_uri(tx);
+                                            }),
+                                        )
+                                        .child(
+                                            action_button_with_icon(
+                                                "settings-sync-copy-vault-id",
+                                                "Copy vault ID",
+                                                Some(&phosphor::COPY),
+                                                false,
+                                                t,
+                                            )
+                                            .on_press_tx(|s: &mut State, tx| {
+                                                tx.instant();
+                                                s.copy_sync_vault_id(tx);
+                                            }),
+                                        ),
+                                )
+                                .child(
+                                    col()
+                                        .w_full()
+                                        .gap(4.)
+                                        .child(
+                                            text(format!("Vault ID: {vault_id_display}"))
+                                                .font(
+                                                    TextStyle::new(11.5, 400.)
+                                                        .family(Family::Mono)
+                                                        .lh(16.),
+                                                )
+                                                .color(t.muted)
+                                                .truncate(),
+                                        )
+                                        .child(
+                                            row()
+                                                .w_full()
+                                                .gap(8.)
+                                                .center_y()
+                                                .child(
+                                                    text(format!("Key: {key_display}"))
+                                                        .key("settings-sync-recovery-key")
+                                                        .font(
+                                                            TextStyle::new(11.5, 400.)
+                                                                .family(Family::Mono)
+                                                                .lh(16.),
+                                                        )
+                                                        .color(t.muted)
+                                                        .grow(1.)
+                                                        .min_w(0.)
+                                                        .truncate(),
+                                                )
+                                                .child(
+                                                    action_button_with_icon(
+                                                        "settings-sync-toggle-key",
+                                                        if s.settings.sync_show_recovery_key {
+                                                            "Hide"
+                                                        } else {
+                                                            "Reveal"
+                                                        },
+                                                        Some(if s.settings.sync_show_recovery_key {
+                                                            &phosphor::EYE_SLASH
+                                                        } else {
+                                                            &phosphor::EYE
+                                                        }),
+                                                        false,
+                                                        t,
+                                                    )
+                                                    .on_press_tx(|s: &mut State, tx| {
+                                                        tx.instant();
+                                                        s.settings.sync_show_recovery_key =
+                                                            !s.settings.sync_show_recovery_key;
+                                                    }),
+                                                )
+                                                .child(
+                                                    action_button_with_icon(
+                                                        "settings-sync-copy-key",
+                                                        "Copy",
+                                                        Some(&phosphor::COPY),
+                                                        false,
+                                                        t,
+                                                    )
+                                                    .on_press_tx(|s: &mut State, tx| {
+                                                        tx.instant();
+                                                        s.copy_sync_recovery_key(tx);
+                                                    }),
+                                                ),
+                                        ),
+                                ),
+                        ),
+                )
+                .child(feedback_el),
+        )
+}
+
+fn qr_code_view(qr: &crate::sync::QrMatrix, box_size: f32) -> El {
+    let quiet = 8.;
+    let inner = (box_size - quiet * 2.).max(64.);
+    let cell = inner / qr.size.max(1) as f32;
+    let mut canvas = el()
+        .key("settings-sync-qr")
+        .size(box_size, box_size)
+        .min_w(box_size)
+        .radius(8.)
+        .fill(Color::WHITE)
+        .border(1., Color::BLACK.alpha(0.12));
+    for &(row_idx, col_start, run_len) in &qr.runs {
+        let x = quiet + col_start as f32 * cell;
+        let y = quiet + row_idx as f32 * cell;
+        let w = run_len as f32 * cell;
+        canvas = canvas.child(
+            el().absolute(x, y)
+                .size(w.ceil().max(1.), cell.ceil().max(1.))
+                .fill(Color::BLACK),
+        );
+    }
+    canvas
 }
 
 fn general_page(s: &State, t: Theme) -> El {

@@ -447,18 +447,39 @@ impl Store {
             .iter()
             .map(|p| (p.page.id.as_str(), &p.page))
             .collect();
+        let mut blocks_by_page: HashMap<&str, Vec<&Block>> = HashMap::new();
         for b in &payload.blocks {
-            let p = pages[b.page_id.as_str()];
-            tx.execute(
-                "INSERT INTO blocks(id,page_id,sort_order,data) VALUES(?1,?2,?3,?4)",
-                params![b.id, b.page_id, b.sort_order, serde_json::to_string(b)?],
-            )?;
-            search::index(
-                &tx,
-                &format!("block:{}", b.id),
-                p,
-                &format!("{} {}", b.text, b.config),
-            )?;
+            blocks_by_page
+                .entry(b.page_id.as_str())
+                .or_default()
+                .push(b);
+        }
+        for (page_id, mut page_blocks) in blocks_by_page {
+            page_blocks.sort_by(|a, b| {
+                a.sort_order
+                    .cmp(&b.sort_order)
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+            let p = pages[page_id];
+            let ranks = crate::block_rank::generate_between(None, None, page_blocks.len());
+            for (b, rank) in page_blocks.into_iter().zip(ranks.iter()) {
+                tx.execute(
+                    "INSERT INTO blocks(id,page_id,sort_order,rank,data) VALUES(?1,?2,?3,?4,?5)",
+                    params![
+                        b.id,
+                        b.page_id,
+                        b.sort_order,
+                        rank,
+                        serde_json::to_string(b)?
+                    ],
+                )?;
+                search::index(
+                    &tx,
+                    &format!("block:{}", b.id),
+                    p,
+                    &format!("{} {}", b.text, b.config),
+                )?;
+            }
         }
         for d in &payload.databases {
             tx.execute(

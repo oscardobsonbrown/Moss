@@ -145,7 +145,7 @@ impl Store {
                 return Err(invalid("invalid record page"));
             }
             let mut blocks: Vec<Block> = tx
-                .prepare("SELECT data FROM blocks WHERE page_id=?1 ORDER BY sort_order,id")?
+                .prepare("SELECT data FROM blocks WHERE page_id=?1 ORDER BY rank,sort_order,id")?
                 .query_map([page_id], |r| r.get::<_, String>(0))?
                 .map(|r| decode(r?))
                 .collect::<Result<_>>()?;
@@ -165,13 +165,14 @@ impl Store {
                 params![page.id, page.workspace_id, page.parent_id, encode(&page)?],
             )?;
             search::index(&tx, &format!("page:{}", page.id), &page, &page.title)?;
-            for block in &mut blocks {
+            let ranks = crate::block_rank::generate_between(None, None, blocks.len());
+            for (block, rank) in blocks.iter_mut().zip(ranks.iter()) {
                 block.id = ids[&block.id].clone();
                 block.page_id = page.id.clone();
                 remap_config(&mut block.config, &ids, false);
                 tx.execute(
-                    "INSERT INTO blocks(id,page_id,sort_order,data) VALUES(?1,?2,?3,?4)",
-                    params![block.id, page.id, block.sort_order, encode(block)?],
+                    "INSERT INTO blocks(id,page_id,sort_order,rank,data) VALUES(?1,?2,?3,?4,?5)",
+                    params![block.id, page.id, block.sort_order, rank, encode(block)?],
                 )?;
                 search::index(
                     &tx,

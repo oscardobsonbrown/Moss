@@ -3,6 +3,25 @@ name: Release
 on:
   push:
     branches: [main]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/**'
+      - '.config/nextest.toml'
+      - 'crates/moss-core/**'
+      - 'crates/moss-sync/**'
+      - 'crates/moss-engine/**'
+      - 'crates/moss-maplibre/**'
+      - 'crates/moss-audio/**'
+      - 'crates/moss-app/**'
+      - 'crates/moss-mcp/**'
+      - 'crates/moss-updater/**'
+      - 'scripts/package-macos.sh'
+      - 'scripts/install-macos.sh'
+      - 'scripts/moss-entitlements.plist'
+      - 'scripts/cargo_audio_helper.py'
+      - 'scripts/release_version.py'
+      - '.github/workflows/release.yml'
   workflow_dispatch:
 
 permissions:

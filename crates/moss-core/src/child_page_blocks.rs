@@ -25,7 +25,7 @@ impl Store {
             return Err(invalid("parent is not a live content page"));
         }
         let mut current: Vec<Block> = tx
-            .prepare("SELECT data FROM blocks WHERE page_id=?1 ORDER BY sort_order,id")?
+            .prepare("SELECT data FROM blocks WHERE page_id=?1 ORDER BY rank,sort_order,id")?
             .query_map([parent_id], |r| r.get::<_, String>(0))?
             .map(|r| decode(r?))
             .collect::<Result<_>>()?;
@@ -76,21 +76,69 @@ impl Store {
         )?;
         search::index(&tx, &format!("page:{}", child.id), &child, "")?;
         crate::comments::update_block_anchors(&tx, parent_id, &blocks)?;
-        tx.execute("DELETE FROM blocks WHERE page_id=?1", [parent_id])?;
-        for block in expected {
-            search::remove(&tx, &format!("block:{}", block.id))?;
+        let mut existing_rows: std::collections::HashMap<String, (i64, String, String)> =
+            std::collections::HashMap::new();
+        {
+            let mut stmt =
+                tx.prepare("SELECT id, sort_order, rank, data FROM blocks WHERE page_id=?1")?;
+            let rows = stmt.query_map([parent_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })?;
+            for row in rows {
+                let (id, sort_order, rank, data) = row?;
+                existing_rows.insert(id, (sort_order, rank, data));
+            }
         }
-        for block in &blocks {
-            tx.execute(
-                "INSERT INTO blocks(id,page_id,sort_order,data) VALUES(?1,?2,?3,?4)",
-                params![block.id, parent_id, block.sort_order, encode(block)?],
-            )?;
-            search::index(
-                &tx,
-                &format!("block:{}", block.id),
-                &parent,
-                &format!("{} {}", block.text, block.config),
-            )?;
+        let ordered_ids: Vec<String> = blocks.iter().map(|b| b.id.clone()).collect();
+        let existing_ranks: std::collections::HashMap<String, String> = existing_rows
+            .iter()
+            .map(|(id, (_, rank, _))| (id.clone(), rank.clone()))
+            .collect();
+        let ranks = crate::block_rank::assign_ranks(&existing_ranks, &ordered_ids);
+        let keep_ids: std::collections::HashSet<&str> =
+            blocks.iter().map(|b| b.id.as_str()).collect();
+        for old_id in existing_rows.keys() {
+            if !keep_ids.contains(old_id.as_str()) {
+                tx.execute("DELETE FROM blocks WHERE id=?1", [old_id])?;
+            }
+        }
+        for (block, new_rank) in blocks.iter().zip(ranks.iter()) {
+            let encoded = encode(block)?;
+            match existing_rows.get(&block.id) {
+                Some((old_sort, old_rank, old_data))
+                    if *old_sort == block.sort_order
+                        && old_rank == new_rank
+                        && *old_data == encoded => {}
+                Some(_) => {
+                    tx.execute(
+                        "UPDATE blocks SET sort_order=?1, rank=?2, data=?3 WHERE id=?4",
+                        params![block.sort_order, new_rank, encoded, block.id],
+                    )?;
+                    search::index(
+                        &tx,
+                        &format!("block:{}", block.id),
+                        &parent,
+                        &format!("{} {}", block.text, block.config),
+                    )?;
+                }
+                None => {
+                    tx.execute(
+                        "INSERT INTO blocks(id,page_id,sort_order,rank,data) VALUES(?1,?2,?3,?4,?5)",
+                        params![block.id, parent_id, block.sort_order, new_rank, encoded],
+                    )?;
+                    search::index(
+                        &tx,
+                        &format!("block:{}", block.id),
+                        &parent,
+                        &format!("{} {}", block.text, block.config),
+                    )?;
+                }
+            }
         }
         tx.commit()?;
         Ok((child, blocks))

@@ -4,11 +4,14 @@ use moss_core::Workspace;
 use rune::{TextEdit, Tx};
 use std::path::{Path, PathBuf};
 
+pub const DEFAULT_SYNC_RELAY_URL: &str = "https://moss-sync-relay.oscardobsonbrown.workers.dev";
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SettingsSection {
     #[default]
     Preferences,
     Connections,
+    Sync,
     General,
     ImportExport,
 }
@@ -54,6 +57,11 @@ pub struct SettingsState {
     pub create_workspace_icon_generation: u64,
     pub create_workspace_icon_custom_icons: Vec<String>,
     pub create_workspace_error: Option<String>,
+    pub sync_relay_url: TextEdit,
+    pub sync_pairing_input: TextEdit,
+    pub sync_error: Option<String>,
+    pub sync_feedback: Option<&'static str>,
+    pub sync_show_recovery_key: bool,
 }
 
 impl Default for SettingsState {
@@ -92,6 +100,11 @@ impl Default for SettingsState {
             create_workspace_icon_generation: 0,
             create_workspace_icon_custom_icons: Vec::new(),
             create_workspace_error: None,
+            sync_relay_url: TextEdit::new(DEFAULT_SYNC_RELAY_URL),
+            sync_pairing_input: TextEdit::new(""),
+            sync_error: None,
+            sync_feedback: None,
+            sync_show_recovery_key: false,
         }
     }
 }
@@ -101,6 +114,9 @@ impl State {
         self.settings.dropdown = None;
         self.settings.agent_feedback = None;
         self.settings.general_feedback = None;
+        self.settings.sync_error = None;
+        self.settings.sync_feedback = None;
+        self.settings.sync_show_recovery_key = false;
         self.settings.workspace_name_error = None;
         self.settings.delete_workspace_open = false;
         self.settings.delete_workspace_confirm = TextEdit::new("");
@@ -114,6 +130,9 @@ impl State {
         self.settings.dropdown = None;
         self.settings.agent_feedback = None;
         self.settings.general_feedback = None;
+        self.settings.sync_error = None;
+        self.settings.sync_feedback = None;
+        self.settings.sync_show_recovery_key = false;
         self.settings.workspace_name_error = None;
         self.settings.delete_workspace_open = false;
         self.settings.delete_workspace_confirm = TextEdit::new("");
@@ -121,6 +140,8 @@ impl State {
         self.settings.workspace_name.focused = false;
         self.settings.icon_search.focused = false;
         self.settings.delete_workspace_confirm.focused = false;
+        self.settings.sync_relay_url.focused = false;
+        self.settings.sync_pairing_input.focused = false;
         if self.modal == Some(Modal::Settings) {
             self.modal = None;
         }
@@ -131,6 +152,9 @@ impl State {
         self.settings.dropdown = None;
         self.settings.agent_feedback = None;
         self.settings.general_feedback = None;
+        self.settings.sync_error = None;
+        self.settings.sync_feedback = None;
+        self.settings.sync_show_recovery_key = false;
         self.settings.workspace_name_error = None;
         self.settings.delete_workspace_open = false;
         self.settings.delete_workspace_confirm = TextEdit::new("");
@@ -321,6 +345,100 @@ impl State {
             .to_string();
         tx.copy(path);
         self.settings.general_feedback = Some("Data folder path copied.");
+    }
+
+    pub fn sync_create_vault(&mut self) -> bool {
+        self.settings.sync_error = None;
+        self.settings.sync_feedback = None;
+        let url = self.settings.sync_relay_url.text.clone();
+        let result = self
+            .sync
+            .lock()
+            .map_err(|_| "Sync service unavailable.".to_owned())
+            .and_then(|mut guard| guard.create_vault(&mut self.store, &self.path, &url, None));
+        match result {
+            Ok(_) => {
+                self.settings.sync_feedback = Some("Encrypted sync enabled.");
+                self.sync_last_local_changes = self.store.local_change_count();
+                true
+            }
+            Err(error) => {
+                self.settings.sync_error = Some(error);
+                false
+            }
+        }
+    }
+
+    pub fn sync_pair_vault(&mut self) -> bool {
+        self.settings.sync_error = None;
+        self.settings.sync_feedback = None;
+        let uri = self.settings.sync_pairing_input.text.clone();
+        let result = self
+            .sync
+            .lock()
+            .map_err(|_| "Sync service unavailable.".to_owned())
+            .and_then(|mut guard| guard.pair_vault(&mut self.store, &self.path, &uri, None));
+        match result {
+            Ok(_) => {
+                self.settings.sync_pairing_input = TextEdit::new("");
+                self.settings.sync_feedback = Some("Device paired. Pulling workspace data.");
+                self.sync_last_local_changes = self.store.local_change_count();
+                true
+            }
+            Err(error) => {
+                self.settings.sync_error = Some(error);
+                false
+            }
+        }
+    }
+
+    pub fn sync_now(&mut self) {
+        self.settings.sync_error = None;
+        if let Ok(guard) = self.sync.lock() {
+            guard.wake_worker();
+            self.settings.sync_feedback = Some("Sync triggered.");
+        }
+    }
+
+    pub fn sync_disconnect(&mut self) {
+        self.settings.sync_error = None;
+        self.settings.sync_feedback = None;
+        let result = self
+            .sync
+            .lock()
+            .map_err(|_| "Sync service unavailable.".to_owned())
+            .and_then(|mut guard| guard.disconnect(&mut self.store, &self.path));
+        match result {
+            Ok(()) => {
+                self.settings.sync_show_recovery_key = false;
+                self.settings.sync_feedback =
+                    Some("Sync disconnected. Local data remains on this Mac.");
+            }
+            Err(error) => {
+                self.settings.sync_error = Some(error);
+            }
+        }
+    }
+
+    pub fn copy_sync_pairing_uri(&mut self, tx: &mut Tx) {
+        if let Some(uri) = self.sync_snapshot().pairing_uri {
+            tx.copy(uri);
+            self.settings.sync_feedback = Some("Pairing link copied.");
+        }
+    }
+
+    pub fn copy_sync_vault_id(&mut self, tx: &mut Tx) {
+        if let Some(id) = self.sync_snapshot().vault_id {
+            tx.copy(id);
+            self.settings.sync_feedback = Some("Vault ID copied.");
+        }
+    }
+
+    pub fn copy_sync_recovery_key(&mut self, tx: &mut Tx) {
+        if let Some(key) = self.sync_snapshot().recovery_key {
+            tx.copy(key);
+            self.settings.sync_feedback = Some("Recovery key copied.");
+        }
     }
 
     pub fn open_delete_workspace_confirm(&mut self) {

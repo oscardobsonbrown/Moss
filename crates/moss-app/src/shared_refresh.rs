@@ -70,13 +70,13 @@ fn refresh_blocks(
 }
 
 pub fn poll(s: &mut State, time: f64, tx: &mut Tx) -> bool {
-    if !s.collaboration_live && !s.external_refresh_pending {
+    let sync_active = s.sync_enabled();
+    if !s.collaboration_live && !sync_active && !s.external_refresh_pending {
         return false;
     }
-    if s.tabs.is_empty() && s.record_peek.is_none() {
-        return false;
+    if s.collaboration_live || s.external_refresh_pending {
+        tx.wake_after(Duration::from_millis(250));
     }
-    tx.wake_after(Duration::from_millis(250));
     if time < s.external_check_at {
         return false;
     }
@@ -96,6 +96,17 @@ pub fn poll(s: &mut State, time: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     let mut pending = false;
     for tab in &mut s.tabs {
+        if external_changed && !tab.dirty_title && !tab.title.focused {
+            if let Ok(Some(fresh_page)) = s.store.get_page(&tab.page.id) {
+                if fresh_page != tab.page {
+                    if fresh_page.title != tab.page.title {
+                        tab.title = rune::TextEdit::new(&fresh_page.title);
+                    }
+                    tab.page = fresh_page;
+                    changed = true;
+                }
+            }
+        }
         match refresh_blocks(
             &s.store,
             &tab.page.id,
@@ -127,6 +138,13 @@ pub fn poll(s: &mut State, time: f64, tx: &mut Tx) -> bool {
     }
     s.external_refresh_pending = pending;
     if external_changed {
+        if let Ok(list) = s.store.list_workspaces() {
+            if list != s.workspaces {
+                s.workspaces = list;
+                changed = true;
+            }
+        }
+        s.refresh_pages();
         s.computed_change_count = s.store.local_change_count().wrapping_add(1);
         let mut pages = Vec::new();
         if let Some(tab) = s.tab() {
