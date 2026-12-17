@@ -26,7 +26,6 @@ fn reposition(start: f32, delta: f32, overflow: f32, cancelled: bool) -> f32 {
 pub(super) enum CoverToolbarTone {
     Light,
     Dark,
-    Image,
 }
 
 #[derive(Clone, Copy)]
@@ -76,7 +75,13 @@ pub(super) fn cover_toolbar_tone(cover: &PageCover, t: Theme) -> CoverToolbarTon
     let top_color = match cover {
         PageCover::Color { color } => parse_color(color).unwrap_or(t.sidebar),
         PageCover::Gradient { start, .. } => parse_color(start).unwrap_or(t.sidebar),
-        PageCover::Image { .. } => return CoverToolbarTone::Image,
+        PageCover::Image { .. } => {
+            return if t.dark {
+                CoverToolbarTone::Dark
+            } else {
+                CoverToolbarTone::Light
+            };
+        }
     };
     let luminance = 0.2126 * top_color.r + 0.7152 * top_color.g + 0.0722 * top_color.b;
     if luminance > 0.18 {
@@ -93,7 +98,7 @@ pub(super) fn cover_toolbar_colors(tone: CoverToolbarTone) -> CoverToolbarColors
             muted: Color::BLACK.alpha(0.72),
             hover: Color::BLACK.alpha(0.08),
         },
-        CoverToolbarTone::Dark | CoverToolbarTone::Image => CoverToolbarColors {
+        CoverToolbarTone::Dark => CoverToolbarColors {
             text: Color::WHITE.alpha(0.92),
             muted: Color::WHITE.alpha(0.84),
             hover: Color::WHITE.alpha(0.14),
@@ -361,24 +366,6 @@ pub fn view(s: &State, page: &Page, t: Theme, surface: &str) -> El {
             )
             .pin(Some(0.), Some(fade_top), Some(0.), Some(0.))
             .inert(),
-        );
-    }
-    if under_toolbar && matches!(cover, PageCover::Image { .. }) {
-        let scrim_stops = [
-            (0.00, Color::BLACK.alpha(0.42)),
-            (0.22, Color::BLACK.alpha(0.32)),
-            (0.45, Color::BLACK.alpha(0.20)),
-            (0.68, Color::BLACK.alpha(0.09)),
-            (0.86, Color::BLACK.alpha(0.025)),
-            (1.00, Color::BLACK.alpha(0.00)),
-        ];
-        banner = banner.child(
-            el().key(format!("cover-banner-scrim-{}-{surface}", page.id))
-                .pin(Some(0.), Some(0.), Some(0.), None)
-                .h(56.)
-                .linear_gradient(std::f32::consts::PI, scrim_stops)
-                .inert()
-                .a11y_hidden(),
         );
     }
     if let Some(retry) = retry_button {
@@ -1003,6 +990,10 @@ mod tests {
         let mut rt = Runtime::new(state, crate::ui::view, (1000., 800.), Env::default());
         rt.frame(0.);
         rt.frame(1. / 60.);
+        assert!(
+            rt.presented(&format!("cover-banner-scrim-{page_id}-document"))
+                .is_none()
+        );
         let fade = rt
             .presented(&format!("cover-banner-fade-{page_id}-document"))
             .unwrap()
@@ -1105,7 +1096,17 @@ mod tests {
                 },
                 dark
             ),
-            CoverToolbarTone::Image
+            CoverToolbarTone::Dark
+        );
+        assert_eq!(
+            cover_toolbar_tone(
+                &PageCover::Image {
+                    asset: "0".repeat(64),
+                    position: 0.5
+                },
+                light
+            ),
+            CoverToolbarTone::Light
         );
         let h = banner_height("document") + super::super::PAGE_TOOLBAR_HEIGHT;
         assert_eq!(toolbar_scroll_progress(0., h), 0.);
