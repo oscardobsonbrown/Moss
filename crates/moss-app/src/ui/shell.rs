@@ -168,7 +168,7 @@ pub fn titlebar(s: &State, cx: &mut Cx<State>, t: Theme, sidebar_width: f32) -> 
                             tx.instant();
                             s.close_tab(i);
                         });
-                    if light && i != s.active {
+                    if i != s.active {
                         close.focusable(false).group_opacity(0., 1.)
                     } else {
                         close
@@ -621,15 +621,16 @@ fn breadcrumb_ancestor_button(
         .label(format!("Open {title}"))
         .focusable(true)
         .child(
-            el().size(18., 18.)
+            el().key(format!("breadcrumb-ancestor-icon-{}", ancestor.id))
+                .size(18., 18.)
                 .center()
                 .child(if ancestor.icon.is_empty() {
-                    toolbar_icon(&super::icons::PAGE_BLANK, 15., t.muted, over_muted)
+                    toolbar_icon(&super::icons::PAGE_BLANK, 16., t.muted, over_muted)
                 } else {
                     super::custom_icon::render(
                         s,
                         &ancestor.icon,
-                        15.,
+                        16.,
                         cover_colors.map_or(t.muted, |c| c.muted),
                         t,
                     )
@@ -637,6 +638,7 @@ fn breadcrumb_ancestor_button(
         )
         .child(
             toolbar_title(title, t.muted, over_muted)
+                .key(format!("breadcrumb-ancestor-title-{}", ancestor.id))
                 .max_w(160.)
                 .min_w(0.),
         )
@@ -750,7 +752,8 @@ pub(super) fn page_toolbar(
             .key("page-toolbar")
             .h(super::PAGE_TOOLBAR_HEIGHT)
             .w_full()
-            .px(16.)
+            .pl(8.)
+            .pr(16.)
             .center_y()
             .gap(6.);
         if let (Some(tab), Some(_)) = (s.tab(), cover_colors) {
@@ -841,7 +844,9 @@ pub(super) fn page_toolbar(
             }
             crumbs.child(
                 row()
-                    .gap(6.)
+                    .h(26.)
+                    .pl(2.)
+                    .gap(2.)
                     .center_y()
                     .min_w(0.)
                     .child(
@@ -866,15 +871,18 @@ pub(super) fn page_toolbar(
                             })
                             .on_press(move |s: &mut State| s.open_page_icon_picker(&id, &anchor)),
                     )
-                    .child(toolbar_title(
-                        if tab.title.text.is_empty() {
-                            "Untitled"
-                        } else {
-                            &tab.title.text
-                        },
-                        t.text,
-                        over_text,
-                    )),
+                    .child(
+                        toolbar_title(
+                            if tab.title.text.is_empty() {
+                                "Untitled"
+                            } else {
+                                &tab.title.text
+                            },
+                            t.text,
+                            over_text,
+                        )
+                        .key(format!("page-toolbar-title-{}", tab.page.id)),
+                    ),
             )
         }))
         .child(el().grow(1.))

@@ -73,7 +73,7 @@ fn light_tabs_have_a_raised_active_pill_and_hover_close() {
 }
 
 #[test]
-fn dark_tabs_keep_their_existing_indicator_and_close_visibility() {
+fn dark_tabs_keep_their_existing_indicator_and_hover_close() {
     let (mut state, path) = fixture();
     state.new_name.replace_text("Second");
     state.new_page(false, None);
@@ -87,6 +87,7 @@ fn dark_tabs_keep_their_existing_indicator_and_close_visibility() {
         },
     );
     rt.frame(1.);
+    let inactive = element(&rt, "tab-0");
     assert_eq!(element(&rt, "tab-indicator-1").fill, dark_selected());
     assert!(
         rt.presented_pose("tab-indicator-1")
@@ -95,6 +96,13 @@ fn dark_tabs_keep_their_existing_indicator_and_close_visibility() {
             .is_empty()
     );
     assert_eq!(element(&rt, "close-tab-1").opacity, 1.);
+    assert_eq!(element(&rt, "close-tab-0").opacity, 0.);
+    assert!(element(&rt, "close-tab-1").focusable);
+    assert!(!element(&rt, "close-tab-0").focusable);
+    let [x, y, w, h] = inactive.rect;
+    rt.pointer_move(x + w / 2., y + h / 2.);
+    rt.frame(0.2);
+    assert!(element(&rt, "close-tab-0").opacity > 0.99);
     drop(rt);
     std::fs::remove_dir_all(path).unwrap();
 }

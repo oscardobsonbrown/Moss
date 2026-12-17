@@ -227,6 +227,90 @@ fn breadcrumbs_update_live_on_ancestor_rename_icon_change_and_reparent() {
 }
 
 #[test]
+fn toolbar_breadcrumb_and_top_level_page_keep_identical_icon_and_title_spacing() {
+    let (mut s, path) = fixture();
+    let ws = s.workspace.id.clone();
+    let root = s
+        .store
+        .create_page(&ws, None, "Command Centre", "🕹️", PageKind::Document)
+        .unwrap();
+    let child = s
+        .store
+        .create_page(&ws, Some(&root.id), "Pegasus", "🦄", PageKind::Document)
+        .unwrap();
+    s.refresh_pages();
+
+    let mut rt = Runtime::new(s, ui::view, (1100., 720.), Env::new(false, 1.));
+    rt.on_key = Some(key);
+    rt.frame(0.);
+
+    // Top-level page: measure icon center X, title start X, and back button center X.
+    rt.state.open_page(&root.id, false);
+    rt.invalidate();
+    rt.frame(1. / 60.);
+    let back = rt.presented("history-back").unwrap().0;
+    let back_cx = back[0] + back[2] * 0.5;
+    let top_icon = rt
+        .presented(&format!("page-toolbar-icon-{}", root.id))
+        .unwrap()
+        .0;
+    let top_title = rt
+        .presented(&format!("page-toolbar-title-{}", root.id))
+        .unwrap()
+        .0;
+    let top_icon_cx = top_icon[0] + top_icon[2] * 0.5;
+    assert!(
+        (top_icon_cx - back_cx).abs() < 0.5,
+        "icon center must align with back arrow: top={top_icon_cx} back={back_cx}"
+    );
+
+    // Nested child page: ancestor Command Centre must stay at the exact same X,
+    // and current page Pegasus must use the exact same icon-center-to-title distance.
+    rt.state.open_page(&child.id, false);
+    rt.invalidate();
+    rt.frame(1. / 60.);
+    let anc_icon = rt
+        .presented(&format!("breadcrumb-ancestor-icon-{}", root.id))
+        .unwrap()
+        .0;
+    let anc_title = rt
+        .presented(&format!("breadcrumb-ancestor-title-{}", root.id))
+        .unwrap()
+        .0;
+    let anc_icon_cx = anc_icon[0] + anc_icon[2] * 0.5;
+
+    let cur_icon = rt
+        .presented(&format!("page-toolbar-icon-{}", child.id))
+        .unwrap()
+        .0;
+    let cur_title = rt
+        .presented(&format!("page-toolbar-title-{}", child.id))
+        .unwrap()
+        .0;
+    let cur_icon_cx = cur_icon[0] + cur_icon[2] * 0.5;
+
+    assert!(
+        (top_icon_cx - anc_icon_cx).abs() < 0.5,
+        "icon center shifted: top={top_icon_cx} anc={anc_icon_cx}"
+    );
+    assert!(
+        (top_title[0] - anc_title[0]).abs() < 0.5,
+        "title x shifted: top={} anc={}",
+        top_title[0],
+        anc_title[0]
+    );
+    assert!(
+        ((cur_title[0] - cur_icon_cx) - (anc_title[0] - anc_icon_cx)).abs() < 0.5,
+        "icon-to-title spacing differs: cur={} anc={}",
+        cur_title[0] - cur_icon_cx,
+        anc_title[0] - anc_icon_cx
+    );
+
+    drop(rt);
+    std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
 #[ignore = "renders breadcrumb review PNGs to /tmp/moss-breadcrumb-review"]
 fn render_breadcrumb_review_snapshots() {
     use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer, write_png};
