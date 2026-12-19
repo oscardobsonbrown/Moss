@@ -104,6 +104,8 @@ impl State {
             all_workspaces: false,
             search_new_tab: false,
             search_selected: 0,
+            search_ui: Default::default(),
+            page_actions_search: TextEdit::new(""),
             hits: vec![],
             trash: vec![],
             filter: TextEdit::new(""),

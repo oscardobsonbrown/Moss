@@ -86,6 +86,9 @@ impl State {
                     title: p.title.clone(),
                     snippet: String::new(),
                     kind: p.kind,
+                    icon: p.icon.clone(),
+                    parent_id: p.parent_id.clone(),
+                    updated_at: p.updated_at.clone(),
                 })
                 .collect()
         } else if query.starts_with("https://") || query.starts_with("http://") {
