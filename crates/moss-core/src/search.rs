@@ -46,6 +46,9 @@ pub(crate) fn search(
             title: page.title,
             snippet: r.get::<_, String>(1)?.chars().take(240).collect(),
             kind: page.kind,
+            icon: page.icon,
+            parent_id: page.parent_id,
+            updated_at: page.updated_at,
         })
     })?;
     rows.collect()

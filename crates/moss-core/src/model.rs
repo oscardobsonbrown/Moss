@@ -322,4 +322,10 @@ pub struct SearchHit {
     pub title: String,
     pub snippet: String,
     pub kind: PageKind,
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    #[serde(default)]
+    pub updated_at: String,
 }

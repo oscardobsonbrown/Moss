@@ -289,3 +289,123 @@ fn ordinary_search_replaces_current_tab_and_scope_resets() {
     drop(s);
     std::fs::remove_dir_all(path).unwrap();
 }
+
+#[test]
+fn search_palette_preview_filters_and_cmd_enter_new_tab() {
+    let path = std::env::temp_dir().join(format!("moss-palette-{}", new_id()));
+    let mut s = State::open(path.clone(), None).unwrap();
+    let parent = s
+        .store
+        .create_page(
+            &s.workspace.id,
+            None,
+            "Projects Root",
+            "📁",
+            PageKind::Document,
+        )
+        .unwrap();
+    let child = s
+        .store
+        .create_page(
+            &s.workspace.id,
+            Some(&parent.id),
+            "Q1 Roadmap",
+            "🚀",
+            PageKind::Document,
+        )
+        .unwrap();
+    s.store
+        .save_blocks(
+            &child.id,
+            &[Block::paragraph(
+                &child.id,
+                "Unique body phrase for title-only check",
+                0,
+            )],
+        )
+        .unwrap();
+    s.refresh_pages();
+
+    let mut rt = Runtime::with_text(
+        s,
+        crate::ui::view,
+        (1100., 760.),
+        Env {
+            system_dark: true,
+            scale: 1.,
+        },
+        rune::text::TextSystem::new(crate::fonts::all(), crate::fonts::FAMILIES),
+    );
+    rt.on_key = Some(crate::key);
+    rt.frame(0.);
+
+    let initial_tabs = rt.state.tabs.len();
+    press(&mut rt, Key::Command('k'));
+    assert!(rt.find("search-input").is_some());
+    assert!(rt.find("search-preview-card").is_some());
+    assert!(rt.find("search-filter-title").is_none());
+
+    // Toggle preview off and back on
+    let (px, py) = rt.find("search-toggle-preview").unwrap();
+    rt.pointer_down(px, py);
+    rt.pointer_up(px, py);
+    rt.frame(1. / 60.);
+    assert!(rt.find("search-preview-card").is_none());
+    let (px, py) = rt.find("search-toggle-preview").unwrap();
+    rt.pointer_down(px, py);
+    rt.pointer_up(px, py);
+    rt.frame(1. / 60.);
+    assert!(rt.find("search-preview-card").is_some());
+
+    // Toggle filter strip on
+    let (fx, fy) = rt.find("search-toggle-filters").unwrap();
+    rt.pointer_down(fx, fy);
+    rt.pointer_up(fx, fy);
+    rt.frame(1. / 60.);
+    assert!(rt.find("search-filter-title").is_some());
+    assert!(rt.find("search-scope").is_some());
+    assert!(rt.find("search-filter-type").is_some());
+
+    // Search body text -> finds child with breadcrumb and excerpt
+    press(&mut rt, Key::Text("Unique body phrase".into()));
+    assert_eq!(rt.state.hits.len(), 1);
+    assert_eq!(rt.state.hits[0].page_id, child.id);
+    assert_eq!(
+        rt.state.search_ui.paths.get(&child.id).map(String::as_str),
+        Some("Projects Root")
+    );
+    let preview = rt.state.search_ui.preview.as_ref().unwrap();
+    assert_eq!(preview.breadcrumb, "Projects Root");
+    assert!(preview.excerpt.contains("Unique body phrase"));
+
+    // Enable Title only -> body-only match disappears
+    let (tx, ty) = rt.find("search-filter-title").unwrap();
+    rt.pointer_down(tx, ty);
+    rt.pointer_up(tx, ty);
+    rt.frame(1. / 60.);
+    assert!(rt.state.hits.is_empty());
+
+    // Disable Title only -> match returns, then Cmd+Enter opens in a new tab
+    let (tx, ty) = rt.find("search-filter-title").unwrap();
+    rt.pointer_down(tx, ty);
+    rt.pointer_up(tx, ty);
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.hits.len(), 1);
+    rt.state.search.focused = true;
+    rt.invalidate();
+    rt.frame(0.);
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    });
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.tabs.len(), initial_tabs + 1);
+    assert_eq!(rt.state.tab().unwrap().page.id, child.id);
+    assert!(rt.state.modal.is_none());
+
+    drop(rt);
+    std::fs::remove_dir_all(path).unwrap();
+}

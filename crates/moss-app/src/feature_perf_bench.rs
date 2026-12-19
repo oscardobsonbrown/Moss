@@ -461,3 +461,372 @@ fn bench_graph_blocks_performance() {
     drop(rt);
     let _ = std::fs::remove_dir_all(path);
 }
+
+#[test]
+#[ignore]
+fn bench_command_palette_and_menus() {
+    use crate::block_commands::BlockCommandMode;
+    use crate::state::Modal;
+    use moss_core::{Block, PageKind};
+
+    let path = std::env::temp_dir().join(format!("moss-menu-perf-{}", new_id()));
+    let mut s = State::open(path.clone(), None).unwrap();
+    let ws = s.workspace.id.clone();
+
+    // Populate a realistic workspace: 300 nested pages + blocks + a database with records
+    let root = s
+        .store
+        .create_page(&ws, None, "Command Centre", "🧭", PageKind::Document)
+        .unwrap();
+    let mut sample_pages = Vec::new();
+    for i in 0..300 {
+        let parent = if i % 5 == 0 {
+            None
+        } else {
+            Some(root.id.as_str())
+        };
+        let title = format!("Project Note {i:03} — Roadmap Milestone");
+        let icon = if i % 3 == 0 { "📋" } else { "" };
+        let page = s
+            .store
+            .create_page(&ws, parent, &title, icon, PageKind::Document)
+            .unwrap();
+        if i < 40 {
+            let blocks = vec![
+                Block::paragraph(
+                    &page.id,
+                    &format!(
+                        "Overview notes for roadmap milestone {i} with local performance benchmarks."
+                    ),
+                    0,
+                ),
+                Block::paragraph(
+                    &page.id,
+                    "Secondary detail block for realistic excerpt length.",
+                    1,
+                ),
+            ];
+            s.store.save_blocks(&page.id, &blocks).unwrap();
+        }
+        sample_pages.push(page);
+    }
+
+    // Create a database page with records for database_new & record preview tests
+    s.new_page(true, None);
+    for i in 0..10 {
+        s.create_inline(Default::default(), false);
+        s.cell.replace_text(&format!("Sprint Task {i}"));
+        s.finish_cell(false);
+    }
+    let db_page_id = s.tab().unwrap().page.id.clone();
+
+    // Open a rich document with 200 blocks for PageActions word-count & Slash menu stress test
+    let big_doc = s
+        .store
+        .create_page(
+            &ws,
+            Some(&root.id),
+            "Architecture Spec",
+            "📐",
+            PageKind::Document,
+        )
+        .unwrap();
+    let big_blocks: Vec<Block> = (0..200)
+        .map(|i| {
+            Block::paragraph(
+                &big_doc.id,
+                &format!("Paragraph {i}: Moss renders every menu and command palette locally within sub-millisecond frame budgets."),
+                i as i64,
+            )
+        })
+        .collect();
+    s.store.save_blocks(&big_doc.id, &big_blocks).unwrap();
+    s.refresh_pages();
+    s.open_page(&big_doc.id, false);
+
+    let mut rt = Runtime::with_text(
+        s,
+        crate::ui::view,
+        (1440., 900.),
+        Env {
+            system_dark: true,
+            scale: 2.,
+        },
+        rune::text::TextSystem::new(crate::fonts::all(), crate::fonts::FAMILIES),
+    );
+    rt.frame(0.);
+    rt.frame(1. / 60.);
+
+    // 1. Baseline ordinary idle frame (no overlay)
+    let d_baseline_frame = bench_median(60, || {
+        rt.invalidate();
+        rt.frame(1. / 60.);
+    });
+
+    // 2. Command Palette open_search() (300 pages, builds recents + paths + initial preview)
+    let d_search_open = bench_median(30, || {
+        rt.state.modal = None;
+        rt.state.open_search();
+    });
+
+    // 3. Command Palette run_search() with FTS query
+    rt.state.open_search();
+    rt.state.search.replace_text("roadmap milestone");
+    let d_search_query = bench_median(30, || {
+        rt.state.run_search();
+    });
+
+    // 4. Command Palette arrow-step (set_search_selected + preview refresh)
+    rt.state.open_search();
+    let mut step = 0usize;
+    let d_search_step = bench_median(40, || {
+        step = (step + 1) % 20;
+        rt.state.set_search_selected(step);
+    });
+
+    // 5. Command Palette full frame (30 hits + preview + filters open)
+    rt.state.open_search();
+    rt.state.search_ui.show_preview = true;
+    rt.state.search_ui.show_filters = true;
+    rt.frame(1. / 60.);
+    let d_search_frame_full = bench_median(60, || {
+        rt.invalidate();
+        rt.frame(1. / 60.);
+    });
+
+    // 6. Command Palette caret-blink frame (only caret_visible flips)
+    let d_search_caret_frame = bench_median(60, || {
+        rt.state.caret.visible = !rt.state.caret.visible;
+        rt.invalidate();
+        rt.frame(1. / 60.);
+    });
+
+    // 7. Command Palette compact frame (preview off)
+    rt.state.search_ui.show_preview = false;
+    rt.state.search_ui.show_filters = false;
+    rt.frame(1. / 60.);
+    let d_search_frame_compact = bench_median(60, || {
+        rt.invalidate();
+        rt.frame(1. / 60.);
+    });
+
+    // 8. Page Actions (•••) frame on 200-block document
+    rt.state.modal = Some(Modal::PageActions);
+    rt.frame(1. / 60.);
+    let d_page_actions_frame = bench_median(60, || {
+        rt.invalidate();
+        rt.frame(1. / 60.);
+    });
+
+    // 9. Workspace Switcher frame
+    rt.state.modal = Some(Modal::Workspace);
+    rt.frame(1. / 60.);
+    let d_workspace_frame = bench_median(60, || {
+        rt.invalidate();
+        rt.frame(1. / 60.);
+    });
+
+    // 10. Slash Command Menu (/) frame
+    rt.state.modal = None;
+    let first_block_id = rt.state.tab().unwrap().blocks[0].block.id.clone();
+    rt.state.open_block_commands(
+        &first_block_id,
+        &format!("block-input-{first_block_id}"),
+        BlockCommandMode::Slash,
+    );
+    rt.frame(1. / 60.);
+    let d_slash_frame = bench_median(60, || {
+        rt.invalidate();
+        rt.frame(1. / 60.);
+    });
+    rt.state.dismiss_block_commands();
+
+    // 11. Sidebar Page Context Menu frame
+    rt.state
+        .open_sidebar_page_menu(&sample_pages[0].id, rune::PointerPress { x: 120., y: 220. });
+    rt.frame(1. / 60.);
+    let d_sidebar_menu_frame = bench_median(60, || {
+        rt.invalidate();
+        rt.frame(1. / 60.);
+    });
+    rt.state.close_sidebar_page_menu();
+
+    // 12. Database New (⌄) dropdown frame
+    rt.state.open_page(&db_page_id, false);
+    rt.state.database_new_open = true;
+    rt.frame(1. / 60.);
+    let d_db_new_frame = bench_median(60, || {
+        rt.invalidate();
+        rt.frame(1. / 60.);
+    });
+    rt.state.database_new_open = false;
+
+    // 13. Ordinary 1-block page baseline + isolated overlay costs
+    let simple_doc = rt
+        .state
+        .store
+        .create_page(&ws, Some(&root.id), "Daily Note", "📝", PageKind::Document)
+        .unwrap();
+    rt.state
+        .store
+        .save_blocks(
+            &simple_doc.id,
+            &[Block::paragraph(&simple_doc.id, "Short daily note.", 0)],
+        )
+        .unwrap();
+    rt.state.open_page(&simple_doc.id, false);
+    rt.frame(1. / 60.);
+    let d_simple_base = bench_median(60, || {
+        rt.invalidate();
+        rt.frame(1. / 60.);
+    });
+    rt.state.open_search();
+    rt.state.search_ui.show_preview = true;
+    rt.state.search_ui.show_filters = true;
+    rt.frame(1. / 60.);
+    let d_simple_palette = bench_median(60, || {
+        rt.invalidate();
+        rt.frame(1. / 60.);
+    });
+    let d_simple_palette_caret = bench_median(60, || {
+        rt.state.caret.visible = !rt.state.caret.visible;
+        rt.invalidate();
+        rt.frame(1. / 60.);
+    });
+    rt.state.modal = Some(Modal::PageActions);
+    rt.frame(1. / 60.);
+    let d_simple_page_actions = bench_median(60, || {
+        rt.invalidate();
+        rt.frame(1. / 60.);
+    });
+    rt.state.modal = None;
+    let simple_blk_id = rt.state.tab().unwrap().blocks[0].block.id.clone();
+    rt.state.open_block_commands(
+        &simple_blk_id,
+        &format!("block-input-{simple_blk_id}"),
+        BlockCommandMode::Slash,
+    );
+    rt.frame(1. / 60.);
+    let d_simple_slash = bench_median(60, || {
+        rt.invalidate();
+        rt.frame(1. / 60.);
+    });
+    rt.state.dismiss_block_commands();
+    rt.state.modal = Some(Modal::Workspace);
+    rt.frame(1. / 60.);
+    let d_simple_workspace = bench_median(60, || {
+        rt.invalidate();
+        rt.frame(1. / 60.);
+    });
+    rt.state.modal = None;
+    rt.state
+        .open_sidebar_page_menu(&sample_pages[0].id, rune::PointerPress { x: 120., y: 220. });
+    rt.frame(1. / 60.);
+    let d_simple_sidebar_menu = bench_median(60, || {
+        rt.invalidate();
+        rt.frame(1. / 60.);
+    });
+    rt.state.close_sidebar_page_menu();
+
+    println!("=== COMMAND PALETTE & DROPDOWNS BENCHMARKS (median, release 2x 1440x900) ===");
+    println!("-- 200-block doc context --");
+    println!(
+        "baseline_doc_200blk_frame      : {:>8.3} ms ({:>6.0} us)",
+        d_baseline_frame.as_secs_f64() * 1e3,
+        d_baseline_frame.as_secs_f64() * 1e6
+    );
+    println!(
+        "search_open_300_pages          : {:>8.3} ms ({:>6.0} us)",
+        d_search_open.as_secs_f64() * 1e3,
+        d_search_open.as_secs_f64() * 1e6
+    );
+    println!(
+        "search_fts_query_300_pages     : {:>8.3} ms ({:>6.0} us)",
+        d_search_query.as_secs_f64() * 1e3,
+        d_search_query.as_secs_f64() * 1e6
+    );
+    println!(
+        "search_arrow_step_preview      : {:>8.3} ms ({:>6.0} us)",
+        d_search_step.as_secs_f64() * 1e3,
+        d_search_step.as_secs_f64() * 1e6
+    );
+    println!(
+        "search_palette_frame_full      : {:>8.3} ms ({:>6.0} us)",
+        d_search_frame_full.as_secs_f64() * 1e3,
+        d_search_frame_full.as_secs_f64() * 1e6
+    );
+    println!(
+        "search_palette_caret_blink     : {:>8.3} ms ({:>6.0} us)",
+        d_search_caret_frame.as_secs_f64() * 1e3,
+        d_search_caret_frame.as_secs_f64() * 1e6
+    );
+    println!(
+        "search_palette_frame_compact   : {:>8.3} ms ({:>6.0} us)",
+        d_search_frame_compact.as_secs_f64() * 1e3,
+        d_search_frame_compact.as_secs_f64() * 1e6
+    );
+    println!(
+        "page_actions_200blk_frame      : {:>8.3} ms ({:>6.0} us)",
+        d_page_actions_frame.as_secs_f64() * 1e3,
+        d_page_actions_frame.as_secs_f64() * 1e6
+    );
+    println!(
+        "workspace_switcher_frame       : {:>8.3} ms ({:>6.0} us)",
+        d_workspace_frame.as_secs_f64() * 1e3,
+        d_workspace_frame.as_secs_f64() * 1e6
+    );
+    println!(
+        "slash_menu_frame               : {:>8.3} ms ({:>6.0} us)",
+        d_slash_frame.as_secs_f64() * 1e3,
+        d_slash_frame.as_secs_f64() * 1e6
+    );
+    println!(
+        "sidebar_page_menu_frame        : {:>8.3} ms ({:>6.0} us)",
+        d_sidebar_menu_frame.as_secs_f64() * 1e3,
+        d_sidebar_menu_frame.as_secs_f64() * 1e6
+    );
+    println!(
+        "database_new_menu_frame        : {:>8.3} ms ({:>6.0} us)",
+        d_db_new_frame.as_secs_f64() * 1e3,
+        d_db_new_frame.as_secs_f64() * 1e6
+    );
+    println!("-- 1-block ordinary doc (isolated overlay delta) --");
+    println!(
+        "ordinary_base_frame            : {:>8.3} ms ({:>6.0} us)",
+        d_simple_base.as_secs_f64() * 1e3,
+        d_simple_base.as_secs_f64() * 1e6
+    );
+    println!(
+        "ordinary + search_palette_full : {:>8.3} ms (+{:>5.0} us)",
+        d_simple_palette.as_secs_f64() * 1e3,
+        (d_simple_palette.as_secs_f64() - d_simple_base.as_secs_f64()) * 1e6
+    );
+    println!(
+        "ordinary + palette_caret_blink : {:>8.3} ms (+{:>5.0} us)",
+        d_simple_palette_caret.as_secs_f64() * 1e3,
+        (d_simple_palette_caret.as_secs_f64() - d_simple_base.as_secs_f64()) * 1e6
+    );
+    println!(
+        "ordinary + page_actions        : {:>8.3} ms (+{:>5.0} us)",
+        d_simple_page_actions.as_secs_f64() * 1e3,
+        (d_simple_page_actions.as_secs_f64() - d_simple_base.as_secs_f64()) * 1e6
+    );
+    println!(
+        "ordinary + slash_menu          : {:>8.3} ms (+{:>5.0} us)",
+        d_simple_slash.as_secs_f64() * 1e3,
+        (d_simple_slash.as_secs_f64() - d_simple_base.as_secs_f64()) * 1e6
+    );
+    println!(
+        "ordinary + workspace_switcher  : {:>8.3} ms (+{:>5.0} us)",
+        d_simple_workspace.as_secs_f64() * 1e3,
+        (d_simple_workspace.as_secs_f64() - d_simple_base.as_secs_f64()) * 1e6
+    );
+    println!(
+        "ordinary + sidebar_page_menu   : {:>8.3} ms (+{:>5.0} us)",
+        d_simple_sidebar_menu.as_secs_f64() * 1e3,
+        (d_simple_sidebar_menu.as_secs_f64() - d_simple_base.as_secs_f64()) * 1e6
+    );
+
+    drop(rt);
+    let _ = std::fs::remove_dir_all(path);
+}

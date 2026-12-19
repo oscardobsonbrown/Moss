@@ -1,17 +1,20 @@
-use super::theme::{Theme, label};
+use super::{
+    menu, phosphor,
+    theme::{Theme, label},
+};
 use crate::state::State;
 use rune::*;
 
 pub fn popup(s: &State, t: Theme) -> Option<El> {
-    let menu = s.sidebar_page_menu.as_ref()?;
-    let id = menu.page.id.clone();
-    let title = if menu.page.title.is_empty() {
+    let current = s.sidebar_page_menu.as_ref()?;
+    let id = current.page.id.clone();
+    let title = if current.page.title.is_empty() {
         "Untitled"
     } else {
-        &menu.page.title
+        &current.page.title
     };
-    let mut body = col().w_full().gap(0.).instant_changes();
-    if menu.renaming {
+    let mut body = col().w_full().gap(1.).instant_changes();
+    if current.renaming {
         let icon_target = id.clone();
         body = body.child(
             row()
@@ -32,10 +35,10 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                         .label("Change icon")
                         .help("Change icon")
                         .focusable(true)
-                        .child(if menu.page.icon.is_empty() {
+                        .child(if current.page.icon.is_empty() {
                             rune::icon(&super::icons::PAGE_BLANK, 16.).color(t.muted)
                         } else {
-                            super::custom_icon::render(s, &menu.page.icon, 16., t.text, t)
+                            super::custom_icon::render(s, &current.page.icon, 16., t.text, t)
                         })
                         .on_press(move |s: &mut State| {
                             s.open_page_icon_picker_keeping_menu(
@@ -53,7 +56,7 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                                 "Untitled",
                                 t,
                             ),
-                            menu.error.is_some(),
+                            current.error.is_some(),
                             t,
                         )
                         .label("Page name")
@@ -77,7 +80,7 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                         .label("Save name")
                         .help("Save name")
                         .focusable(true)
-                        .child(rune::icon(&super::phosphor::CHECK, 16.).color(Color::WHITE))
+                        .child(rune::icon(&phosphor::CHECK, 16.).color(Color::WHITE))
                         .on_press_tx(|s: &mut State, tx| {
                             s.rename_sidebar_page();
                             tx.instant();
@@ -85,10 +88,12 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                 ),
         );
     } else {
-        body = body.child(label("Page", t.muted).px(8.).py(4.));
+        let folder_plus = menu::catalog_icon("folder-simple-plus", &phosphor::PLUS);
+        let file_plus = menu::catalog_icon("file-plus", &phosphor::PLUS);
+        body = body.child(menu::section("Page", true, t));
         let target = id.clone();
         body = body.child(
-            item("sidebar-page-open", "Open", "↗", t.text, t).on_press_tx(
+            item("sidebar-page-open", "Open", &phosphor::FILE, t).on_press_tx(
                 move |s: &mut State, tx| {
                     s.open_page(&target, false);
                     tx.instant();
@@ -97,15 +102,19 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
         );
         let target = id.clone();
         body = body.child(
-            item("sidebar-page-open-tab", "Open in new tab", "↗", t.text, t).on_press_tx(
-                move |s: &mut State, tx| {
-                    s.open_page(&target, true);
-                    tx.instant();
-                },
-            ),
+            item(
+                "sidebar-page-open-tab",
+                "Open in new tab",
+                &phosphor::ARROW_UP_RIGHT,
+                t,
+            )
+            .on_press_tx(move |s: &mut State, tx| {
+                s.open_page(&target, true);
+                tx.instant();
+            }),
         );
-        body = body.child(rule(t)).child(
-            item("sidebar-page-rename", "Rename", "Aa", t.text, t).on_press_tx(
+        body = body.child(menu::divider(t)).child(
+            item("sidebar-page-rename", "Rename", &phosphor::NOTE_PENCIL, t).on_press_tx(
                 |s: &mut State, tx| {
                     if let Some(menu) = &mut s.sidebar_page_menu {
                         menu.renaming = true;
@@ -118,9 +127,9 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
             ),
         );
         let target = id.clone();
-        let anchor = menu.icon_anchor.clone();
+        let anchor = current.icon_anchor.clone();
         body = body.child(
-            item("sidebar-page-icon", "Edit icon", "☺", t.text, t)
+            item("sidebar-page-icon", "Edit icon", &phosphor::SMILEY, t)
                 .on_press(move |s: &mut State| s.open_page_icon_picker(&target, &anchor)),
         );
         let target = id.clone();
@@ -132,8 +141,7 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                 } else {
                     "Add to Favorites"
                 },
-                "☆",
-                t.text,
+                &phosphor::STAR,
                 t,
             )
             .on_press_tx(move |s: &mut State, tx| {
@@ -144,81 +152,81 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
             }),
         );
         let target = id.clone();
-        let anchor = menu.icon_anchor.clone();
+        let anchor = current.icon_anchor.clone();
         body = body.child(
-            item("sidebar-page-section", "Add to section", "+", t.text, t).on_press_tx(
-                move |s: &mut State, tx| {
+            item("sidebar-page-section", "Add to section", folder_plus, t)
+                .child(menu::end(
+                    "sidebar-page-section-arrow",
+                    Some(&phosphor::CARET_RIGHT),
+                    t,
+                ))
+                .on_press_tx(move |s: &mut State, tx| {
                     s.open_sidebar_section_menu(
                         crate::sidebar_section_menu::SectionMenuMode::ChooseSection(target.clone()),
                         &anchor,
                     );
                     tx.instant();
-                },
-            ),
+                }),
         );
         let target = id.clone();
         body = body
             .child(
-                item("sidebar-page-new-subpage", "New subpage", "+", t.text, t).on_press_tx(
+                item("sidebar-page-new-subpage", "New subpage", file_plus, t).on_press_tx(
                     move |s: &mut State, tx| {
                         s.begin_page(Some(target.clone()));
                         tx.instant();
                     },
                 ),
             )
-            .child(rule(t));
+            .child(menu::divider(t));
         body = body.child(
-            item("sidebar-page-trash", "Move to Trash", "♧", t.error, t).on_press_tx(
-                move |s: &mut State, tx| {
+            menu::danger_row_item("sidebar-page-trash", "Move to Trash", &phosphor::TRASH, t)
+                .role("menuitem")
+                .on_press_tx(move |s: &mut State, tx| {
                     s.trash_page_by_id(&id);
                     tx.instant();
-                },
-            ),
+                }),
         );
-        if let Ok(date) = chrono::DateTime::parse_from_rfc3339(&menu.page.updated_at) {
-            body = body.child(rule(t)).child(
-                label(
-                    format!(
-                        "Last edited {}",
-                        date.with_timezone(&chrono::Local).format("%e %b, %H:%M")
-                    ),
-                    t.muted,
-                )
-                .px(8.)
-                .py(4.),
-            );
+        if let Ok(date) = chrono::DateTime::parse_from_rfc3339(&current.page.updated_at) {
+            body = body.child(menu::divider(t)).child(menu::footer_meta(
+                &[format!(
+                    "Last edited {}",
+                    date.with_timezone(&chrono::Local).format("%-d %b, %H:%M")
+                )],
+                t,
+            ));
         }
     }
     body = body.children(
-        menu.error
+        current
+            .error
             .as_ref()
             .map(|error| label(error, t.error).wrap().px(8.).py(4.)),
     );
-    let popup = col()
-        .key("sidebar-page-menu")
-        .w(if menu.renaming { 300. } else { 232. })
-        .max_h(500.)
-        .min_h(0.)
-        .padding(if menu.renaming { 6. } else { 4. })
-        .fill(t.menu)
-        .border(1., t.line)
-        .radius(8.)
-        .shadow(4., 16., Color::BLACK.alpha(0.18))
-        .role(if menu.renaming { "dialog" } else { "menu" })
-        .label(if menu.renaming {
-            format!("Rename {title}")
-        } else {
-            format!("Page actions for {title}")
-        })
-        .focus_group()
-        .focus_return(
-            menu.anchor
-                .clone()
-                .unwrap_or_else(|| menu.icon_anchor.replacen("-icon-", "-open-", 1)),
-        )
-        .modal(true, |s: &mut State| s.close_sidebar_page_menu())
-        .child(body);
-    let popup = if let Some(anchor) = &menu.anchor {
+    let popup = menu::surface(
+        "sidebar-page-menu",
+        if current.renaming { 300. } else { 236. },
+        t,
+    )
+    .max_h(520.)
+    .min_h(0.)
+    .padding(if current.renaming { 6. } else { menu::PADDING })
+    .role(if current.renaming { "dialog" } else { "menu" })
+    .label(if current.renaming {
+        format!("Rename {title}")
+    } else {
+        format!("Page actions for {title}")
+    })
+    .focus_group()
+    .focus_return(
+        current
+            .anchor
+            .clone()
+            .unwrap_or_else(|| current.icon_anchor.replacen("-icon-", "-open-", 1)),
+    )
+    .modal(true, |s: &mut State| s.close_sidebar_page_menu())
+    .child(body);
+    let popup = if let Some(anchor) = &current.anchor {
         popup
             .transition(super::motion::popover(Side::Right, Align::Start))
             .anchored_fit(anchor, Side::Right, Align::Start, 4.)
@@ -232,39 +240,12 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
             .child(
                 el().key("sidebar-page-menu-anchor")
                     .size(0., 0.)
-                    .absolute(menu.point.x, menu.point.y),
+                    .absolute(current.point.x, current.point.y),
             )
             .child(popup),
     )
 }
 
-fn rule(t: Theme) -> El {
-    el().w_full().h(1.).fill(t.line).my(4.)
-}
-
-fn item(key: &str, name: &str, icon: &str, ink: Color, t: Theme) -> El {
-    row()
-        .key(key)
-        .w_full()
-        .h(26.)
-        .px(8.)
-        .gap(8.)
-        .center_y()
-        .radius(4.)
-        .hover(super::sidebar_actions::row_hover(t))
-        .hover_motion(Anim::INSTANT, Anim::INSTANT)
-        .press(super::sidebar_actions::row_press(t))
-        .role("menuitem")
-        .label(name)
-        .focusable(true)
-        .child(
-            el().size(18., 18.)
-                .center()
-                .child(super::icons::glyph(icon, 16., ink)),
-        )
-        .child(
-            text(name)
-                .font(TextStyle::new(14., 400.).lh(20.))
-                .color(ink),
-        )
+fn item(key: &str, name: &str, icon: &'static Icon, t: Theme) -> El {
+    menu::row_item(key, name, rune::icon(icon, 16.).color(t.muted), t).role("menuitem")
 }

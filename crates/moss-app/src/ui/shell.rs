@@ -948,6 +948,7 @@ fn page_actions_button(
         }))
         .on_press(|s: &mut State| {
             s.recorder.conflict_open = false;
+            s.page_actions_search = TextEdit::new("");
             s.modal = Some(Modal::PageActions);
         })
 }

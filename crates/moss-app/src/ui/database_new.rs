@@ -1,4 +1,4 @@
-use super::theme::Theme;
+use super::{menu, phosphor, theme::Theme};
 use crate::state::State;
 use moss_core::ViewKind;
 use rune::*;
@@ -85,64 +85,68 @@ pub fn menu(s: &State, t: Theme) -> Option<El> {
                 "side"
             },
         );
+    let center_icon = menu::catalog_icon("app-window", &phosphor::SQUARE);
     let mut body = col()
         .w_full()
-        .gap(3.)
+        .gap(1.)
+        .child(menu::section("New database item", true, t))
         .child(
-            text("New database item")
-                .font(TextStyle::new(14., 500.))
-                .color(t.muted)
-                .px(8.)
-                .py(5.),
-        )
-        .child(
-            menu_item("db-new-empty", "Empty item", t).on_press(|s: &mut State| {
+            menu::row_item(
+                "db-new-empty",
+                "Empty item",
+                rune::icon(&phosphor::FILE, 16.).color(t.muted),
+                t,
+            )
+            .role("menuitem")
+            .child(menu::badge("Default", t))
+            .on_press(|s: &mut State| {
                 s.database_new_open = false;
                 s.add_record();
             }),
         )
-        .child(el().w_full().h(1.).fill(t.line).my(5.))
-        .child(
-            text("Open pages in")
-                .font(TextStyle::new(14., 500.))
-                .color(t.muted)
-                .px(8.)
-                .py(4.),
-        );
-    for (value, label) in [
-        ("side", "Side peek"),
-        ("center", "Center peek"),
-        ("full", "Full page"),
+        .child(menu::divider(t))
+        .child(menu::section("Open pages in", false, t));
+
+    for (value, label, icon) in [
+        ("side", "Side peek", &phosphor::SIDEBAR_SIMPLE),
+        ("center", "Center peek", center_icon),
+        ("full", "Full page", &phosphor::ARROWS_OUT_SIMPLE),
     ] {
         let checked = mode == value;
         body = body.child(
-            menu_item(format!("db-new-mode-{value}"), label, t)
-                .role("menuitemradio")
-                .checked(checked)
-                .child(el().grow(1.))
-                .children(checked.then(|| super::icons::glyph("✓", 14., t.text)))
-                .on_press(move |s: &mut State| {
-                    save_mode(s, value);
-                }),
+            menu::row_item(
+                format!("db-new-mode-{value}"),
+                label,
+                rune::icon(icon, 16.).color(t.muted),
+                t,
+            )
+            .role("menuitemradio")
+            .checked(checked)
+            .fill(if checked {
+                t.selected
+            } else {
+                Color::TRANSPARENT
+            })
+            .child(menu::end(
+                format!("db-new-mode-{value}-end"),
+                checked.then_some(&phosphor::CHECK),
+                t,
+            ))
+            .on_press(move |s: &mut State| {
+                save_mode(s, value);
+            }),
         );
     }
     body = body.children(s.error.as_ref().map(|error| {
         text(error)
-            .font(TextStyle::new(14., 400.))
-            .color(t.muted)
+            .font(TextStyle::new(12., 400.).family(Family::Sans).lh(16.))
+            .color(t.error)
             .wrap()
             .px(8.)
             .py(4.)
     }));
     Some(
-        col()
-            .key("db-new-menu")
-            .w(280.)
-            .padding(6.)
-            .fill(t.menu)
-            .border(1., t.line)
-            .radius(9.)
-            .shadow(4., 16., Color::BLACK.alpha(0.15))
+        menu::surface("db-new-menu", 248., t)
             .role("menu")
             .label("New item options")
             .focus_group()
@@ -152,23 +156,6 @@ pub fn menu(s: &State, t: Theme) -> Option<El> {
             .child(body.instant_changes())
             .anchored_fit("db-new-options", Side::Bottom, Align::End, 4.),
     )
-}
-
-fn menu_item(key: impl Into<String>, title: &str, t: Theme) -> El {
-    row()
-        .key(key)
-        .w_full()
-        .h(30.)
-        .px(8.)
-        .gap(8.)
-        .center_y()
-        .radius(5.)
-        .hover(t.hover)
-        .press(t.selected)
-        .role("menuitem")
-        .label(title)
-        .focusable(true)
-        .child(text(title).font(TextStyle::new(14., 400.)).color(t.text))
 }
 
 fn save_mode(s: &mut State, mode: &str) {
