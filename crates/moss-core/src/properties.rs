@@ -94,10 +94,7 @@ pub fn resolved_option_color<'a>(property: &'a Property, name: &str) -> &'a str 
     AUTO_OPTION_COLORS[idx]
 }
 
-pub(crate) fn pick_unused_option_color(
-    property_id: &str,
-    existing: &[Value],
-) -> &'static str {
+pub(crate) fn pick_unused_option_color(property_id: &str, existing: &[Value]) -> &'static str {
     let used: std::collections::HashSet<&str> = existing
         .iter()
         .enumerate()
@@ -111,7 +108,8 @@ pub(crate) fn pick_unused_option_color(
         .collect();
     let base = (fnv1a_hash(&[property_id]) as usize) % AUTO_OPTION_COLORS.len();
     for offset in 0..AUTO_OPTION_COLORS.len() {
-        let candidate = AUTO_OPTION_COLORS[(base + existing.len() + offset) % AUTO_OPTION_COLORS.len()];
+        let candidate =
+            AUTO_OPTION_COLORS[(base + existing.len() + offset) % AUTO_OPTION_COLORS.len()];
         if !used.contains(candidate) {
             return candidate;
         }
@@ -784,7 +782,32 @@ impl Store {
                 "UPDATE databases SET data=?1 WHERE id=?2",
                 params![encode(db)?, db.id],
             )?;
-            refresh_all_records(tx, database_id)
+            refresh_all_records(tx, database_id)?;
+            let incoming_owners: Vec<String> = {
+                let mut q = tx.prepare(
+                    "SELECT d.data FROM databases d \
+                     JOIN pages p ON p.id=d.page_id \
+                     WHERE p.workspace_id=?1 AND p.deleted_at IS NULL AND d.id<>?2",
+                )?;
+                let mut owners = Vec::new();
+                for row in q.query_map(params![owner.workspace_id, database_id], |r| {
+                    decode::<Database>(r.get(0)?)
+                })? {
+                    let other = row?;
+                    if other.properties.iter().any(|p| {
+                        p.kind == PropertyKind::Rollup
+                            && p.config.get("source_database_id").and_then(Value::as_str)
+                                == Some(database_id)
+                    }) {
+                        owners.push(other.id);
+                    }
+                }
+                owners
+            };
+            for owner_db_id in incoming_owners {
+                refresh_all_records(tx, &owner_db_id)?;
+            }
+            Ok(())
         })
     }
 }

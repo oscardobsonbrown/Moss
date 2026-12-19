@@ -301,3 +301,29 @@ fn graph_block_remaps_ids_in_archive_and_counts_as_record_content() {
         Some(imported_db.properties[1].id.as_str())
     );
 }
+
+#[test]
+fn simple_table_cumulative_line_accumulates_running_sum() {
+    let table = SimpleTable {
+        version: 1,
+        header_row: true,
+        header_column: false,
+        rows: vec![
+            vec!["Month".into(), "Delta".into()],
+            vec!["2026-01".into(), "$1,000".into()],
+            vec!["2026-02".into(), "-$250".into()],
+            vec!["2026-03".into(), "$400".into()],
+        ],
+    };
+    let cfg = ChartConfig {
+        kind: ChartType::Line,
+        category_property_id: Some("col:0".into()),
+        value_property_id: Some("col:1".into()),
+        aggregation: Aggregate::Sum,
+        cumulative: true,
+        ..Default::default()
+    };
+    let proj = simple_table_projection(&table, &cfg).unwrap();
+    let values: Vec<Option<f64>> = proj.points.iter().map(|p| p.value).collect();
+    assert_eq!(values, vec![Some(1000.), Some(750.), Some(1150.)]);
+}

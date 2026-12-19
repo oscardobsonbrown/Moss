@@ -212,6 +212,7 @@ fn bench_moss_core_features() {
         aggregation: Aggregate::Sum,
         date_bucket: DateBucket::Month,
         series_property_id: None,
+        cumulative: false,
     };
     let d_chart_tags = bench_median(15, || {
         let data = store
@@ -228,6 +229,7 @@ fn bench_moss_core_features() {
         aggregation: Aggregate::Sum,
         date_bucket: DateBucket::Month,
         series_property_id: None,
+        cumulative: false,
     };
     let d_chart_date = bench_median(15, || {
         let data = store

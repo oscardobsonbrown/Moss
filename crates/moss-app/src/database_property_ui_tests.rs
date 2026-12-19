@@ -472,7 +472,9 @@ fn table_header_changes_text_property_to_date_and_select_with_confirmation_rules
         .into_iter()
         .find(|p| p.id == stage_prop.id)
         .unwrap();
-    assert!(moss_core::AUTO_OPTION_COLORS.contains(&moss_core::resolved_option_color(&stage, "Winter")));
+    assert!(
+        moss_core::AUTO_OPTION_COLORS.contains(&moss_core::resolved_option_color(&stage, "Winter"))
+    );
 
     drop(rt);
     std::fs::remove_dir_all(path).unwrap();
@@ -524,7 +526,11 @@ fn status_pencil_edits_name_and_color_create_new_and_date_format_and_relation_li
     values.insert(status_id.clone(), json!("In progress"));
     values.insert(date_id.clone(), json!("2026-11-12"));
     values.insert(relation_id.clone(), json!([target_record.id.clone()]));
-    let record = rt.state.store.create_record(&db_id, "Task A", &values).unwrap();
+    let record = rt
+        .state
+        .store
+        .create_record(&db_id, "Task A", &values)
+        .unwrap();
     rt.state.query_records();
     rt.invalidate();
     settle(&mut rt);
@@ -560,8 +566,14 @@ fn status_pencil_edits_name_and_color_create_new_and_date_format_and_relation_li
         .into_iter()
         .find(|p| p.id == status_id)
         .unwrap();
-    assert_eq!(moss_core::resolved_option_color(&status_prop, "Active"), "purple");
-    assert_eq!(moss_core::resolved_option_color(&status_prop, "Done"), "green");
+    assert_eq!(
+        moss_core::resolved_option_color(&status_prop, "Active"),
+        "purple"
+    );
+    assert_eq!(
+        moss_core::resolved_option_color(&status_prop, "Done"),
+        "green"
+    );
 
     // 2. Type a new Status option name in the search input and create it inline.
     rt.state
@@ -587,7 +599,11 @@ fn status_pencil_edits_name_and_color_create_new_and_date_format_and_relation_li
         .into_iter()
         .find(|p| p.id == status_id)
         .unwrap();
-    assert!(moss_core::property_options(&status_prop).iter().any(|o| o.name == "Blocked"));
+    assert!(
+        moss_core::property_options(&status_prop)
+            .iter()
+            .any(|o| o.name == "Blocked")
+    );
 
     // 3. Edit Date display format from the Date column header and from the Date picker.
     click(&mut rt, &format!("table-header-{date_id}"));
@@ -639,10 +655,102 @@ fn status_pencil_edits_name_and_color_create_new_and_date_format_and_relation_li
     rt.state.open_relation_picker(&record.id, &relation_id);
     rt.invalidate();
     settle(&mut rt);
-    click(&mut rt, &format!("relation-open-selected-{}", target_record.id));
+    click(
+        &mut rt,
+        &format!("relation-open-selected-{}", target_record.id),
+    );
     settle(&mut rt);
     assert_eq!(rt.state.tabs.len(), tabs_before + 1);
     assert_eq!(rt.state.tab().unwrap().page.title, "Linked Item");
+
+    drop(rt);
+    std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn property_editor_creates_incoming_rollup_from_transactions_relation() {
+    let (mut rt, path) = fixture(1440.);
+    let accounts_tab = rt.state.active;
+    let accounts_db_id = database(&rt).id;
+    let checking = rt
+        .state
+        .store
+        .create_record(&accounts_db_id, "Checking", &Default::default())
+        .unwrap();
+
+    // Create a second database ("Transactions") with an Amount and a Relation to Accounts.
+    rt.state.new_page(true, None);
+    let tx_db_id = database(&rt).id;
+    let tx_db = rt
+        .state
+        .store
+        .add_property(&tx_db_id, "Amount", PropertyKind::Number)
+        .unwrap();
+    let amount_id = tx_db.properties.last().unwrap().id.clone();
+    let tx_db = rt
+        .state
+        .store
+        .save_advanced_property(
+            &tx_db.id,
+            None,
+            "Account",
+            PropertyKind::Relation,
+            json!({"target_database_id": accounts_db_id}),
+            None,
+        )
+        .unwrap();
+    let rel_id = tx_db.properties.last().unwrap().id.clone();
+    rt.state
+        .store
+        .create_record(
+            &tx_db.id,
+            "Payroll",
+            &std::collections::BTreeMap::from([
+                (amount_id.clone(), json!(1250.0)),
+                (rel_id.clone(), json!([checking.id.clone()])),
+            ]),
+        )
+        .unwrap();
+    rt.state.active = accounts_tab;
+    rt.invalidate();
+    settle(&mut rt);
+
+    // Open Add Property on Accounts, pick Rollup, select incoming relation Transactions · Account.
+    rt.state.open_database_property(None);
+    rt.state.choose_property_type(PropertyKind::Rollup);
+    rt.state
+        .database_property_editor
+        .as_mut()
+        .unwrap()
+        .name_input
+        .replace_text("Ledger Sum");
+    rt.invalidate();
+    settle(&mut rt);
+
+    click(&mut rt, &format!("rollup-incoming-{}-{rel_id}", tx_db.id));
+    settle(&mut rt);
+    let (px, py) = rt
+        .find(&format!("rollup-property-{}", tx_db.properties[0].id))
+        .unwrap();
+    rt.wheel(px, py, -300.);
+    settle(&mut rt);
+    click(&mut rt, &format!("rollup-property-{amount_id}"));
+    settle(&mut rt);
+    let (ox, oy) = rt.find("rollup-operation-original").unwrap();
+    rt.wheel(ox, oy, -120.);
+    settle(&mut rt);
+    click(&mut rt, "rollup-operation-sum");
+    settle(&mut rt);
+    assert!(rt.state.save_database_property());
+
+    let updated = rt.state.store.get_record(&checking.id).unwrap().unwrap();
+    let rollup_prop = database(&rt)
+        .properties
+        .into_iter()
+        .find(|p| p.name == "Ledger Sum")
+        .unwrap();
+    assert_eq!(rollup_prop.config["source_database_id"], json!(tx_db.id));
+    assert_eq!(updated.values[&rollup_prop.id], json!(1250.0));
 
     drop(rt);
     std::fs::remove_dir_all(path).unwrap();

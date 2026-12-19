@@ -772,3 +772,154 @@ fn unsupported_formula_is_rejected_without_creating_a_property() {
     );
     assert_eq!(s.get_database(&db.id).unwrap().unwrap(), db);
 }
+
+#[test]
+fn incoming_rollup_tracks_creates_edits_relinks_trash_restore_and_archive() {
+    let mut s = Store::in_memory().unwrap();
+    let workspace = s.create_workspace("Finance", "").unwrap();
+    let accounts = database(&mut s, &workspace, "Accounts");
+    let txs = database(&mut s, &workspace, "Transactions");
+    let txs = s
+        .add_property(&txs.id, "Amount", PropertyKind::Number)
+        .unwrap();
+    let amount = txs.properties[1].clone();
+    let txs = s
+        .save_advanced_property(
+            &txs.id,
+            None,
+            "Account",
+            PropertyKind::Relation,
+            json!({"target_database_id": accounts.id}),
+            None,
+        )
+        .unwrap();
+    let account_rel = txs.properties[2].clone();
+
+    let incoming = s
+        .incoming_relations_for(&workspace.id, &accounts.id)
+        .unwrap();
+    assert_eq!(incoming.len(), 1);
+    assert_eq!(incoming[0].source_database_id, txs.id);
+    assert_eq!(incoming[0].relation_property_id, account_rel.id);
+
+    let accounts = s
+        .save_advanced_property(
+            &accounts.id,
+            None,
+            "Transactions Total",
+            PropertyKind::Rollup,
+            json!({
+                "source_database_id": txs.id,
+                "relation_property_id": account_rel.id,
+                "target_property_id": amount.id,
+                "operation": "sum"
+            }),
+            None,
+        )
+        .unwrap();
+    let rollup = accounts.properties[1].clone();
+    let accounts = s
+        .save_advanced_property(
+            &accounts.id,
+            None,
+            "Balance",
+            PropertyKind::Formula,
+            json!({"expression": "if(empty(prop(\"Transactions Total\")), 0, prop(\"Transactions Total\"))"}),
+            None,
+        )
+        .unwrap();
+    let balance = accounts.properties[2].clone();
+
+    let checking = s
+        .create_record(&accounts.id, "Checking", &BTreeMap::new())
+        .unwrap();
+    let savings = s
+        .create_record(&accounts.id, "Savings", &BTreeMap::new())
+        .unwrap();
+    assert_eq!(checking.values[&rollup.id], Value::Null);
+    assert_eq!(checking.values[&balance.id], json!(0.0));
+
+    // Create two transactions linked to Checking -> Checking recomputes immediately.
+    let tx1 = s
+        .create_record(
+            &txs.id,
+            "Paycheck",
+            &BTreeMap::from([
+                (amount.id.clone(), json!(1000.0)),
+                (account_rel.id.clone(), json!([checking.id.clone()])),
+            ]),
+        )
+        .unwrap();
+    let tx2 = s
+        .create_record(
+            &txs.id,
+            "Groceries",
+            &BTreeMap::from([
+                (amount.id.clone(), json!(-150.0)),
+                (account_rel.id.clone(), json!([checking.id.clone()])),
+            ]),
+        )
+        .unwrap();
+    let checking = s.get_record(&checking.id).unwrap().unwrap();
+    assert_eq!(checking.values[&rollup.id], json!(850.0));
+    assert_eq!(checking.values[&balance.id], json!(850.0));
+
+    // Edit tx2 amount -> Checking updates immediately.
+    s.set_record_value_if_unchanged(&tx2.id, &amount.id, &json!(-150.0), json!(-200.0))
+        .unwrap();
+    let checking = s.get_record(&checking.id).unwrap().unwrap();
+    assert_eq!(checking.values[&rollup.id], json!(800.0));
+
+    // Relink tx2 from Checking to Savings -> BOTH accounts update immediately.
+    s.set_relation_value_if_unchanged(
+        &tx2.id,
+        &account_rel,
+        &json!([checking.id.clone()]),
+        std::slice::from_ref(&savings.id),
+    )
+    .unwrap();
+    let checking = s.get_record(&checking.id).unwrap().unwrap();
+    let savings = s.get_record(&savings.id).unwrap().unwrap();
+    assert_eq!(checking.values[&rollup.id], json!(1000.0));
+    assert_eq!(savings.values[&rollup.id], json!(-200.0));
+
+    // Trash tx1 -> Checking drops back to null / 0; restore tx1 -> Checking returns to 1000.
+    s.delete_record(&tx1.id).unwrap();
+    let checking = s.get_record(&checking.id).unwrap().unwrap();
+    assert_eq!(checking.values[&rollup.id], Value::Null);
+    assert_eq!(checking.values[&balance.id], json!(0.0));
+    s.restore_record(&tx1.id).unwrap();
+    let checking = s.get_record(&checking.id).unwrap().unwrap();
+    assert_eq!(checking.values[&rollup.id], json!(1000.0));
+
+    // Archive export + import remaps source_database_id cleanly and preserves live rollup.
+    let archive = s.export_workspace(&workspace.id).unwrap();
+    let imported = s.import_workspace(&archive).unwrap();
+    let imported_pages = s.list_pages(&imported.id).unwrap();
+    let imported_acct_page = imported_pages
+        .iter()
+        .find(|p| p.title == "Accounts")
+        .unwrap();
+    let imported_acct_db = s
+        .get_database_by_page(&imported_acct_page.id)
+        .unwrap()
+        .unwrap();
+    let imported_rollup = imported_acct_db
+        .properties
+        .iter()
+        .find(|p| p.name == "Transactions Total")
+        .unwrap();
+    let imported_rows = s
+        .query_records(&imported_acct_db.id, &crate::RecordQuery::default())
+        .unwrap();
+    let imported_checking = imported_rows
+        .iter()
+        .find(|r| r.title == "Checking")
+        .unwrap();
+    assert_eq!(imported_checking.values[&imported_rollup.id], json!(1000.0));
+
+    // Deleting the target property on Transactions marks the incoming rollup with an error.
+    s.delete_property(&txs.id, &amount).unwrap();
+    let checking = s.get_record(&checking.id).unwrap().unwrap();
+    assert!(checking.values[&rollup.id].get("_moss_error").is_some());
+}

@@ -155,6 +155,7 @@ fn hash_widget_data(
                 chart.config.category_property_id.hash(h);
                 chart.config.value_property_id.hash(h);
                 chart.config.series_property_id.hash(h);
+                chart.config.cumulative.hash(h);
                 chart.total.hash(h);
                 if let Some(fmt) = &chart.value_format {
                     true.hash(h);
@@ -2011,7 +2012,10 @@ fn chart_settings_panel(s: &State, config: &DashboardConfig, t: Theme) -> Option
                 } else {
                     Color::TRANSPARENT
                 })
-                .on_press(move |s: &mut State| s.dashboard_chart_kind(&chart_id, kind)),
+                .on_press_tx(move |s: &mut State, tx| {
+                    s.dashboard_chart_kind(&chart_id, kind);
+                    tx.instant();
+                }),
         );
     }
     panel = panel
@@ -2053,8 +2057,9 @@ fn chart_settings_panel(s: &State, config: &DashboardConfig, t: Theme) -> Option
                 } else {
                     Color::TRANSPARENT
                 })
-                .on_press(move |s: &mut State| {
-                    s.dashboard_chart_category(&chart_id, property_id.clone())
+                .on_press_tx(move |s: &mut State, tx| {
+                    s.dashboard_chart_category(&chart_id, property_id.clone());
+                    tx.instant();
                 }),
             );
         }
@@ -2086,7 +2091,10 @@ fn chart_settings_panel(s: &State, config: &DashboardConfig, t: Theme) -> Option
                         } else {
                             Color::TRANSPARENT
                         })
-                        .on_press(move |s: &mut State| s.dashboard_chart_bucket(&chart_id, bucket)),
+                        .on_press_tx(move |s: &mut State, tx| {
+                            s.dashboard_chart_bucket(&chart_id, bucket);
+                            tx.instant();
+                        }),
                 );
             }
             panel = panel
@@ -2108,8 +2116,9 @@ fn chart_settings_panel(s: &State, config: &DashboardConfig, t: Theme) -> Option
             } else {
                 Color::TRANSPARENT
             })
-            .on_press(move |s: &mut State| {
-                s.dashboard_chart_aggregate(&chart_id, Aggregate::Count, None)
+            .on_press_tx(move |s: &mut State, tx| {
+                s.dashboard_chart_aggregate(&chart_id, Aggregate::Count, None);
+                tx.instant();
             }),
     );
     for property in database.properties.iter().filter(|p| {
@@ -2145,17 +2154,42 @@ fn chart_settings_panel(s: &State, config: &DashboardConfig, t: Theme) -> Option
                 } else {
                     Color::TRANSPARENT
                 })
-                .on_press(move |s: &mut State| {
-                    s.dashboard_chart_aggregate(&chart_id, aggregation, Some(property_id.clone()))
+                .on_press_tx(move |s: &mut State, tx| {
+                    s.dashboard_chart_aggregate(&chart_id, aggregation, Some(property_id.clone()));
+                    tx.instant();
                 }),
             );
         }
     }
-    Some(
-        panel
-            .child(t.sized_label("Measure", 12., t.muted))
-            .child(aggregates),
-    )
+    panel = panel
+        .child(t.sized_label("Measure", 12., t.muted))
+        .child(aggregates);
+    if configured && chart.supports_cumulative() {
+        let chart_id = id.clone();
+        let next = !chart.cumulative;
+        panel = panel.child(
+            row().w_full().center_y().gap(6.).child(
+                button(
+                    format!("dashboard-chart-cumulative-{id}"),
+                    "Cumulative (running total)",
+                    t,
+                )
+                .role("switch")
+                .checked(chart.cumulative)
+                .border(1., if chart.cumulative { t.blue } else { t.line })
+                .fill(if chart.cumulative {
+                    t.blue.alpha(0.14)
+                } else {
+                    Color::TRANSPARENT
+                })
+                .on_press_tx(move |s: &mut State, tx| {
+                    s.dashboard_chart_cumulative(&chart_id, next);
+                    tx.instant();
+                }),
+            ),
+        );
+    }
+    Some(panel)
 }
 
 pub fn widget_menu_popup(s: &State, t: Theme) -> Option<El> {

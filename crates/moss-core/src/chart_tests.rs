@@ -198,3 +198,116 @@ fn chart_count_and_numeric_nulls_keep_zero_distinct() {
         Some(3.)
     );
 }
+
+#[test]
+fn cumulative_sum_and_count_accumulate_chronologically_per_series_and_skip_empty() {
+    let (mut s, id) = fixture();
+    for (title, due, status, amount) in [
+        ("Opening", Some("2026-01-01"), "Checking", 1000.),
+        ("Groceries", Some("2026-01-15"), "Checking", -200.),
+        ("Bonus", Some("2026-01-20"), "Savings", 500.),
+        ("Rent", Some("2026-02-05"), "Checking", -300.),
+        ("Paycheck", Some("2026-03-01"), "Checking", 600.),
+        ("Interest", Some("2026-03-10"), "Savings", 50.),
+        ("Undated", None, "Checking", 9999.),
+    ] {
+        let mut vals = BTreeMap::from([
+            ("status".into(), json!(status)),
+            ("amount".into(), json!(amount)),
+        ]);
+        if let Some(d) = due {
+            vals.insert("date".into(), json!(d));
+        }
+        s.create_record(&id, title, &vals).unwrap();
+    }
+
+    // Single-series cumulative sum across months; (Empty) does not pollute dated buckets.
+    let single = ChartConfig {
+        kind: ChartType::Line,
+        category_property_id: Some("date".into()),
+        value_property_id: Some("amount".into()),
+        aggregation: Aggregate::Sum,
+        date_bucket: DateBucket::Month,
+        cumulative: true,
+        ..Default::default()
+    };
+    let proj = s.chart_projection(&id, "chart", &single, None, "").unwrap();
+    let pairs: Vec<(String, Option<f64>)> = proj
+        .points
+        .iter()
+        .map(|p| (p.category.clone(), p.value))
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![
+            ("(Empty)".into(), Some(9999.)),
+            ("2026-01".into(), Some(1300.)),
+            ("2026-02".into(), Some(1000.)),
+            ("2026-03".into(), Some(1650.)),
+        ]
+    );
+
+    // Multi-series cumulative sum keeps independent running totals per series.
+    let multi = ChartConfig {
+        series_property_id: Some("status".into()),
+        ..single.clone()
+    };
+    let mproj = s.chart_projection(&id, "chart", &multi, None, "").unwrap();
+    let mpairs: Vec<(String, Option<String>, Option<f64>)> = mproj
+        .points
+        .iter()
+        .map(|p| (p.category.clone(), p.series.clone(), p.value))
+        .collect();
+    assert_eq!(
+        mpairs,
+        vec![
+            ("(Empty)".into(), Some("Checking".into()), Some(9999.)),
+            ("2026-01".into(), Some("Checking".into()), Some(800.)),
+            ("2026-01".into(), Some("Savings".into()), Some(500.)),
+            ("2026-02".into(), Some("Checking".into()), Some(500.)),
+            ("2026-03".into(), Some("Checking".into()), Some(1100.)),
+            ("2026-03".into(), Some("Savings".into()), Some(550.)),
+        ]
+    );
+
+    // Donut and Average ignore cumulative.
+    let donut = ChartConfig {
+        kind: ChartType::Donut,
+        ..single.clone()
+    };
+    assert!(!donut.supports_cumulative());
+    let dproj = s.chart_projection(&id, "chart", &donut, None, "").unwrap();
+    assert_eq!(
+        dproj
+            .points
+            .iter()
+            .find(|p| p.category == "2026-02")
+            .unwrap()
+            .value,
+        Some(-300.)
+    );
+
+    let avg = ChartConfig {
+        aggregation: Aggregate::Average,
+        ..single
+    };
+    assert!(!avg.supports_cumulative());
+    let aproj = s.chart_projection(&id, "chart", &avg, None, "").unwrap();
+    assert_eq!(
+        aproj
+            .points
+            .iter()
+            .find(|p| p.category == "2026-02")
+            .unwrap()
+            .value,
+        Some(-300.)
+    );
+
+    // Backwards-compatible JSON deserialization defaults cumulative to false.
+    let parsed: ChartConfig = serde_json::from_value(json!({
+        "kind": "line",
+        "aggregation": "sum"
+    }))
+    .unwrap();
+    assert!(!parsed.cumulative);
+}
