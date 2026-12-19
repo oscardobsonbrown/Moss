@@ -1,0 +1,201 @@
+name: Release iOS
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/**'
+      - 'crates/moss-core/**'
+      - 'crates/moss-sync/**'
+      - 'crates/moss-engine/**'
+      - 'crates/moss-mobile-ffi/**'
+      - 'ios/**'
+      - 'scripts/build-ios-ffi.sh'
+      - 'scripts/archive-ios-testflight.sh'
+      - 'scripts/sync-ios-assets.sh'
+      - '.github/workflows/release-ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: moss-release-ios
+  queue: max
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ios-check-arm64
+          cache-on-failure: true
+
+      - name: Test mobile FFI and sync crates
+        run: cargo test -p moss-core -p moss-sync -p moss-mobile-ffi --locked
+
+  testflight:
+    if: github.ref == 'refs/heads/main'
+    needs: [check]
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check iOS TestFlight secrets
+        id: creds
+        env:
+          IOS_DISTRIBUTION_CERT_P12_B64: ${{ secrets.IOS_DISTRIBUTION_CERT_P12_B64 }}
+          IOS_DISTRIBUTION_CERT_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERT_PASSWORD }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_P8_B64: ${{ secrets.ASC_PRIVATE_KEY_P8_B64 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "${IOS_DISTRIBUTION_CERT_P12_B64:-}" ] \
+            && [ -n "${IOS_DISTRIBUTION_CERT_PASSWORD:-}" ] \
+            && [ -n "${ASC_KEY_ID:-}" ] \
+            && [ -n "${ASC_ISSUER_ID:-}" ] \
+            && [ -n "${ASC_PRIVATE_KEY_P8_B64:-}" ] \
+            && [ -n "${APPLE_TEAM_ID:-}" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Skipping TestFlight upload: configure IOS_DISTRIBUTION_CERT_P12_B64, IOS_DISTRIBUTION_CERT_PASSWORD, ASC_KEY_ID, ASC_ISSUER_ID, ASC_PRIVATE_KEY_P8_B64, and APPLE_TEAM_ID repository secrets."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Rust iOS target and XcodeGen
+        if: steps.creds.outputs.enabled == 'true'
+        run: |
+          rustup target add aarch64-apple-ios
+          brew install xcodegen
+
+      - name: Cache Cargo dependencies
+        if: steps.creds.outputs.enabled == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release-ios-arm64
+          cache-on-failure: true
+
+      - name: Build moss-mobile-ffi for iOS arm64
+        if: steps.creds.outputs.enabled == 'true'
+        run: ./scripts/build-ios-ffi.sh aarch64-apple-ios release
+
+      - name: Generate Xcode project
+        if: steps.creds.outputs.enabled == 'true'
+        run: |
+          cd ios/MossMobile
+          xcodegen generate
+
+      - name: Import Apple Distribution certificate and App Store Connect key
+        if: steps.creds.outputs.enabled == 'true'
+        id: signing
+        env:
+          IOS_DISTRIBUTION_CERT_P12_B64: ${{ secrets.IOS_DISTRIBUTION_CERT_P12_B64 }}
+          IOS_DISTRIBUTION_CERT_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERT_PASSWORD }}
+          ASC_PRIVATE_KEY_P8_B64: ${{ secrets.ASC_PRIVATE_KEY_P8_B64 }}
+        run: |
+          keychain="$RUNNER_TEMP/moss-ios-signing.keychain-db"
+          keychain_pw="$(uuidgen)"
+          cert_path="$RUNNER_TEMP/ios-dist.p12"
+          wwdr_path="$RUNNER_TEMP/AppleWWDRCAG4.cer"
+          asc_key_path="$RUNNER_TEMP/AuthKey.p8"
+
+          printf '%s' "$IOS_DISTRIBUTION_CERT_P12_B64" | base64 --decode > "$cert_path"
+          printf '%s' "$ASC_PRIVATE_KEY_P8_B64" | base64 --decode > "$asc_key_path"
+          chmod 600 "$asc_key_path"
+          curl -fsSL https://www.apple.com/certificateauthority/AppleWWDRCAG4.cer -o "$wwdr_path"
+
+          security create-keychain -p "$keychain_pw" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_pw" "$keychain"
+          security import "$wwdr_path" -k "$keychain" -T /usr/bin/codesign
+          security import "$cert_path" -k "$keychain" -P "$IOS_DISTRIBUTION_CERT_PASSWORD" -f pkcs12 -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_pw" "$keychain"
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          security default-keychain -s "$keychain"
+          rm -f "$cert_path" "$wwdr_path"
+
+          echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
+          echo "asc_key_path=$asc_key_path" >> "$GITHUB_OUTPUT"
+
+      - name: Archive and upload MossMobile to TestFlight
+        if: steps.creds.outputs.enabled == 'true'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_PATH: ${{ steps.signing.outputs.asc_key_path }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          archive_path="$RUNNER_TEMP/MossMobile.xcarchive"
+          export_path="$RUNNER_TEMP/MossMobileExport"
+          export_plist="$RUNNER_TEMP/ExportOptions.plist"
+
+          xcodebuild archive \
+            -project ios/MossMobile/MossMobile.xcodeproj \
+            -scheme MossMobile \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$archive_path" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            -allowProvisioningUpdates
+
+          cat > "$export_plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>destination</key>
+            <string>upload</string>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>signingStyle</key>
+            <string>automatic</string>
+            <key>teamID</key>
+            <string>${APPLE_TEAM_ID}</string>
+          </dict>
+          </plist>
+          EOF
+
+          xcodebuild -exportArchive \
+            -archivePath "$archive_path" \
+            -exportPath "$export_path" \
+            -exportOptionsPlist "$export_plist" \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            -allowProvisioningUpdates
+
+      - name: Clean up signing keychain and keys
+        if: always() && steps.creds.outputs.enabled == 'true'
+        env:
+          KEYCHAIN: ${{ steps.signing.outputs.keychain }}
+          ASC_KEY_PATH: ${{ steps.signing.outputs.asc_key_path }}
+        run: |
+          security delete-keychain "$KEYCHAIN" 2>/dev/null || true
+          rm -f "$ASC_KEY_PATH" "$RUNNER_TEMP/ios-dist.p12" "$RUNNER_TEMP/AppleWWDRCAG4.cer" "$RUNNER_TEMP/ExportOptions.plist"
