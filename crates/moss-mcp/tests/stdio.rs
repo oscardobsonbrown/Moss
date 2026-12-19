@@ -643,6 +643,7 @@ fn stdio_exposes_and_routes_database_record_and_block_tools() {
         "create_record",
         "move_page",
         "append_blocks",
+        "upload_image",
         "rename_page",
         "list_trash",
         "trash_page",
@@ -730,12 +731,25 @@ fn stdio_exposes_and_routes_database_record_and_block_tools() {
                 "page_id": "rec-page-1",
                 "blocks": [
                     {"kind": "heading2", "text": "Ingredients"},
-                    {"kind": "bulleted_list", "text": "Salmon"}
+                    {"kind": "bulleted_list", "text": "Salmon"},
+                    {"kind": "image", "file_path": "/tmp/meal.jpg", "caption": "Plated salmon"}
                 ]
             }),
         ),
         (
             16,
+            "upload_image",
+            json!({
+                "workspace_id": "ws-1",
+                "page_id": "rec-page-1",
+                "file_path": "/tmp/lunch.webp",
+                "caption": "Lunch photo",
+                "after_block_id": "blk-1",
+                "expected_blocks": []
+            }),
+        ),
+        (
+            17,
             "read_page",
             json!({
                 "workspace_id": "ws-1",
@@ -759,6 +773,17 @@ fn stdio_exposes_and_routes_database_record_and_block_tools() {
         if name == "read_page" {
             assert_eq!(payload["args"]["limit"], 25);
             assert_eq!(payload["args"]["offset"], 5);
+        }
+        if name == "upload_image" {
+            assert_eq!(payload["args"]["file_path"], "/tmp/lunch.webp");
+            assert_eq!(payload["args"]["caption"], "Lunch photo");
+            assert_eq!(payload["args"]["after_block_id"], "blk-1");
+            assert_eq!(payload["args"]["expected_blocks"], json!([]));
+        }
+        if name == "append_blocks" {
+            assert_eq!(payload["args"]["blocks"][2]["kind"], "image");
+            assert_eq!(payload["args"]["blocks"][2]["file_path"], "/tmp/meal.jpg");
+            assert_eq!(payload["args"]["blocks"][2]["caption"], "Plated salmon");
         }
     }
 
@@ -814,6 +839,93 @@ fn new_mutating_tools_are_not_replayed_after_mid_request_eof() {
     }));
     assert!(is_tool_error(&rec), "{rec}");
     assert!(tool_result_text(&rec).contains("outcome is unknown"));
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+
+    client.close();
+    backend.join().unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn upload_image_schema_and_non_replay_on_mid_request_eof() {
+    let root = PathBuf::from("/tmp").join(format!("mcp-img-eof-{}", uuid::Uuid::new_v4().simple()));
+    fs::create_dir_all(root.join("mcp")).unwrap();
+    fs::write(root.join("mcp/token"), "img-secret").unwrap();
+    let listener = UnixListener::bind(root.join("mcp/service.sock")).unwrap();
+
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let attempts_server = attempts.clone();
+    let backend = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        writeln!(
+            stream,
+            "{}",
+            serde_json::to_string(&Response::ok(json!({"workspaces": []}))).unwrap()
+        )
+        .unwrap();
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let req: Request = serde_json::from_str(&line).unwrap();
+        assert_eq!(req.method, "upload_image");
+        assert_eq!(req.args["file_path"], "/tmp/photo.png");
+        attempts_server.fetch_add(1, Ordering::SeqCst);
+    });
+
+    let mut client = McpClient::spawn(&root);
+    let list = client.exchange(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
+    let tools = list["result"]["tools"].as_array().unwrap();
+    let upload_tool = tools
+        .iter()
+        .find(|t| t["name"] == "upload_image")
+        .expect("upload_image tool must be listed");
+    let props = upload_tool["inputSchema"]["properties"]
+        .as_object()
+        .unwrap();
+    for key in [
+        "workspace_id",
+        "page_id",
+        "file_path",
+        "caption",
+        "after_block_id",
+        "expected_blocks",
+    ] {
+        assert!(props.contains_key(key), "missing upload_image prop {key}");
+    }
+    let append_tool = tools
+        .iter()
+        .find(|t| t["name"] == "append_blocks")
+        .expect("append_blocks tool must be listed");
+    let append_schema = append_tool["inputSchema"].to_string();
+    assert!(append_schema.contains("file_path"), "{append_schema}");
+    assert!(append_schema.contains("caption"), "{append_schema}");
+
+    let ws = client.exchange(json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": {"name": "list_workspaces", "arguments": {}}
+    }));
+    assert!(!is_tool_error(&ws), "{ws}");
+
+    let upload = client.exchange(json!({
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "tools/call",
+        "params": {
+            "name": "upload_image",
+            "arguments": {
+                "workspace_id": "ws-1",
+                "page_id": "page-1",
+                "file_path": "/tmp/photo.png",
+                "caption": "Meal"
+            }
+        }
+    }));
+    assert!(is_tool_error(&upload), "{upload}");
+    assert!(tool_result_text(&upload).contains("outcome is unknown"));
     assert_eq!(attempts.load(Ordering::SeqCst), 1);
 
     client.close();

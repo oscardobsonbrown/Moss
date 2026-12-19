@@ -415,6 +415,7 @@ fn dispatch(
     let Some(handle) = handle else {
         return Response::error("Workspace is unavailable in this Moss session");
     };
+    let preloaded = preload_request_images(&request);
     let (send, recv) = mpsc::sync_channel(1);
     let presence = presence.clone();
     let stop = stop.clone();
@@ -422,7 +423,7 @@ fn dispatch(
         let result = if stop.load(Ordering::Acquire) {
             Response::error("Moss local service stopped")
         } else {
-            process(state, &request, &presence)
+            process_with_images(state, &request, &presence, &preloaded)
         };
         let _ = send.send(result);
     });
@@ -430,6 +431,60 @@ fn dispatch(
         .unwrap_or_else(|_| {
             Response::error("Moss did not respond; the operation outcome is unknown")
         })
+}
+
+type PreloadedImages = HashMap<String, Result<moss_core::ValidatedImage, String>>;
+
+fn preload_request_images(request: &Request) -> PreloadedImages {
+    let mut preloaded = HashMap::new();
+    match request.method.as_str() {
+        "upload_image" => {
+            if let Some(path) = request.args.get("file_path").and_then(Value::as_str) {
+                preloaded.insert(
+                    path.to_owned(),
+                    moss_core::ValidatedImage::from_file(Path::new(path)),
+                );
+            }
+        }
+        "append_blocks" => {
+            let Some(items) = request.args.get("blocks").and_then(Value::as_array) else {
+                return preloaded;
+            };
+            if items.len() > MAX_APPEND_BLOCKS {
+                return preloaded;
+            }
+            let mut image_blocks = 0usize;
+            let mut total_bytes = 0usize;
+            for item in items {
+                let Some(obj) = item.as_object() else {
+                    continue;
+                };
+                if obj.get("kind").and_then(Value::as_str) != Some("image") {
+                    continue;
+                }
+                image_blocks += 1;
+                if image_blocks > MAX_APPEND_IMAGES {
+                    break;
+                }
+                let Some(path) = obj.get("file_path").and_then(Value::as_str) else {
+                    continue;
+                };
+                if preloaded.contains_key(path) {
+                    continue;
+                }
+                let loaded = moss_core::ValidatedImage::from_file(Path::new(path));
+                if let Ok(image) = &loaded {
+                    total_bytes = total_bytes.saturating_add(image.len());
+                    if total_bytes > MAX_APPEND_IMAGE_BYTES {
+                        break;
+                    }
+                }
+                preloaded.insert(path.to_owned(), loaded);
+            }
+        }
+        _ => {}
+    }
+    preloaded
 }
 
 fn within_subtree(store: &moss_core::Store, page_id: &str, root: &str) -> Result<bool, String> {
@@ -452,6 +507,8 @@ fn within_subtree(store: &moss_core::Store, page_id: &str, root: &str) -> Result
 }
 
 const MAX_APPEND_BLOCKS: usize = 200;
+const MAX_APPEND_IMAGES: usize = 20;
+const MAX_APPEND_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_BLOCK_DEPTH: u32 = 6;
 const DEFAULT_READ_RECORDS_LIMIT: u32 = 200;
 const MAX_READ_RECORDS_LIMIT: u32 = 500;
@@ -782,24 +839,79 @@ fn parse_block_kind(raw: &str) -> Result<moss_core::BlockKind, String> {
         "divider" => Ok(moss_core::BlockKind::Divider),
         "child_page" => Ok(moss_core::BlockKind::ChildPage),
         "bookmark" => Ok(moss_core::BlockKind::Bookmark),
+        "image" => Ok(moss_core::BlockKind::Image),
         other => Err(format!(
-            "Unsupported block kind '{other}'; supported kinds are paragraph, heading1, heading2, heading3, bulleted_list, numbered_list, todo, toggle, quote, callout, code, divider, child_page, bookmark"
+            "Unsupported block kind '{other}'; supported kinds are paragraph, heading1, heading2, heading3, bulleted_list, numbered_list, todo, toggle, quote, callout, code, divider, child_page, bookmark, image"
         )),
     }
 }
 
-fn build_appended_block(
+enum PendingBlock {
+    Ready(moss_core::Block),
+    Image {
+        id: String,
+        page_id: String,
+        caption: String,
+        image: moss_core::ValidatedImage,
+    },
+}
+
+struct AppendImageBudget<'a> {
+    preloaded: &'a PreloadedImages,
+    loaded_cache: HashMap<String, moss_core::ValidatedImage>,
+    image_count: usize,
+    total_bytes: usize,
+}
+impl<'a> AppendImageBudget<'a> {
+    fn new(preloaded: &'a PreloadedImages) -> Self {
+        Self {
+            preloaded,
+            loaded_cache: HashMap::new(),
+            image_count: 0,
+            total_bytes: 0,
+        }
+    }
+
+    fn load(&mut self, file_path: &str) -> Result<moss_core::ValidatedImage, String> {
+        if let Some(existing) = self.loaded_cache.get(file_path) {
+            return Ok(existing.clone());
+        }
+        let image = match self.preloaded.get(file_path) {
+            Some(result) => result.clone()?,
+            None => moss_core::ValidatedImage::from_file(Path::new(file_path))?,
+        };
+        let next_total = self.total_bytes.saturating_add(image.len());
+        if next_total > MAX_APPEND_IMAGE_BYTES {
+            return Err("Total image size in one call exceeds 64 MiB limit".into());
+        }
+        self.total_bytes = next_total;
+        self.loaded_cache
+            .insert(file_path.to_owned(), image.clone());
+        Ok(image)
+    }
+}
+
+fn prepare_appended_block(
     store: &moss_core::Store,
     workspace: &str,
     page_id: &str,
     spec: &Value,
-) -> Result<moss_core::Block, String> {
+    images: &mut AppendImageBudget<'_>,
+) -> Result<PendingBlock, String> {
     let obj = spec.as_object().ok_or("Each block must be an object")?;
     let kind = parse_block_kind(
         obj.get("kind")
             .and_then(Value::as_str)
             .ok_or("Missing block kind")?,
     )?;
+    if kind != moss_core::BlockKind::Image {
+        if obj.get("file_path").is_some_and(|v| !v.is_null()) {
+            return Err("Only 'image' blocks accept 'file_path'".into());
+        }
+        if obj.get("caption").is_some_and(|v| !v.is_null()) {
+            return Err("Only 'image' blocks accept 'caption'".into());
+        }
+    }
     let depth = match obj.get("depth").filter(|v| !v.is_null()) {
         Some(val) => {
             let d = val
@@ -822,10 +934,11 @@ fn build_appended_block(
     if checked && kind != moss_core::BlockKind::Todo {
         return Err("Only 'todo' blocks can set checked=true".into());
     }
-    let text = match obj.get("text").filter(|v| !v.is_null()) {
-        Some(val) => val.as_str().ok_or("Block 'text' must be a string")?,
-        None => "",
+    let raw_text = match obj.get("text").filter(|v| !v.is_null()) {
+        Some(val) => Some(val.as_str().ok_or("Block 'text' must be a string")?),
+        None => None,
     };
+    let text = raw_text.unwrap_or("");
     let mut block = moss_core::Block {
         id: moss_core::new_id(),
         page_id: page_id.to_owned(),
@@ -870,17 +983,233 @@ fn build_appended_block(
             }
             block.config = json!({"url": url});
         }
+        moss_core::BlockKind::Image => {
+            let file_path = obj
+                .get("file_path")
+                .filter(|v| !v.is_null())
+                .ok_or("image block requires a 'file_path'")?
+                .as_str()
+                .ok_or("Block 'file_path' must be a string")?;
+            let raw_caption = match obj.get("caption").filter(|v| !v.is_null()) {
+                Some(val) => Some(val.as_str().ok_or("Block 'caption' must be a string")?),
+                None => None,
+            };
+            if raw_caption.is_some() && raw_text.is_some() {
+                return Err(
+                    "Provide either 'caption' or 'text' for an image block, not both".into(),
+                );
+            }
+            let caption = raw_caption.or(raw_text).unwrap_or("");
+            images.image_count += 1;
+            if images.image_count > MAX_APPEND_IMAGES {
+                return Err(format!(
+                    "Cannot insert more than {MAX_APPEND_IMAGES} images in one call"
+                ));
+            }
+            let image = images.load(file_path)?;
+            return Ok(PendingBlock::Image {
+                id: block.id,
+                page_id: block.page_id,
+                caption: caption.to_owned(),
+                image,
+            });
+        }
         _ => {
             block.config = json!({});
             let edit = rune::TextEdit::new(text).rich();
             crate::rich_text::save(&mut block, &edit);
         }
     }
-    Ok(block)
+    Ok(PendingBlock::Ready(block))
 }
 
+fn ensure_page_blocks_writable(s: &State, page: &moss_core::Page) -> Result<(), String> {
+    if page.kind == moss_core::PageKind::Database {
+        return Err(
+            "Database pages do not store body blocks; append blocks to a document or record page"
+                .into(),
+        );
+    }
+    let page_id = page.id.as_str();
+    for tab in s.tabs.iter().filter(|t| t.page.id == page_id) {
+        if tab.dirty_blocks
+            || tab
+                .blocks
+                .iter()
+                .any(|b| b.edit.focused || b.edit.preedit.is_some())
+        {
+            return Err("This page is being edited in Moss; retry after the edit is saved".into());
+        }
+    }
+    if let Some(peek) = s.record_peek.as_ref().filter(|p| p.page.id == page_id)
+        && (peek.dirty_blocks
+            || peek
+                .blocks
+                .iter()
+                .any(|b| b.edit.focused || b.edit.preedit.is_some()))
+    {
+        return Err("This page is being edited in Moss; retry after the edit is saved".into());
+    }
+    if s.block_commands
+        .as_ref()
+        .is_some_and(|menu| menu.page_id == page_id)
+    {
+        return Err("This page has an open block menu in Moss; retry after closing it".into());
+    }
+    Ok(())
+}
+
+fn resolve_block_insert_target(
+    s: &State,
+    page_id: &str,
+    args: &Value,
+) -> Result<(Vec<moss_core::Block>, usize), String> {
+    let after_block_id = match args.get("after_block_id") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(id)) => Some(id.as_str()),
+        Some(_) => return Err("after_block_id must be a string or null".into()),
+    };
+    let before = s.store.get_blocks(page_id).map_err(|e| e.to_string())?;
+    if let Some(expected_val) = args.get("expected_blocks").filter(|v| !v.is_null()) {
+        let expected: Vec<moss_core::Block> = serde_json::from_value(expected_val.clone())
+            .map_err(|e| format!("Invalid expected_blocks: {e}"))?;
+        if before != expected {
+            return Err("Blocks changed; read the page again".into());
+        }
+    }
+    let insert_at = match after_block_id {
+        Some(target_id) => {
+            let pos = before
+                .iter()
+                .position(|b| b.id == target_id)
+                .ok_or("after_block_id not found on this page")?;
+            pos + 1
+        }
+        None => before.len(),
+    };
+    Ok((before, insert_at))
+}
+
+fn commit_inserted_blocks(
+    s: &mut State,
+    workspace: &str,
+    page_id: &str,
+    before: &[moss_core::Block],
+    insert_at: usize,
+    pending: Vec<PendingBlock>,
+) -> Result<(Vec<moss_core::Block>, Vec<moss_core::Block>), String> {
+    let mut stored_assets: HashMap<String, String> = HashMap::new();
+    let mut new_blocks = Vec::with_capacity(pending.len());
+    for item in pending {
+        match item {
+            PendingBlock::Ready(block) => new_blocks.push(block),
+            PendingBlock::Image {
+                id,
+                page_id,
+                caption,
+                image,
+            } => {
+                let asset = if let Some(existing) = stored_assets.get(image.digest()) {
+                    existing.clone()
+                } else {
+                    let digest = s
+                        .store
+                        .store_validated_image(&image)
+                        .map_err(|e| e.to_string())?;
+                    s.page_cover.image_errors.remove(&digest);
+                    stored_assets.insert(image.digest().to_owned(), digest.clone());
+                    digest
+                };
+                let mut block = moss_core::Block {
+                    id,
+                    page_id,
+                    kind: moss_core::BlockKind::Image,
+                    text: String::new(),
+                    checked: false,
+                    depth: 0,
+                    sort_order: 0,
+                    config: json!({"asset": asset}),
+                };
+                let edit = rune::TextEdit::new(&caption).rich();
+                crate::rich_text::save(&mut block, &edit);
+                new_blocks.push(block);
+            }
+        }
+    }
+    let created_ids: Vec<String> = new_blocks.iter().map(|b| b.id.clone()).collect();
+    let mut next = Vec::with_capacity(before.len() + new_blocks.len());
+    next.extend_from_slice(&before[..insert_at]);
+    next.extend(new_blocks);
+    next.extend_from_slice(&before[insert_at..]);
+    for (index, block) in next.iter_mut().enumerate() {
+        block.sort_order = index as i64;
+    }
+    let saved = s
+        .store
+        .save_editor_blocks_if_unchanged(page_id, before, &next)
+        .map_err(|e| e.to_string())?;
+    let created_blocks: Vec<moss_core::Block> = created_ids
+        .iter()
+        .filter_map(|id| saved.iter().find(|b| b.id == *id).cloned())
+        .collect();
+    for tab in &mut s.tabs {
+        if tab.page.id == page_id && !tab.dirty_blocks {
+            tab.choosing_type = false;
+            tab.saved_blocks = saved.clone();
+            tab.blocks = saved
+                .iter()
+                .cloned()
+                .map(|block| {
+                    let edit = crate::rich_text::load(&block);
+                    crate::state::EditableBlock { block, edit }
+                })
+                .collect();
+        }
+    }
+    if let Some(peek) = s
+        .record_peek
+        .as_mut()
+        .filter(|p| p.page.id == page_id && !p.dirty_blocks)
+    {
+        peek.saved_blocks = saved.clone();
+        peek.blocks = saved
+            .iter()
+            .cloned()
+            .map(|block| {
+                let edit = crate::rich_text::load(&block);
+                crate::state::EditableBlock { block, edit }
+            })
+            .collect();
+        if let Ok(links) = crate::page_blocks::load_links(&s.store, workspace, &saved) {
+            peek.page_links = links;
+        }
+    }
+    s.keep_draft_for_page(page_id);
+    s.sync_gallery_preview(page_id, &saved);
+    s.sync_record_content(page_id, &saved);
+    s.refresh_page_links();
+    s.external_refresh_pending = true;
+    s.refresh_pages();
+    Ok((created_blocks, saved))
+}
+
+#[cfg(test)]
 fn process(s: &mut State, request: &Request, presence: &Presence) -> Response {
-    fn run(s: &mut State, request: &Request, presence: &Presence) -> Result<Value, String> {
+    process_with_images(s, request, presence, &HashMap::new())
+}
+
+fn process_with_images(
+    s: &mut State,
+    request: &Request,
+    presence: &Presence,
+    preloaded: &PreloadedImages,
+) -> Response {
+    fn run(
+        s: &mut State,
+        request: &Request,
+        presence: &Presence,
+        preloaded: &PreloadedImages,
+    ) -> Result<Value, String> {
         let workspace = &request.workspace_id;
         if s.workspace.id != *workspace {
             return Err("Workspace mismatch".into());
@@ -1025,6 +1354,7 @@ fn process(s: &mut State, request: &Request, presence: &Presence) -> Response {
             request.method.as_str(),
             "edit_block"
                 | "append_blocks"
+                | "upload_image"
                 | "edit_cell"
                 | "create_record"
                 | "add_property"
@@ -1563,46 +1893,7 @@ fn process(s: &mut State, request: &Request, presence: &Presence) -> Response {
                     Ok(json!({"page": updated}))
                 }
                 "append_blocks" => {
-                    if page.kind == moss_core::PageKind::Database {
-                        return Err(
-                            "Database pages do not store body blocks; append blocks to a document or record page"
-                                .into(),
-                        );
-                    }
-                    for tab in s.tabs.iter().filter(|t| t.page.id == page_id) {
-                        if tab.dirty_blocks
-                            || tab
-                                .blocks
-                                .iter()
-                                .any(|b| b.edit.focused || b.edit.preedit.is_some())
-                        {
-                            return Err(
-                                "This page is being edited in Moss; retry after the edit is saved"
-                                    .into(),
-                            );
-                        }
-                    }
-                    if let Some(peek) = s.record_peek.as_ref().filter(|p| p.page.id == page_id)
-                        && (peek.dirty_blocks
-                            || peek
-                                .blocks
-                                .iter()
-                                .any(|b| b.edit.focused || b.edit.preedit.is_some()))
-                    {
-                        return Err(
-                            "This page is being edited in Moss; retry after the edit is saved"
-                                .into(),
-                        );
-                    }
-                    if s.block_commands
-                        .as_ref()
-                        .is_some_and(|menu| menu.page_id == page_id)
-                    {
-                        return Err(
-                            "This page has an open block menu in Moss; retry after closing it"
-                                .into(),
-                        );
-                    }
+                    ensure_page_blocks_writable(s, &page)?;
                     let items = args
                         .get("blocks")
                         .and_then(Value::as_array)
@@ -1615,93 +1906,60 @@ fn process(s: &mut State, request: &Request, presence: &Presence) -> Response {
                             "Cannot append more than {MAX_APPEND_BLOCKS} blocks in one call"
                         ));
                     }
-                    let after_block_id = match args.get("after_block_id") {
-                        None | Some(Value::Null) => None,
-                        Some(Value::String(id)) => Some(id.as_str()),
-                        Some(_) => return Err("after_block_id must be a string or null".into()),
-                    };
-                    let before = s.store.get_blocks(page_id).map_err(|e| e.to_string())?;
-                    if let Some(expected_val) = args.get("expected_blocks").filter(|v| !v.is_null())
-                    {
-                        let expected: Vec<moss_core::Block> =
-                            serde_json::from_value(expected_val.clone())
-                                .map_err(|e| format!("Invalid expected_blocks: {e}"))?;
-                        if before != expected {
-                            return Err("Blocks changed; read the page again".into());
-                        }
-                    }
-                    let insert_at = match after_block_id {
-                        Some(target_id) => {
-                            let pos = before
-                                .iter()
-                                .position(|b| b.id == target_id)
-                                .ok_or("after_block_id not found on this page")?;
-                            pos + 1
-                        }
-                        None => before.len(),
-                    };
-                    let mut new_blocks = Vec::with_capacity(items.len());
+                    let (before, insert_at) = resolve_block_insert_target(s, page_id, args)?;
+                    let mut pending = Vec::with_capacity(items.len());
+                    let mut images = AppendImageBudget::new(preloaded);
                     for spec in items {
-                        new_blocks.push(build_appended_block(&s.store, workspace, page_id, spec)?);
+                        pending.push(prepare_appended_block(
+                            &s.store,
+                            workspace,
+                            page_id,
+                            spec,
+                            &mut images,
+                        )?);
                     }
-                    let created_ids: Vec<String> =
-                        new_blocks.iter().map(|b| b.id.clone()).collect();
-                    let mut next = Vec::with_capacity(before.len() + new_blocks.len());
-                    next.extend_from_slice(&before[..insert_at]);
-                    next.extend(new_blocks);
-                    next.extend_from_slice(&before[insert_at..]);
-                    for (index, block) in next.iter_mut().enumerate() {
-                        block.sort_order = index as i64;
-                    }
-                    let saved = s
-                        .store
-                        .save_editor_blocks_if_unchanged(page_id, &before, &next)
-                        .map_err(|e| e.to_string())?;
-                    let created_blocks: Vec<moss_core::Block> = created_ids
-                        .iter()
-                        .filter_map(|id| saved.iter().find(|b| b.id == *id).cloned())
-                        .collect();
-                    for tab in &mut s.tabs {
-                        if tab.page.id == page_id && !tab.dirty_blocks {
-                            tab.choosing_type = false;
-                            tab.saved_blocks = saved.clone();
-                            tab.blocks = saved
-                                .iter()
-                                .cloned()
-                                .map(|block| {
-                                    let edit = crate::rich_text::load(&block);
-                                    crate::state::EditableBlock { block, edit }
-                                })
-                                .collect();
-                        }
-                    }
-                    if let Some(peek) = s
-                        .record_peek
-                        .as_mut()
-                        .filter(|p| p.page.id == page_id && !p.dirty_blocks)
-                    {
-                        peek.saved_blocks = saved.clone();
-                        peek.blocks = saved
-                            .iter()
-                            .cloned()
-                            .map(|block| {
-                                let edit = crate::rich_text::load(&block);
-                                crate::state::EditableBlock { block, edit }
-                            })
-                            .collect();
-                        if let Ok(links) =
-                            crate::page_blocks::load_links(&s.store, workspace, &saved)
-                        {
-                            peek.page_links = links;
-                        }
-                    }
-                    s.keep_draft_for_page(page_id);
-                    s.sync_gallery_preview(page_id, &saved);
-                    s.sync_record_content(page_id, &saved);
-                    s.refresh_page_links();
-                    s.external_refresh_pending = true;
-                    s.refresh_pages();
+                    let (created_blocks, saved) =
+                        commit_inserted_blocks(s, workspace, page_id, &before, insert_at, pending)?;
                     Ok(json!({"created_blocks": created_blocks, "blocks": saved}))
+                }
+                "upload_image" => {
+                    ensure_page_blocks_writable(s, &page)?;
+                    let file_path = args
+                        .get("file_path")
+                        .filter(|v| !v.is_null())
+                        .ok_or("Missing file_path")?
+                        .as_str()
+                        .ok_or("file_path must be a string")?;
+                    let caption = match args.get("caption") {
+                        None | Some(Value::Null) => "",
+                        Some(Value::String(text)) => text.as_str(),
+                        Some(_) => return Err("caption must be a string or null".into()),
+                    };
+                    let (before, insert_at) = resolve_block_insert_target(s, page_id, args)?;
+                    let mut images = AppendImageBudget::new(preloaded);
+                    let image = images.load(file_path)?;
+                    let pending = vec![PendingBlock::Image {
+                        id: moss_core::new_id(),
+                        page_id: page_id.to_owned(),
+                        caption: caption.to_owned(),
+                        image,
+                    }];
+                    let (mut created_blocks, saved) =
+                        commit_inserted_blocks(s, workspace, page_id, &before, insert_at, pending)?;
+                    let block = created_blocks
+                        .pop()
+                        .ok_or("Uploaded image block missing after save")?;
+                    let asset = block
+                        .config
+                        .get("asset")
+                        .and_then(Value::as_str)
+                        .ok_or("Uploaded image asset missing after save")?
+                        .to_owned();
+                    Ok(json!({
+                        "asset": asset,
+                        "block": block,
+                        "blocks": saved,
+                    }))
                 }
                 "status" => {
                     let actors: Vec<_> = presence
@@ -1914,7 +2172,7 @@ fn process(s: &mut State, request: &Request, presence: &Presence) -> Response {
         }
         result
     }
-    match run(s, request, presence) {
+    match run(s, request, presence, preloaded) {
         Ok(value) => Response::ok(value),
         Err(error) => Response::error(error),
     }
@@ -2812,6 +3070,464 @@ mod tests {
         );
         assert!(to_root.ok, "{:?}", to_root.result);
         assert!(to_root.result["page"]["parent_id"].is_null());
+
+        drop(s);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    const TEST_PNG: &[u8] = &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2,
+        0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 0,
+        3, 1, 1, 0, 201, 254, 146, 239, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+
+    const TEST_WEBP: &[u8] = &[
+        0x52, 0x49, 0x46, 0x46, 0x1a, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38,
+        0x4c, 0x0d, 0x00, 0x00, 0x00, 0x2f, 0x00, 0x00, 0x00, 0x10, 0x07, 0x10, 0x11, 0x11, 0x88,
+        0x88, 0xfe, 0x07, 0x00,
+    ];
+
+    const TEST_JPEG: &[u8] = &[
+        255, 216, 255, 224, 0, 16, 74, 70, 73, 70, 0, 1, 1, 0, 0, 72, 0, 72, 0, 0, 255, 225, 0, 76,
+        69, 120, 105, 102, 0, 0, 77, 77, 0, 42, 0, 0, 0, 8, 0, 1, 135, 105, 0, 4, 0, 0, 0, 1, 0, 0,
+        0, 26, 0, 0, 0, 0, 0, 3, 160, 1, 0, 3, 0, 0, 0, 1, 0, 1, 0, 0, 160, 2, 0, 4, 0, 0, 0, 1, 0,
+        0, 0, 1, 160, 3, 0, 4, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 255, 237, 0, 56, 80, 104, 111,
+        116, 111, 115, 104, 111, 112, 32, 51, 46, 48, 0, 56, 66, 73, 77, 4, 4, 0, 0, 0, 0, 0, 0,
+        56, 66, 73, 77, 4, 37, 0, 0, 0, 0, 0, 16, 212, 29, 140, 217, 143, 0, 178, 4, 233, 128, 9,
+        152, 236, 248, 66, 126, 255, 192, 0, 17, 8, 0, 1, 0, 1, 3, 1, 34, 0, 2, 17, 1, 3, 17, 1,
+        255, 196, 0, 31, 0, 0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7,
+        8, 9, 10, 11, 255, 196, 0, 181, 16, 0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 125, 1, 2,
+        3, 0, 4, 17, 5, 18, 33, 49, 65, 6, 19, 81, 97, 7, 34, 113, 20, 50, 129, 145, 161, 8, 35,
+        66, 177, 193, 21, 82, 209, 240, 36, 51, 98, 114, 130, 9, 10, 22, 23, 24, 25, 26, 37, 38,
+        39, 40, 41, 42, 52, 53, 54, 55, 56, 57, 58, 67, 68, 69, 70, 71, 72, 73, 74, 83, 84, 85, 86,
+        87, 88, 89, 90, 99, 100, 101, 102, 103, 104, 105, 106, 115, 116, 117, 118, 119, 120, 121,
+        122, 131, 132, 133, 134, 135, 136, 137, 138, 146, 147, 148, 149, 150, 151, 152, 153, 154,
+        162, 163, 164, 165, 166, 167, 168, 169, 170, 178, 179, 180, 181, 182, 183, 184, 185, 186,
+        194, 195, 196, 197, 198, 199, 200, 201, 202, 210, 211, 212, 213, 214, 215, 216, 217, 218,
+        225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 241, 242, 243, 244, 245, 246, 247, 248,
+        249, 250, 255, 196, 0, 31, 1, 0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 2, 3,
+        4, 5, 6, 7, 8, 9, 10, 11, 255, 196, 0, 181, 17, 0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1,
+        2, 119, 0, 1, 2, 3, 17, 4, 5, 33, 49, 6, 18, 65, 81, 7, 97, 113, 19, 34, 50, 129, 8, 20,
+        66, 145, 161, 177, 193, 9, 35, 51, 82, 240, 21, 98, 114, 209, 10, 22, 36, 52, 225, 37, 241,
+        23, 24, 25, 26, 38, 39, 40, 41, 42, 53, 54, 55, 56, 57, 58, 67, 68, 69, 70, 71, 72, 73, 74,
+        83, 84, 85, 86, 87, 88, 89, 90, 99, 100, 101, 102, 103, 104, 105, 106, 115, 116, 117, 118,
+        119, 120, 121, 122, 130, 131, 132, 133, 134, 135, 136, 137, 138, 146, 147, 148, 149, 150,
+        151, 152, 153, 154, 162, 163, 164, 165, 166, 167, 168, 169, 170, 178, 179, 180, 181, 182,
+        183, 184, 185, 186, 194, 195, 196, 197, 198, 199, 200, 201, 202, 210, 211, 212, 213, 214,
+        215, 216, 217, 218, 226, 227, 228, 229, 230, 231, 232, 233, 234, 242, 243, 244, 245, 246,
+        247, 248, 249, 250, 255, 219, 0, 67, 0, 2, 2, 2, 2, 2, 2, 3, 2, 2, 3, 5, 3, 3, 3, 5, 6, 5,
+        5, 5, 5, 6, 8, 6, 6, 6, 6, 6, 8, 10, 8, 8, 8, 8, 8, 8, 10, 10, 10, 10, 10, 10, 10, 10, 12,
+        12, 12, 12, 12, 12, 14, 14, 14, 14, 14, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 255, 219,
+        0, 67, 1, 2, 2, 2, 4, 4, 4, 7, 4, 4, 7, 16, 11, 9, 11, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+        16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+        16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 255, 221, 0, 4, 0,
+        1, 255, 218, 0, 12, 3, 1, 0, 2, 17, 3, 17, 0, 63, 0, 248, 190, 138, 40, 175, 229, 51, 253,
+        252, 63, 255, 217,
+    ];
+
+    #[test]
+    fn image_upload_and_append_blocks_end_to_end_on_document_and_record_pages() {
+        let root = PathBuf::from("/tmp").join(format!("mcp-img-{}", uuid::Uuid::new_v4().simple()));
+        let media = root.join("incoming");
+        fs::create_dir_all(&media).unwrap();
+        let png_path = media.join("meal.png");
+        let jpg_path = media.join("snack.jpg");
+        let webp_path = media.join("dessert.webp");
+        fs::write(&png_path, TEST_PNG).unwrap();
+        fs::write(&jpg_path, TEST_JPEG).unwrap();
+        fs::write(&webp_path, TEST_WEBP).unwrap();
+
+        let mut s = State::open(root.clone(), None).unwrap();
+        let presence = Arc::new(Mutex::new(HashMap::new()));
+        let ws = s.workspace.id.clone();
+        let call = |s: &mut State, method: &str, args: Value| {
+            let req = Request {
+                token: String::new(),
+                session_id: "health-coach".into(),
+                actor_name: "Health Coach".into(),
+                workspace_id: ws.clone(),
+                method: method.into(),
+                args,
+            };
+            let preloaded = preload_request_images(&req);
+            process_with_images(s, &req, &presence, &preloaded)
+        };
+
+        // 1. Create a document page and upload PNG + insert JPEG after first block.
+        let doc_resp = call(
+            &mut s,
+            "create_page",
+            json!({"parent_id": null, "title": "Meal Log"}),
+        );
+        assert!(doc_resp.ok, "{:?}", doc_resp.result);
+        let doc_id = doc_resp.result["page"]["id"].as_str().unwrap().to_owned();
+
+        let first = call(
+            &mut s,
+            "append_blocks",
+            json!({
+                "page_id": doc_id,
+                "blocks": [
+                    {"kind": "heading2", "text": "Lunch"},
+                    {"kind": "paragraph", "text": "Notes below"}
+                ]
+            }),
+        );
+        assert!(first.ok, "{:?}", first.result);
+        let heading_id = first.result["created_blocks"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let expected_after_first = first.result["blocks"].clone();
+
+        let uploaded = call(
+            &mut s,
+            "upload_image",
+            json!({
+                "page_id": doc_id,
+                "file_path": png_path.to_str().unwrap(),
+                "caption": "Grilled salmon bowl",
+                "after_block_id": heading_id,
+                "expected_blocks": expected_after_first,
+            }),
+        );
+        assert!(uploaded.ok, "{:?}", uploaded.result);
+        let png_asset = uploaded.result["asset"].as_str().unwrap().to_owned();
+        assert_eq!(uploaded.result["block"]["kind"], "image");
+        assert_eq!(uploaded.result["block"]["text"], "Grilled salmon bowl");
+        assert_eq!(uploaded.result["block"]["config"]["asset"], png_asset);
+        assert_eq!(uploaded.result["block"]["sort_order"], 1);
+        assert_eq!(uploaded.result["blocks"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            s.store.read_cover_image(&png_asset).unwrap(),
+            TEST_PNG.to_vec()
+        );
+        assert!(root.join("cover-assets").join(&png_asset).is_file());
+
+        // 2. Append mixed blocks including JPEG and WebP image blocks (and verify dedup on repeated PNG).
+        let mixed = call(
+            &mut s,
+            "append_blocks",
+            json!({
+                "page_id": doc_id,
+                "blocks": [
+                    {"kind": "image", "file_path": jpg_path.to_str().unwrap(), "caption": "Afternoon snack"},
+                    {"kind": "image", "file_path": webp_path.to_str().unwrap(), "text": "Evening treat"},
+                    {"kind": "image", "file_path": png_path.to_str().unwrap()}
+                ]
+            }),
+        );
+        assert!(mixed.ok, "{:?}", mixed.result);
+        let created_mixed = mixed.result["created_blocks"].as_array().unwrap();
+        assert_eq!(created_mixed.len(), 3);
+        let jpg_asset = created_mixed[0]["config"]["asset"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let webp_asset = created_mixed[1]["config"]["asset"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let dup_png_asset = created_mixed[2]["config"]["asset"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(created_mixed[0]["text"], "Afternoon snack");
+        assert_eq!(created_mixed[1]["text"], "Evening treat");
+        assert_eq!(created_mixed[2]["text"], "");
+        assert_eq!(dup_png_asset, png_asset);
+        assert_eq!(
+            s.store.read_cover_image(&jpg_asset).unwrap(),
+            TEST_JPEG.to_vec()
+        );
+        assert_eq!(
+            s.store.read_cover_image(&webp_asset).unwrap(),
+            TEST_WEBP.to_vec()
+        );
+
+        // 3. Create a database and record, open the database tab, and upload an image onto the record page.
+        let db_resp = call(
+            &mut s,
+            "create_database",
+            json!({"parent_id": null, "title": "Food Diary"}),
+        );
+        assert!(db_resp.ok, "{:?}", db_resp.result);
+        let db_page_id = db_resp.result["page"]["id"].as_str().unwrap().to_owned();
+        s.open_page(&db_page_id, true);
+
+        let rec_resp = call(
+            &mut s,
+            "create_record",
+            json!({"page_id": db_page_id, "title": "Sunday"}),
+        );
+        assert!(rec_resp.ok, "{:?}", rec_resp.result);
+        let rec_id = rec_resp.result["record"]["id"].as_str().unwrap().to_owned();
+        let rec_page_id = rec_resp.result["record"]["page_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            s.tab().unwrap().record_has_content.get(&rec_id),
+            Some(&false)
+        );
+
+        let rec_img = call(
+            &mut s,
+            "upload_image",
+            json!({
+                "page_id": rec_page_id,
+                "file_path": jpg_path.to_str().unwrap(),
+                "caption": "Sunday breakfast"
+            }),
+        );
+        assert!(rec_img.ok, "{:?}", rec_img.result);
+        assert_eq!(rec_img.result["asset"], jpg_asset);
+        assert_eq!(
+            s.tab().unwrap().record_has_content.get(&rec_id),
+            Some(&true)
+        );
+
+        // 4. Verify history records the MCP agent actor and archive export/import preserves assets.
+        let history = call(&mut s, "page_history", json!({"page_id": rec_page_id}));
+        assert!(history.ok, "{:?}", history.result);
+        assert!(
+            history
+                .result
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["actor"]["name"] == "Health Coach")
+        );
+        let archive = s.store.export_workspace(&ws).unwrap();
+        let restored_dir = root.join("restored");
+        fs::create_dir_all(&restored_dir).unwrap();
+        let mut restored = moss_core::Store::open(restored_dir.join("workspace.sqlite3")).unwrap();
+        let imported_ws = restored.import_workspace(&archive).unwrap();
+        assert_eq!(
+            restored.read_cover_image(&png_asset).unwrap(),
+            TEST_PNG.to_vec()
+        );
+        assert_eq!(
+            restored.read_cover_image(&jpg_asset).unwrap(),
+            TEST_JPEG.to_vec()
+        );
+        assert_eq!(
+            restored.read_cover_image(&webp_asset).unwrap(),
+            TEST_WEBP.to_vec()
+        );
+        assert!(!restored.list_pages(&imported_ws.id).unwrap().is_empty());
+        drop(restored);
+
+        // 5. Verify live UI rendering parity via Rune runtime (identical to drag-and-drop).
+        let render_doc = call(
+            &mut s,
+            "create_page",
+            json!({"parent_id": null, "title": "Live Render"}),
+        )
+        .result["page"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        s.open_page(&render_doc, true);
+        s.page_cover.set_waker(Arc::new(|| {}));
+        let mut rt = rune::Runtime::new(s, crate::ui::view, (1000., 800.), rune::Env::default());
+        rt.poll = Some(crate::poll);
+        rt.frame(0.);
+
+        let live_upload = call(
+            &mut rt.state,
+            "upload_image",
+            json!({
+                "page_id": render_doc,
+                "file_path": png_path.to_str().unwrap(),
+                "caption": "Live photo"
+            }),
+        );
+        assert!(live_upload.ok, "{:?}", live_upload.result);
+        let live_block_id = live_upload.result["block"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(rt.state.tab().unwrap().blocks.len(), 1);
+        assert_eq!(
+            rt.state.tab().unwrap().blocks[0].block.config["asset"],
+            png_asset
+        );
+
+        let frame_key = format!("image-frame-{live_block_id}");
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while rt.presented(&frame_key).is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "uploaded image block did not render in Rune UI"
+            );
+            rt.frame(1. / 60.);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(rt.state.page_cover.images.contains_key(&png_asset));
+
+        drop(rt);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn image_upload_validation_guards_and_atomicity() {
+        let root =
+            PathBuf::from("/tmp").join(format!("mcp-img-guard-{}", uuid::Uuid::new_v4().simple()));
+        let media = root.join("incoming");
+        fs::create_dir_all(&media).unwrap();
+        let valid_png = media.join("valid.png");
+        let empty_file = media.join("empty.png");
+        let spoofed_png = media.join("spoofed.png");
+        let corrupt_jpg = media.join("corrupt.jpg");
+        let oversized_png = media.join("oversized.png");
+        fs::write(&valid_png, TEST_PNG).unwrap();
+        fs::write(&empty_file, []).unwrap();
+        fs::write(&spoofed_png, b"definitely not a png").unwrap();
+        fs::write(&corrupt_jpg, [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]).unwrap();
+        fs::write(&oversized_png, vec![0u8; moss_core::MAX_IMAGE_BYTES + 1]).unwrap();
+
+        let mut s = State::open(root.clone(), None).unwrap();
+        let presence = Arc::new(Mutex::new(HashMap::new()));
+        let ws = s.workspace.id.clone();
+        let call = |s: &mut State, method: &str, args: Value| {
+            let req = Request {
+                token: String::new(),
+                session_id: "guard-session".into(),
+                actor_name: "Agent".into(),
+                workspace_id: ws.clone(),
+                method: method.into(),
+                args,
+            };
+            let preloaded = preload_request_images(&req);
+            process_with_images(s, &req, &presence, &preloaded)
+        };
+
+        let doc_id = call(
+            &mut s,
+            "create_page",
+            json!({"parent_id": null, "title": "Guarded"}),
+        )
+        .result["page"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let db_id = call(
+            &mut s,
+            "create_database",
+            json!({"parent_id": null, "title": "DB"}),
+        )
+        .result["page"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // Reject bad files and invalid parameters.
+        for bad_args in [
+            json!({"page_id": doc_id}),
+            json!({"page_id": doc_id, "file_path": ""}),
+            json!({"page_id": doc_id, "file_path": "relative/photo.png"}),
+            json!({"page_id": doc_id, "file_path": media.join("missing.png").to_str().unwrap()}),
+            json!({"page_id": doc_id, "file_path": media.to_str().unwrap()}),
+            json!({"page_id": doc_id, "file_path": empty_file.to_str().unwrap()}),
+            json!({"page_id": doc_id, "file_path": spoofed_png.to_str().unwrap()}),
+            json!({"page_id": doc_id, "file_path": corrupt_jpg.to_str().unwrap()}),
+            json!({"page_id": doc_id, "file_path": oversized_png.to_str().unwrap()}),
+            json!({"page_id": doc_id, "file_path": valid_png.to_str().unwrap(), "caption": 123}),
+            json!({"page_id": doc_id, "file_path": valid_png.to_str().unwrap(), "after_block_id": "missing"}),
+            json!({"page_id": db_id, "file_path": valid_png.to_str().unwrap()}),
+        ] {
+            assert!(
+                !call(&mut s, "upload_image", bad_args.clone()).ok,
+                "expected failure for {bad_args}"
+            );
+        }
+
+        // Reject invalid append_blocks schemas and ensure atomicity (valid image + invalid sibling writes nothing).
+        for bad_blocks in [
+            json!([{"kind": "paragraph", "text": "x", "file_path": valid_png.to_str().unwrap()}]),
+            json!([{"kind": "paragraph", "text": "x", "caption": "cap"}]),
+            json!([{"kind": "image", "file_path": valid_png.to_str().unwrap(), "depth": 1}]),
+            json!([{"kind": "image", "file_path": valid_png.to_str().unwrap(), "checked": true}]),
+            json!([{"kind": "image", "file_path": valid_png.to_str().unwrap(), "caption": "a", "text": "b"}]),
+            json!([
+                {"kind": "image", "file_path": valid_png.to_str().unwrap()},
+                {"kind": "unsupported_kind"}
+            ]),
+        ] {
+            assert!(
+                !call(
+                    &mut s,
+                    "append_blocks",
+                    json!({"page_id": doc_id, "blocks": bad_blocks.clone()})
+                )
+                .ok,
+                "expected failure for {bad_blocks}"
+            );
+        }
+
+        // Reject exceeding MAX_APPEND_IMAGES in one call.
+        let too_many: Vec<Value> = (0..=MAX_APPEND_IMAGES)
+            .map(|_| json!({"kind": "image", "file_path": valid_png.to_str().unwrap()}))
+            .collect();
+        assert!(
+            !call(
+                &mut s,
+                "append_blocks",
+                json!({"page_id": doc_id, "blocks": too_many})
+            )
+            .ok
+        );
+
+        // Live-edit guard: focused block or dirty tab rejects upload_image.
+        s.open_page(&doc_id, true);
+        s.tabs[s.active].blocks[0].edit.focused = true;
+        assert!(
+            !call(
+                &mut s,
+                "upload_image",
+                json!({"page_id": doc_id, "file_path": valid_png.to_str().unwrap()})
+            )
+            .ok
+        );
+        s.tabs[s.active].blocks[0].edit.focused = false;
+        s.tabs[s.active].dirty_blocks = true;
+        assert!(
+            !call(
+                &mut s,
+                "upload_image",
+                json!({"page_id": doc_id, "file_path": valid_png.to_str().unwrap()})
+            )
+            .ok
+        );
+        s.tabs[s.active].dirty_blocks = false;
+
+        // No orphan assets should have been written by any of the rejected operations above.
+        assert!(!root.join("cover-assets").exists());
+        assert!(s.store.get_blocks(&doc_id).unwrap().is_empty());
+
+        // Succeeds once unguarded, and then rejects stale expected_blocks without writing again.
+        let ok = call(
+            &mut s,
+            "upload_image",
+            json!({
+                "page_id": doc_id,
+                "file_path": valid_png.to_str().unwrap(),
+                "expected_blocks": []
+            }),
+        );
+        assert!(ok.ok, "{:?}", ok.result);
+        let stale = call(
+            &mut s,
+            "upload_image",
+            json!({
+                "page_id": doc_id,
+                "file_path": valid_png.to_str().unwrap(),
+                "expected_blocks": []
+            }),
+        );
+        assert!(!stale.ok);
+        assert_eq!(s.store.get_blocks(&doc_id).unwrap().len(), 1);
 
         drop(s);
         fs::remove_dir_all(root).unwrap();
