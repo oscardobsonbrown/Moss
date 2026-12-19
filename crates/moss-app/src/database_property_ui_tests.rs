@@ -472,7 +472,9 @@ fn table_header_changes_text_property_to_date_and_select_with_confirmation_rules
         .into_iter()
         .find(|p| p.id == stage_prop.id)
         .unwrap();
-    assert!(moss_core::AUTO_OPTION_COLORS.contains(&moss_core::resolved_option_color(&stage, "Winter")));
+    assert!(
+        moss_core::AUTO_OPTION_COLORS.contains(&moss_core::resolved_option_color(&stage, "Winter"))
+    );
 
     drop(rt);
     std::fs::remove_dir_all(path).unwrap();
@@ -524,7 +526,11 @@ fn status_pencil_edits_name_and_color_create_new_and_date_format_and_relation_li
     values.insert(status_id.clone(), json!("In progress"));
     values.insert(date_id.clone(), json!("2026-11-12"));
     values.insert(relation_id.clone(), json!([target_record.id.clone()]));
-    let record = rt.state.store.create_record(&db_id, "Task A", &values).unwrap();
+    let record = rt
+        .state
+        .store
+        .create_record(&db_id, "Task A", &values)
+        .unwrap();
     rt.state.query_records();
     rt.invalidate();
     settle(&mut rt);
@@ -560,8 +566,14 @@ fn status_pencil_edits_name_and_color_create_new_and_date_format_and_relation_li
         .into_iter()
         .find(|p| p.id == status_id)
         .unwrap();
-    assert_eq!(moss_core::resolved_option_color(&status_prop, "Active"), "purple");
-    assert_eq!(moss_core::resolved_option_color(&status_prop, "Done"), "green");
+    assert_eq!(
+        moss_core::resolved_option_color(&status_prop, "Active"),
+        "purple"
+    );
+    assert_eq!(
+        moss_core::resolved_option_color(&status_prop, "Done"),
+        "green"
+    );
 
     // 2. Type a new Status option name in the search input and create it inline.
     rt.state
@@ -587,7 +599,11 @@ fn status_pencil_edits_name_and_color_create_new_and_date_format_and_relation_li
         .into_iter()
         .find(|p| p.id == status_id)
         .unwrap();
-    assert!(moss_core::property_options(&status_prop).iter().any(|o| o.name == "Blocked"));
+    assert!(
+        moss_core::property_options(&status_prop)
+            .iter()
+            .any(|o| o.name == "Blocked")
+    );
 
     // 3. Edit Date display format from the Date column header and from the Date picker.
     click(&mut rt, &format!("table-header-{date_id}"));
@@ -639,7 +655,10 @@ fn status_pencil_edits_name_and_color_create_new_and_date_format_and_relation_li
     rt.state.open_relation_picker(&record.id, &relation_id);
     rt.invalidate();
     settle(&mut rt);
-    click(&mut rt, &format!("relation-open-selected-{}", target_record.id));
+    click(
+        &mut rt,
+        &format!("relation-open-selected-{}", target_record.id),
+    );
     settle(&mut rt);
     assert_eq!(rt.state.tabs.len(), tabs_before + 1);
     assert_eq!(rt.state.tab().unwrap().page.title, "Linked Item");
@@ -724,12 +743,7 @@ fn property_editor_creates_incoming_rollup_from_transactions_relation() {
     settle(&mut rt);
     assert!(rt.state.save_database_property());
 
-    let updated = rt
-        .state
-        .store
-        .get_record(&checking.id)
-        .unwrap()
-        .unwrap();
+    let updated = rt.state.store.get_record(&checking.id).unwrap().unwrap();
     let rollup_prop = database(&rt)
         .properties
         .into_iter()
