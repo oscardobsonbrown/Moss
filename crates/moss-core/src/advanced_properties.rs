@@ -61,23 +61,50 @@ pub(crate) fn graph(
                         .get("target_property_id")
                         .and_then(Value::as_str)
                         .ok_or_else(|| invalid("rollup target property missing"))?;
-                    let relation = db
-                        .properties
-                        .iter()
-                        .find(|p| p.id == relation_id && p.kind == PropertyKind::Relation)
-                        .ok_or_else(|| invalid("rollup relation missing"))?;
-                    let target_db_id = relation
+                    if let Some(source_db_id) = property
                         .config
-                        .get("target_database_id")
+                        .get("source_database_id")
                         .and_then(Value::as_str)
-                        .ok_or_else(|| invalid("relation target missing"))?;
-                    let target = all
-                        .get(target_db_id)
-                        .ok_or_else(|| invalid("relation target missing"))?;
-                    if !target.properties.iter().any(|p| p.id == target_id) {
-                        return Err(invalid("rollup target property missing"));
+                    {
+                        let source = all
+                            .get(source_db_id)
+                            .ok_or_else(|| invalid("rollup source database missing"))?;
+                        let relation = source
+                            .properties
+                            .iter()
+                            .find(|p| p.id == relation_id && p.kind == PropertyKind::Relation)
+                            .ok_or_else(|| invalid("rollup relation missing"))?;
+                        if relation
+                            .config
+                            .get("target_database_id")
+                            .and_then(Value::as_str)
+                            != Some(db.id.as_str())
+                        {
+                            return Err(invalid("rollup relation does not target this database"));
+                        }
+                        if !source.properties.iter().any(|p| p.id == target_id) {
+                            return Err(invalid("rollup target property missing"));
+                        }
+                        deps.push((source.id.clone(), target_id.into()));
+                    } else {
+                        let relation = db
+                            .properties
+                            .iter()
+                            .find(|p| p.id == relation_id && p.kind == PropertyKind::Relation)
+                            .ok_or_else(|| invalid("rollup relation missing"))?;
+                        let target_db_id = relation
+                            .config
+                            .get("target_database_id")
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| invalid("relation target missing"))?;
+                        let target = all
+                            .get(target_db_id)
+                            .ok_or_else(|| invalid("relation target missing"))?;
+                        if !target.properties.iter().any(|p| p.id == target_id) {
+                            return Err(invalid("rollup target property missing"));
+                        }
+                        deps.push((target.id.clone(), target_id.into()));
                     }
-                    deps.push((target.id.clone(), target_id.into()));
                 }
                 Ok(deps)
             })();

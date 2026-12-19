@@ -906,6 +906,13 @@ impl State {
         }
     }
 
+    pub fn graph_toggle_cumulative(&mut self, target: GraphBlockTarget) {
+        self.edit_graph(&target, |graph| {
+            graph.chart.cumulative = !graph.chart.cumulative;
+            Ok(())
+        });
+    }
+
     pub fn graph_set_calculation(&mut self, target: GraphBlockTarget, aggregation: Aggregate) {
         let fallback_num = (aggregation != Aggregate::Count)
             .then(|| self.graph_default_numeric(&target))

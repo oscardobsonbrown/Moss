@@ -116,6 +116,17 @@ fn chart_settings_change_a_dashboard_figure() {
     .unwrap();
     assert_eq!(changed.widgets[0].layout["chart"]["kind"], "vertical_bar");
     assert!(changed.widgets[0].layout["chart"]["category_property_id"].is_string());
+    assert!(
+        changed.widgets[0].layout["chart"]
+            .get("cumulative")
+            .is_none()
+    );
+    click(&mut rt, &format!("dashboard-chart-cumulative-{id}"));
+    let cumulative = DashboardConfig::read(
+        &rt.state.tab().unwrap().database.as_ref().unwrap().views[index].config,
+    )
+    .unwrap();
+    assert_eq!(cumulative.widgets[0].layout["chart"]["cumulative"], true);
     drop(rt);
     std::fs::remove_dir_all(path).unwrap();
 }
