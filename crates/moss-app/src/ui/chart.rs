@@ -243,6 +243,25 @@ fn setup(db: &Database, config: &ChartConfig, t: Theme) -> El {
         }
         panel = panel.child(values);
     }
+    if config.supports_cumulative() {
+        let next = !config.cumulative;
+        panel = panel.child(
+            row().w_full().center_y().gap(6.).child(
+                button("chart-cumulative", "Cumulative (running total)", t)
+                    .role("switch")
+                    .checked(config.cumulative)
+                    .fill(if config.cumulative {
+                        t.selected
+                    } else {
+                        Color::TRANSPARENT
+                    })
+                    .on_press_tx(move |s: &mut State, tx| {
+                        s.chart_cumulative(next);
+                        tx.instant();
+                    }),
+            ),
+        );
+    }
     panel
 }
 pub fn view_with_width(s: &State, tab: &Tab, db: &Database, t: Theme, width: f32) -> El {

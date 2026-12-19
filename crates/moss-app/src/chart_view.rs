@@ -440,6 +440,9 @@ impl State {
     pub fn chart_bucket(&mut self, bucket: DateBucket) {
         self.update_chart_config(|c| c.date_bucket = bucket);
     }
+    pub fn chart_cumulative(&mut self, cumulative: bool) {
+        self.update_chart_config(|c| c.cumulative = cumulative);
+    }
     pub fn reset_chart_config(&mut self) {
         let Some((id, view)) = self.tab().and_then(|t| {
             Some((

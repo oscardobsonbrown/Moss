@@ -115,6 +115,10 @@ fn recompute_property(
             }
         }
         PropertyKind::Rollup => {
+            let source_db_id = property
+                .config
+                .get("source_database_id")
+                .and_then(Value::as_str);
             let relation_id = property
                 .config
                 .get("relation_property_id")
@@ -130,73 +134,125 @@ fn recompute_property(
                 .get("operation")
                 .and_then(Value::as_str)
                 .and_then(rollup_op);
-            let relation = db
-                .properties
-                .iter()
-                .find(|p| p.id == relation_id && p.kind == PropertyKind::Relation);
-            match (relation, op) {
-                (Some(relation), Some(op)) => {
-                    let target_db_id = relation
-                        .config
-                        .get("target_database_id")
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
-                    let target_db = db_optional(tx, target_db_id)?;
-                    let target_prop = target_db
-                        .as_ref()
-                        .and_then(|db| db.properties.iter().find(|p| p.id == target_id));
-                    if let Some(target_prop) = target_prop {
-                        let mut values = Vec::new();
-                        let mut invalid_relation = false;
-                        match record.values.get(relation_id) {
-                            None | Some(Value::Null) => {}
-                            Some(Value::Array(ids)) => {
-                                if ids.iter().any(|id| !id.is_string()) {
-                                    invalid_relation = true;
+            if let Some(source_db_id) = source_db_id {
+                let source_db = db_optional(tx, source_db_id)?;
+                let source_active = match &source_db {
+                    Some(sdb) => {
+                        search::page(tx, &sdb.page_id)?.is_some_and(|p| p.deleted_at.is_none())
+                    }
+                    None => false,
+                };
+                let relation = source_db.as_ref().and_then(|sdb| {
+                    sdb.properties.iter().find(|p| {
+                        p.id == relation_id
+                            && p.kind == PropertyKind::Relation
+                            && p.config.get("target_database_id").and_then(Value::as_str)
+                                == Some(db.id.as_str())
+                    })
+                });
+                match (source_db.as_ref().filter(|_| source_active), relation, op) {
+                    (Some(source_db), Some(_), Some(op)) => {
+                        let target_prop = source_db.properties.iter().find(|p| p.id == target_id);
+                        if let Some(target_prop) = target_prop {
+                            let mut values = Vec::new();
+                            let mut query = tx.prepare(
+                                "SELECT r.data \
+                                 FROM calculation_edges e \
+                                 JOIN records r ON r.id=e.source_id \
+                                 WHERE e.target_id=?1 AND e.property_id=?2 AND r.database_id=?3 AND r.deleted_at IS NULL \
+                                 ORDER BY r.rowid",
+                            )?;
+                            let mut rows =
+                                query.query(params![record.id, relation_id, source_db_id])?;
+                            while let Some(row) = rows.next()? {
+                                let raw: String = row.get(0)?;
+                                let src: Record = decode(raw)?;
+                                values.push(if target_prop.kind == PropertyKind::Title {
+                                    json!(src.title)
                                 } else {
-                                    let mut query = tx.prepare("SELECT r.data FROM json_each(?1) requested LEFT JOIN records r ON r.id=requested.value ORDER BY CAST(requested.key AS INTEGER)")?;
-                                    let mut rows = query.query([encode(ids)?])?;
-                                    while let Some(row) = rows.next()? {
-                                        let raw: Option<String> = row.get(0)?;
-                                        let Some(raw) = raw else {
-                                            invalid_relation = true;
-                                            break;
-                                        };
-                                        let target: Record = decode(raw)?;
-                                        if target.database_id != target_db_id {
-                                            invalid_relation = true;
-                                            break;
-                                        }
-                                        if target.deleted_at.is_none() {
-                                            values.push(
-                                                if target_prop.kind == PropertyKind::Title {
-                                                    json!(target.title)
-                                                } else {
-                                                    target
-                                                        .values
-                                                        .get(target_id)
-                                                        .cloned()
-                                                        .unwrap_or(Value::Null)
-                                                },
-                                            );
+                                    src.values.get(target_id).cloned().unwrap_or(Value::Null)
+                                });
+                            }
+                            if values.iter().any(|v| calculation_error(v).is_some()) {
+                                fail("A related calculation has an error")
+                            } else {
+                                aggregate(op, &values).unwrap_or_else(fail)
+                            }
+                        } else {
+                            fail("Rollup target property is missing")
+                        }
+                    }
+                    _ => fail("Invalid rollup configuration"),
+                }
+            } else {
+                let relation = db
+                    .properties
+                    .iter()
+                    .find(|p| p.id == relation_id && p.kind == PropertyKind::Relation);
+                match (relation, op) {
+                    (Some(relation), Some(op)) => {
+                        let target_db_id = relation
+                            .config
+                            .get("target_database_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        let target_db = db_optional(tx, target_db_id)?;
+                        let target_prop = target_db
+                            .as_ref()
+                            .and_then(|db| db.properties.iter().find(|p| p.id == target_id));
+                        if let Some(target_prop) = target_prop {
+                            let mut values = Vec::new();
+                            let mut invalid_relation = false;
+                            match record.values.get(relation_id) {
+                                None | Some(Value::Null) => {}
+                                Some(Value::Array(ids)) => {
+                                    if ids.iter().any(|id| !id.is_string()) {
+                                        invalid_relation = true;
+                                    } else {
+                                        let mut query = tx.prepare("SELECT r.data FROM json_each(?1) requested LEFT JOIN records r ON r.id=requested.value ORDER BY CAST(requested.key AS INTEGER)")?;
+                                        let mut rows = query.query([encode(ids)?])?;
+                                        while let Some(row) = rows.next()? {
+                                            let raw: Option<String> = row.get(0)?;
+                                            let Some(raw) = raw else {
+                                                invalid_relation = true;
+                                                break;
+                                            };
+                                            let target: Record = decode(raw)?;
+                                            if target.database_id != target_db_id {
+                                                invalid_relation = true;
+                                                break;
+                                            }
+                                            if target.deleted_at.is_none() {
+                                                values.push(
+                                                    if target_prop.kind == PropertyKind::Title {
+                                                        json!(target.title)
+                                                    } else {
+                                                        target
+                                                            .values
+                                                            .get(target_id)
+                                                            .cloned()
+                                                            .unwrap_or(Value::Null)
+                                                    },
+                                                );
+                                            }
                                         }
                                     }
                                 }
+                                _ => invalid_relation = true,
                             }
-                            _ => invalid_relation = true,
-                        }
-                        if invalid_relation {
-                            fail("Relation contains an invalid or missing target")
-                        } else if values.iter().any(|v| calculation_error(v).is_some()) {
-                            fail("A related calculation has an error")
+                            if invalid_relation {
+                                fail("Relation contains an invalid or missing target")
+                            } else if values.iter().any(|v| calculation_error(v).is_some()) {
+                                fail("A related calculation has an error")
+                            } else {
+                                aggregate(op, &values).unwrap_or_else(fail)
+                            }
                         } else {
-                            aggregate(op, &values).unwrap_or_else(fail)
+                            fail("Rollup target property is missing")
                         }
-                    } else {
-                        fail("Rollup target property is missing")
                     }
+                    _ => fail("Invalid rollup configuration"),
                 }
-                _ => fail("Invalid rollup configuration"),
             }
         }
         _ => unreachable!(),
@@ -228,17 +284,63 @@ fn reindex_edges(tx: &Transaction<'_>, db: &Database, record: &Record) -> Result
     Ok(())
 }
 
-/// Update changed records and only rows that point to them through indexed relations.
+fn outgoing_edges(tx: &Transaction<'_>, source_id: &str) -> Result<Vec<(String, String)>> {
+    let mut query =
+        tx.prepare("SELECT property_id, target_id FROM calculation_edges WHERE source_id=?1")?;
+    let rows = query.query_map([source_id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })?;
+    rows.collect()
+}
+
+fn target_has_incoming_rollup(
+    tx: &Transaction<'_>,
+    cache: &mut BTreeMap<(String, String, String), bool>,
+    target_db_id: &str,
+    source_db_id: &str,
+    relation_prop_id: &str,
+) -> Result<bool> {
+    let key = (
+        target_db_id.to_owned(),
+        source_db_id.to_owned(),
+        relation_prop_id.to_owned(),
+    );
+    if let Some(&cached) = cache.get(&key) {
+        return Ok(cached);
+    }
+    let has = db_optional(tx, target_db_id)?.is_some_and(|tdb| {
+        tdb.properties.iter().any(|p| {
+            p.kind == PropertyKind::Rollup
+                && p.config.get("source_database_id").and_then(Value::as_str) == Some(source_db_id)
+                && p.config.get("relation_property_id").and_then(Value::as_str)
+                    == Some(relation_prop_id)
+        })
+    });
+    cache.insert(key, has);
+    Ok(has)
+}
+
+/// Update changed records and rows linked through outgoing or incoming-rollup relations.
 pub(crate) fn refresh(tx: &Transaction<'_>, initial: &[String]) -> Result<()> {
     let mut queue: BTreeSet<String> = initial.iter().cloned().collect();
     let mut forced: BTreeSet<String> = queue.clone();
+    let mut incoming_rollup_cache: BTreeMap<(String, String, String), bool> = BTreeMap::new();
     while let Some(id) = queue.pop_first() {
         let Some(mut record) = row_for(tx, &id)? else {
             continue;
         };
         let db = db_for(tx, &record.database_id)?;
+        let has_relations = db
+            .properties
+            .iter()
+            .any(|p| p.kind == PropertyKind::Relation);
         let before = record.values.clone();
         let was_forced = forced.remove(&id);
+        let old_edges = if was_forced && has_relations {
+            outgoing_edges(tx, &id)?
+        } else {
+            Vec::new()
+        };
         if was_forced {
             reindex_edges(tx, &db, &record)?;
         }
@@ -275,6 +377,35 @@ pub(crate) fn refresh(tx: &Transaction<'_>, initial: &[String]) -> Result<()> {
                 .query_map([&id], |r| r.get::<_, String>(0))?
                 .collect::<Result<Vec<_>>>()?;
             queue.extend(sources);
+
+            if has_relations {
+                let mut touched_edges = old_edges;
+                if record.deleted_at.is_none() {
+                    touched_edges.extend(outgoing_edges(tx, &id)?);
+                }
+                touched_edges.sort();
+                touched_edges.dedup();
+                for (prop_id, target_id) in touched_edges {
+                    let Some(target_db_id) = db
+                        .properties
+                        .iter()
+                        .find(|p| p.id == prop_id && p.kind == PropertyKind::Relation)
+                        .and_then(|p| p.config.get("target_database_id"))
+                        .and_then(Value::as_str)
+                    else {
+                        continue;
+                    };
+                    if target_has_incoming_rollup(
+                        tx,
+                        &mut incoming_rollup_cache,
+                        target_db_id,
+                        &db.id,
+                        &prop_id,
+                    )? {
+                        queue.insert(target_id);
+                    }
+                }
+            }
         }
     }
     Ok(())

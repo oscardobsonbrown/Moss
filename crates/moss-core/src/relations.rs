@@ -56,7 +56,51 @@ pub(crate) fn validate_relation_value(
     Ok(())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IncomingRelation {
+    pub source_database_id: String,
+    pub source_database_name: String,
+    pub relation_property_id: String,
+    pub relation_property_name: String,
+}
+
 impl Store {
+    pub fn incoming_relations_for(
+        &self,
+        workspace_id: &str,
+        target_database_id: &str,
+    ) -> Result<Vec<IncomingRelation>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT d.data FROM databases d \
+             JOIN pages p ON p.id=d.page_id \
+             WHERE p.workspace_id=?1 AND p.deleted_at IS NULL \
+             ORDER BY json_extract(p.data,'$.title'), d.id",
+        )?;
+        let dbs = stmt
+            .query_map([workspace_id], |row| decode::<Database>(row.get(0)?))?
+            .collect::<Result<Vec<_>>>()?;
+        let mut result = Vec::new();
+        for db in dbs {
+            for prop in db.properties {
+                if prop.kind == PropertyKind::Relation
+                    && prop
+                        .config
+                        .get("target_database_id")
+                        .and_then(Value::as_str)
+                        == Some(target_database_id)
+                {
+                    result.push(IncomingRelation {
+                        source_database_id: db.id.clone(),
+                        source_database_name: db.name.clone(),
+                        relation_property_id: prop.id,
+                        relation_property_name: prop.name,
+                    });
+                }
+            }
+        }
+        Ok(result)
+    }
+
     pub fn search_relation_databases(
         &self,
         workspace_id: &str,

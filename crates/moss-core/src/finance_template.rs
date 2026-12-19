@@ -331,6 +331,7 @@ fn populate_finance_suite_tx(
     let acct_manual_bal_id = new_id();
     let acct_holdings_rel_id = new_id();
     let acct_holdings_val_id = new_id();
+    let acct_tx_total_id = new_id();
     let acct_bal_id = new_id();
     let acct_net_id = new_id();
     let acct_snap_btn_id = new_id();
@@ -381,6 +382,7 @@ fn populate_finance_suite_tx(
     let tx_income_view_id = new_id();
     let tx_cat_chart_id = new_id();
     let tx_flow_chart_id = new_id();
+    let tx_cum_chart_id = new_id();
 
     // ---- Budgets IDs ----
     let bud_title_id = new_id();
@@ -583,11 +585,25 @@ fn populate_finance_suite_tx(
                 }),
             },
             Property {
+                id: acct_tx_total_id.clone(),
+                name: "Transactions Total".into(),
+                kind: PropertyKind::Rollup,
+                config: json!({
+                    "source_database_id": tx_db_id,
+                    "relation_property_id": tx_acct_rel_id,
+                    "target_property_id": tx_amt_id,
+                    "operation": "sum",
+                    "number_format": "currency",
+                    "currency_symbol": "$",
+                    "decimals": 2
+                }),
+            },
+            Property {
                 id: acct_bal_id.clone(),
                 name: "Balance".into(),
                 kind: PropertyKind::Formula,
                 config: json!({
-                    "expression": "round(if(empty(prop(\"Holdings Value\")), prop(\"Manual Balance\"), prop(\"Holdings Value\")), 2)",
+                    "expression": "round(if(empty(prop(\"Holdings Value\")), if(empty(prop(\"Transactions Total\")), prop(\"Manual Balance\"), if(prop(\"Class\") == \"Liability\", prop(\"Manual Balance\") - prop(\"Transactions Total\"), prop(\"Manual Balance\") + prop(\"Transactions Total\"))), prop(\"Holdings Value\")), 2)",
                     "number_format": "currency",
                     "currency_symbol": "$",
                     "decimals": 2
@@ -699,6 +715,7 @@ fn populate_finance_suite_tx(
                     aggregation: Aggregate::Sum,
                     date_bucket: DateBucket::Month,
                     series_property_id: None,
+                    cumulative: false,
                 }}),
             },
             DatabaseView {
@@ -713,6 +730,7 @@ fn populate_finance_suite_tx(
                     aggregation: Aggregate::Sum,
                     date_bucket: DateBucket::Month,
                     series_property_id: None,
+                    cumulative: false,
                 }}),
             },
             DatabaseView {
@@ -727,6 +745,7 @@ fn populate_finance_suite_tx(
                     aggregation: Aggregate::Sum,
                     date_bucket: DateBucket::Month,
                     series_property_id: None,
+                    cumulative: false,
                 }}),
             },
             DatabaseView {
@@ -748,6 +767,7 @@ fn populate_finance_suite_tx(
                     aggregation: Aggregate::Sum,
                     date_bucket: DateBucket::Month,
                     series_property_id: None,
+                    cumulative: false,
                 }}),
             },
             DatabaseView {
@@ -769,6 +789,7 @@ fn populate_finance_suite_tx(
                     aggregation: Aggregate::Sum,
                     date_bucket: DateBucket::Month,
                     series_property_id: None,
+                    cumulative: false,
                 }}),
             },
         ],
@@ -904,6 +925,7 @@ fn populate_finance_suite_tx(
                     aggregation: Aggregate::Sum,
                     date_bucket: DateBucket::Month,
                     series_property_id: None,
+                    cumulative: false,
                 }}),
             },
             DatabaseView {
@@ -918,6 +940,7 @@ fn populate_finance_suite_tx(
                     aggregation: Aggregate::Average,
                     date_bucket: DateBucket::Month,
                     series_property_id: None,
+                    cumulative: false,
                 }}),
             },
             DatabaseView {
@@ -932,6 +955,7 @@ fn populate_finance_suite_tx(
                     aggregation: Aggregate::Sum,
                     date_bucket: DateBucket::Month,
                     series_property_id: None,
+                    cumulative: false,
                 }}),
             },
         ],
@@ -1121,6 +1145,7 @@ fn populate_finance_suite_tx(
                     aggregation: Aggregate::Sum,
                     date_bucket: DateBucket::Month,
                     series_property_id: None,
+                    cumulative: false,
                 }}),
             },
             DatabaseView {
@@ -1135,6 +1160,29 @@ fn populate_finance_suite_tx(
                     aggregation: Aggregate::Sum,
                     date_bucket: DateBucket::Month,
                     series_property_id: Some(tx_type_id.clone()),
+                    cumulative: false,
+                }}),
+            },
+            DatabaseView {
+                id: tx_cum_chart_id,
+                name: "Running Net Cash Flow".into(),
+                kind: ViewKind::Chart,
+                query: RecordQuery {
+                    filter: Some(FilterExpr::Rule(FilterRule {
+                        property_id: tx_type_id.clone(),
+                        op: FilterOp::Ne,
+                        value: json!("Transfer"),
+                    })),
+                    ..RecordQuery::default()
+                },
+                config: json!({"chart": ChartConfig {
+                    kind: ChartType::Line,
+                    category_property_id: Some(tx_date_id.clone()),
+                    value_property_id: Some(tx_amt_id.clone()),
+                    aggregation: Aggregate::Sum,
+                    date_bucket: DateBucket::Month,
+                    series_property_id: None,
+                    cumulative: true,
                 }}),
             },
         ],
@@ -1248,6 +1296,7 @@ fn populate_finance_suite_tx(
                     aggregation: Aggregate::Average,
                     date_bucket: DateBucket::Month,
                     series_property_id: None,
+                    cumulative: false,
                 }}),
             },
         ],
@@ -1346,6 +1395,7 @@ fn populate_finance_suite_tx(
                     aggregation: Aggregate::Sum,
                     date_bucket: DateBucket::Month,
                     series_property_id: None,
+                    cumulative: false,
                 }}),
             },
             DatabaseView {
@@ -1453,7 +1503,7 @@ fn populate_finance_suite_tx(
             "Cash",
             &["Liquid", "Core"][..],
             "Chase",
-            14_250.0,
+            5_250.0,
         ),
         (
             "Marcus Savings",
@@ -1493,7 +1543,7 @@ fn populate_finance_suite_tx(
             "Credit Cards",
             &["Debt"][..],
             "American Express",
-            2_180.0,
+            849.60,
         ),
         (
             "Chase Sapphire",
@@ -1501,7 +1551,7 @@ fn populate_finance_suite_tx(
             "Credit Cards",
             &["Debt"][..],
             "Chase",
-            1_240.0,
+            729.60,
         ),
         (
             "Home Mortgage",
@@ -1599,6 +1649,18 @@ fn populate_finance_suite_tx(
         });
     }
 
+    // Precompute Transactions Total per account so precomputed seed values match the calculation engine.
+    let tx_totals_by_acct: [Option<f64>; 8] = [
+        Some(18_000.0), // Chase Checking: Oct +9000, Nov +9000
+        None,
+        None,
+        None,
+        None,
+        Some(-1_330.40), // Amex Gold: Oct -770, Nov -560.40
+        Some(-510.40),   // Chase Sapphire: Nov -510.40
+        None,
+    ];
+
     // Write Accounts records
     for (idx, (name, class, group, tags, inst, bal)) in seed_accounts.into_iter().enumerate() {
         let id = acct_id_list[idx].clone();
@@ -1608,6 +1670,11 @@ fn populate_finance_suite_tx(
         vals.insert(acct_tags_id.clone(), json!(tags));
         vals.insert(acct_inst_id.clone(), json!(inst));
         vals.insert(acct_manual_bal_id.clone(), json!(bal));
+        let tx_total = tx_totals_by_acct[idx];
+        vals.insert(
+            acct_tx_total_id.clone(),
+            tx_total.map(|v| json!(v)).unwrap_or(Value::Null),
+        );
         let effective_bal = if idx == 2 {
             vals.insert(acct_holdings_rel_id.clone(), json!(vanguard_holding_ids));
             vals.insert(acct_holdings_val_id.clone(), json!(vanguard_holdings_sum));
@@ -1617,7 +1684,11 @@ fn populate_finance_suite_tx(
             round2(vanguard_holdings_sum)
         } else {
             vals.insert(acct_holdings_val_id.clone(), Value::Null);
-            round2(bal)
+            match tx_total {
+                Some(sum) if class == "Liability" => round2(bal - sum),
+                Some(sum) => round2(bal + sum),
+                None => round2(bal),
+            }
         };
         let net_val = if class == "Liability" {
             -effective_bal
@@ -2007,6 +2078,66 @@ mod tests {
         assert!(
             (new_bal - 124_195.15).abs() < 0.05,
             "expected ~124195.15, got {new_bal}"
+        );
+
+        // Verify adding a transaction linked to Chase Checking updates Transactions Total and Balance automatically.
+        let tx_page = children.iter().find(|p| p.title == "Transactions").unwrap();
+        let tx_db = store.get_database_by_page(&tx_page.id).unwrap().unwrap();
+        let tx_date = tx_db.properties.iter().find(|p| p.name == "Date").unwrap();
+        let tx_acct = tx_db
+            .properties
+            .iter()
+            .find(|p| p.name == "Account")
+            .unwrap();
+        let tx_type = tx_db.properties.iter().find(|p| p.name == "Type").unwrap();
+        let tx_amt = tx_db
+            .properties
+            .iter()
+            .find(|p| p.name == "Amount")
+            .unwrap();
+        let chase = store
+            .query_records(&acct_db.id, &RecordQuery::default())
+            .unwrap()
+            .into_iter()
+            .find(|r| r.title == "Chase Checking")
+            .unwrap();
+        let before_bal = chase.values[&bal_prop.id].as_f64().unwrap();
+        store
+            .create_record(
+                &tx_db.id,
+                "Coffee",
+                &BTreeMap::from([
+                    (tx_date.id.clone(), json!("2026-12-01")),
+                    (tx_acct.id.clone(), json!([chase.id.clone()])),
+                    (tx_type.id.clone(), json!("Expense")),
+                    (tx_amt.id.clone(), json!(-50.0)),
+                ]),
+            )
+            .unwrap();
+        let chase_after = store.get_record(&chase.id).unwrap().unwrap();
+        let after_bal = chase_after.values[&bal_prop.id].as_f64().unwrap();
+        assert!((after_bal - (before_bal - 50.0)).abs() < 0.01);
+
+        // Verify Running Net Cash Flow cumulative chart accumulates monthly totals.
+        let cum_view = tx_db
+            .views
+            .iter()
+            .find(|v| v.name == "Running Net Cash Flow")
+            .unwrap();
+        let cum_cfg: ChartConfig =
+            serde_json::from_value(cum_view.config["chart"].clone()).unwrap();
+        assert!(cum_cfg.cumulative);
+        let cum_proj = store
+            .chart_projection(&tx_db.id, &cum_view.id, &cum_cfg, None, "")
+            .unwrap();
+        assert_eq!(cum_proj.points.len(), 3);
+        assert_eq!(cum_proj.points[0].category, "2026-10");
+        assert_eq!(cum_proj.points[1].category, "2026-11");
+        assert_eq!(cum_proj.points[2].category, "2026-12");
+        assert!(cum_proj.points[1].value.unwrap() > cum_proj.points[0].value.unwrap());
+        assert!(
+            (cum_proj.points[2].value.unwrap() - (cum_proj.points[1].value.unwrap() - 50.0)).abs()
+                < 0.01
         );
     }
 
