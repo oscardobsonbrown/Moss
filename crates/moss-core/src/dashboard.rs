@@ -241,7 +241,19 @@ impl Store {
             if &current != expected {
                 return Err(invalid("Dashboard changed in another editor"));
             }
+            let existing_targets: HashSet<(&str, &str, &str)> = current
+                .widgets
+                .iter()
+                .map(|w| (w.id.as_str(), w.database_id.as_str(), w.view_id.as_str()))
+                .collect();
             for widget in &next.widgets {
+                if existing_targets.contains(&(
+                    widget.id.as_str(),
+                    widget.database_id.as_str(),
+                    widget.view_id.as_str(),
+                )) {
+                    continue;
+                }
                 let source = if widget.database_id == db.id {
                     db.clone()
                 } else {
@@ -369,6 +381,52 @@ mod tests {
             DashboardConfig::read(&s.get_database(&db.id).unwrap().unwrap().views[1].config)
                 .unwrap(),
             next
+        );
+    }
+
+    #[test]
+    fn save_allows_editing_when_existing_widgets_have_trashed_sources() {
+        let mut s = Store::in_memory().unwrap();
+        let w = s.create_workspace("A", "").unwrap();
+        let dash_db = database(&mut s, &w);
+        let source_a = database(&mut s, &w);
+        let source_b = database(&mut s, &w);
+        let source_c = database(&mut s, &w);
+
+        let initial = DashboardConfig {
+            widgets: vec![widget(&source_a), widget(&source_b)],
+            ..Default::default()
+        };
+        s.save_dashboard(
+            &dash_db.id,
+            &dash_db.views[1].id,
+            &DashboardConfig::default(),
+            &initial,
+        )
+        .unwrap();
+
+        // Trash both source_a and source_b so both existing widgets become unavailable.
+        s.delete_page(&source_a.page_id).unwrap();
+        s.delete_page(&source_b.page_id).unwrap();
+
+        // Adding a new valid widget must still succeed while broken widgets remain.
+        let mut with_c = initial.clone();
+        with_c.widgets.push(widget(&source_c));
+        s.save_dashboard(&dash_db.id, &dash_db.views[1].id, &initial, &with_c)
+            .unwrap();
+
+        // Removing one broken widget while another broken widget remains must also succeed.
+        let mut removed_a = with_c.clone();
+        removed_a.widgets.remove(0);
+        s.save_dashboard(&dash_db.id, &dash_db.views[1].id, &with_c, &removed_a)
+            .unwrap();
+
+        // Adding a brand-new widget pointing to a trashed database must still be rejected.
+        let mut add_trashed = removed_a.clone();
+        add_trashed.widgets.push(widget(&source_a));
+        assert!(
+            s.save_dashboard(&dash_db.id, &dash_db.views[1].id, &removed_a, &add_trashed)
+                .is_err()
         );
     }
 }
