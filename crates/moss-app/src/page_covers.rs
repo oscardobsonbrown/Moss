@@ -842,13 +842,33 @@ pub fn poll(s: &mut State, _time: f64, _tx: &mut Tx) -> bool {
             .filter(|view| view.kind == moss_core::ViewKind::Gallery)
         {
             let viewport = s.page_cover.gallery_viewport;
-            wanted.extend(s.page_cover.gallery_covers.iter().filter(|(id, (asset, rect))| {
-                let preview = view.config.get("gallery_preview").and_then(serde_json::Value::as_str);
-                let shows_cover = preview == Some("page_cover") || (matches!(preview, None | Some("page_content")) && tab.gallery_previews.get(*id).is_none_or(|text| text.trim().is_empty()));
-                shows_cover && matches!(tab.gallery_covers.get(*id), Some(PageCover::Image { asset: current, .. }) if current == asset)
-                    && rect[0] < viewport[0] + viewport[2] && rect[0] + rect[2] > viewport[0]
-                    && rect[1] < viewport[1] + viewport[3] && rect[1] + rect[3] > viewport[1]
-            }).take(12).map(|(_, (asset, _))| asset.clone()));
+            let preview = view
+                .config
+                .get("gallery_preview")
+                .and_then(serde_json::Value::as_str);
+            wanted.extend(
+                tab.records
+                    .iter()
+                    .filter_map(|record| {
+                        let (asset, rect) = s.page_cover.gallery_covers.get(&record.id)?;
+                        let shows_cover = preview == Some("page_cover")
+                            || (matches!(preview, None | Some("page_content"))
+                                && tab
+                                    .gallery_previews
+                                    .get(&record.id)
+                                    .is_none_or(|text| text.trim().is_empty()));
+                        let matches_cover = matches!(
+                            tab.gallery_covers.get(&record.id),
+                            Some(PageCover::Image { asset: current, .. }) if current == asset
+                        );
+                        let intersects = rect[0] < viewport[0] + viewport[2]
+                            && rect[0] + rect[2] > viewport[0]
+                            && rect[1] < viewport[1] + viewport[3]
+                            && rect[1] + rect[3] > viewport[1];
+                        (shows_cover && matches_cover && intersects).then(|| asset.clone())
+                    })
+                    .take(64),
+            );
         }
     }
     let current_gallery_ids: BTreeSet<_> = s
@@ -888,7 +908,7 @@ pub fn poll(s: &mut State, _time: f64, _tx: &mut Tx) -> bool {
                                 && rect[1] < viewport[1] + viewport[3]
                                 && rect[1] + rect[3] > viewport[1]
                         })
-                        .take(12)
+                        .take(64)
                         .map(|(_, (asset, _))| asset.clone()),
                 );
             }
@@ -1584,6 +1604,147 @@ mod tests {
                 end: "#abcdef".into(),
             })
         );
+        drop(rt);
+        let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn gallery_poll_loads_more_than_twelve_visible_covers_without_starvation() {
+        use std::time::{Duration, Instant};
+
+        let path = std::env::temp_dir().join(format!("moss-gallery-many-{}", moss_core::new_id()));
+        let mut state = State::open(path.clone(), None).unwrap();
+        state.page_cover.set_waker(std::sync::Arc::new(|| {}));
+        let workspace = state.workspace.id.clone();
+
+        let title_id = moss_core::new_id();
+        let db_page = state
+            .store
+            .create_database_page(
+                &workspace,
+                None,
+                "GalleryMany",
+                "",
+                moss_core::Database {
+                    id: moss_core::new_id(),
+                    page_id: String::new(),
+                    name: "GalleryMany".into(),
+                    properties: vec![moss_core::Property {
+                        id: title_id,
+                        name: "Name".into(),
+                        kind: moss_core::PropertyKind::Title,
+                        config: serde_json::json!({}),
+                    }],
+                    views: vec![moss_core::DatabaseView {
+                        id: moss_core::new_id(),
+                        name: "Gallery".into(),
+                        kind: moss_core::ViewKind::Gallery,
+                        query: moss_core::RecordQuery::default(),
+                        config: serde_json::json!({
+                            "gallery_card_size": "small",
+                            "gallery_preview": "page_cover"
+                        }),
+                    }],
+                },
+            )
+            .unwrap();
+        let db = state
+            .store
+            .get_database_by_page(&db_page.id)
+            .unwrap()
+            .unwrap();
+
+        let base_png: [u8; 69] = [
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+            8, 2, 0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 156, 99, 248, 207,
+            192, 0, 0, 3, 1, 1, 0, 201, 254, 146, 239, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96,
+            130,
+        ];
+        let png_with_tag = |tag: u8| {
+            let chunk_type = *b"tEXt";
+            let data = [b'i', b'd', 0, b'A' + tag];
+            let mut crc = 0xFFFF_FFFFu32;
+            for byte in chunk_type.iter().chain(data.iter()) {
+                crc ^= u32::from(*byte);
+                for _ in 0..8 {
+                    crc = if crc & 1 != 0 {
+                        (crc >> 1) ^ 0xEDB8_8320
+                    } else {
+                        crc >> 1
+                    };
+                }
+            }
+            crc ^= 0xFFFF_FFFF;
+            let mut out = Vec::with_capacity(base_png.len() + 16);
+            out.extend_from_slice(&base_png[..57]);
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            out.extend_from_slice(&chunk_type);
+            out.extend_from_slice(&data);
+            out.extend_from_slice(&crc.to_be_bytes());
+            out.extend_from_slice(&base_png[57..]);
+            out
+        };
+
+        let mut expected_assets = Vec::new();
+        for idx in 0..18u8 {
+            let record = state
+                .store
+                .create_record(&db.id, &format!("Item {idx}"), &BTreeMap::new())
+                .unwrap();
+            let record_page = state.store.ensure_record_page(&record.id).unwrap();
+            let png = png_with_tag(idx);
+            let digest = state.store.import_cover_image(&png).unwrap();
+            state
+                .store
+                .set_page_cover_if_unchanged(
+                    &workspace,
+                    &record_page.id,
+                    &None,
+                    Some(PageCover::Image {
+                        asset: digest.clone(),
+                        position: 0.5,
+                    }),
+                )
+                .unwrap();
+            expected_assets.push((record.id, digest));
+        }
+
+        state.open_page(&db_page.id, true);
+        state.page_cover.gallery_viewport = [0., 0., 1600., 1200.];
+        for (index, (record_id, asset)) in expected_assets.iter().enumerate() {
+            let col = (index % 6) as f32;
+            let row = (index / 6) as f32;
+            state.page_cover.gallery_covers.insert(
+                record_id.clone(),
+                (asset.clone(), [col * 230., row * 170., 220., 125.]),
+            );
+        }
+
+        let mut rt = rune::Runtime::new(
+            state,
+            crate::ui::view,
+            (1600., 1200.),
+            rune::Env::new(false, 1.),
+        );
+        rt.poll = Some(crate::poll);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            rt.frame(1. / 60.);
+            if expected_assets
+                .iter()
+                .all(|(_, asset)| rt.state.page_cover.images.contains_key(asset))
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        for (_, asset) in &expected_assets {
+            assert!(
+                rt.state.page_cover.images.contains_key(asset),
+                "expected visible gallery cover asset {asset} to load"
+            );
+        }
+
         drop(rt);
         let _ = std::fs::remove_dir_all(path);
     }

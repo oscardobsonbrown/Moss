@@ -1,11 +1,13 @@
 use crate::{
-    Page, PageKind, Store, now, page_covers, search,
+    Page, PageKind, Store, now,
+    page_covers::{self, ValidatedImage},
+    search,
     store::{encode, invalid},
 };
 use image::GenericImageView;
 use regex::Regex;
 use rusqlite::{OptionalExtension, Result, TransactionBehavior, params};
-use std::sync::OnceLock;
+use std::{path::Path, sync::OnceLock};
 
 /// Prefix for managed custom image icons stored as SHA-256 asset digests.
 pub const CUSTOM_ICON_PREFIX: &str = "asset:";
@@ -47,28 +49,39 @@ fn valid_icon(icon: &str) -> bool {
         .is_match(icon)
 }
 
+fn prepare_icon_bytes(bytes: &[u8]) -> std::result::Result<ValidatedImage, String> {
+    let decoded = page_covers::decode_image(bytes)
+        .ok_or_else(|| "icon must be a PNG, JPEG, or WebP image up to 12 MiB".to_string())?;
+    let (w, h) = decoded.dimensions();
+    if w.min(h) <= 280 && w.max(h) <= 560 {
+        return Ok(ValidatedImage::from_prevalidated(bytes.to_vec()));
+    }
+    let scale = (280. / w.min(h).max(1) as f32).min(560. / w.max(h).max(1) as f32);
+    let nw = ((w as f32 * scale).round() as u32).max(1);
+    let nh = ((h as f32 * scale).round() as u32).max(1);
+    let resized = decoded.resize_exact(nw, nh, image::imageops::FilterType::Lanczos3);
+    let mut out = std::io::Cursor::new(Vec::new());
+    resized
+        .write_to(&mut out, image::ImageFormat::Png)
+        .map_err(|e| format!("icon encode failed: {e}"))?;
+    Ok(ValidatedImage::from_prevalidated(out.into_inner()))
+}
+
+/// Read, validate, and proportionally resize a local image file off-thread for use as a custom icon.
+pub fn prepare_icon_image_from_file(
+    path: impl AsRef<Path>,
+) -> std::result::Result<ValidatedImage, String> {
+    let validated = ValidatedImage::from_file(path)?;
+    prepare_icon_bytes(validated.bytes())
+}
+
 impl Store {
     /// Import a local image for use as a custom page or workspace icon.
     /// Large images are resized proportionally while preserving transparency.
     pub fn import_icon_image(&self, bytes: &[u8]) -> Result<(String, Vec<u8>)> {
-        let decoded = page_covers::decode_image(bytes)
-            .ok_or_else(|| invalid("icon must be a PNG, JPEG, or WebP image up to 12 MiB"))?;
-        let (w, h) = decoded.dimensions();
-        if w.min(h) <= 280 && w.max(h) <= 560 {
-            let digest = page_covers::save_asset(&self.conn, bytes)?;
-            return Ok((digest, bytes.to_vec()));
-        }
-        let scale = (280. / w.min(h).max(1) as f32).min(560. / w.max(h).max(1) as f32);
-        let nw = ((w as f32 * scale).round() as u32).max(1);
-        let nh = ((h as f32 * scale).round() as u32).max(1);
-        let resized = decoded.resize_exact(nw, nh, image::imageops::FilterType::Lanczos3);
-        let mut out = std::io::Cursor::new(Vec::new());
-        resized
-            .write_to(&mut out, image::ImageFormat::Png)
-            .map_err(|e| invalid(&format!("icon encode failed: {e}")))?;
-        let encoded = out.into_inner();
-        let digest = page_covers::save_asset(&self.conn, &encoded)?;
-        Ok((digest, encoded))
+        let prepared = prepare_icon_bytes(bytes).map_err(|e| invalid(&e))?;
+        let digest = self.store_validated_image(&prepared)?;
+        Ok((digest, prepared.bytes().to_vec()))
     }
 
     /// List recently used custom icon digests in a workspace (live pages and workspace icon).
