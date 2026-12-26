@@ -3,8 +3,75 @@ use super::{
     theme::{Theme, button},
 };
 use crate::state::State;
-use moss_core::{Page, PageCover};
+use moss_core::{CoverFit, Page, PageCover};
 use rune::*;
+
+pub(super) struct ImageLayout {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    /// Signed drag travel along each axis: negative for Cover overflow, positive for Contain spare space.
+    pub travel_x: f32,
+    pub travel_y: f32,
+}
+
+pub(super) fn image_layout(
+    frame_w: f32,
+    frame_h: f32,
+    img_w: u32,
+    img_h: u32,
+    fit: CoverFit,
+    pos_x: f32,
+    pos_y: f32,
+) -> ImageLayout {
+    let fw = frame_w.max(1.);
+    let fh = frame_h.max(1.);
+    let iw = (img_w as f32).max(1.);
+    let ih = (img_h as f32).max(1.);
+    let px = pos_x.clamp(0., 1.);
+    let py = pos_y.clamp(0., 1.);
+    match fit {
+        CoverFit::Cover => {
+            let scale = (fw / iw).max(fh / ih);
+            let width = iw * scale;
+            let height = ih * scale;
+            let overflow_x = (width - fw).max(0.);
+            let overflow_y = (height - fh).max(0.);
+            ImageLayout {
+                x: -overflow_x * px,
+                y: -overflow_y * py,
+                width,
+                height,
+                travel_x: -overflow_x,
+                travel_y: -overflow_y,
+            }
+        }
+        CoverFit::Contain => {
+            let scale = (fw / iw).min(fh / ih);
+            let width = iw * scale;
+            let height = ih * scale;
+            let spare_x = (fw - width).max(0.);
+            let spare_y = (fh - height).max(0.);
+            ImageLayout {
+                x: spare_x * px,
+                y: spare_y * py,
+                width,
+                height,
+                travel_x: spare_x,
+                travel_y: spare_y,
+            }
+        }
+        CoverFit::Fill => ImageLayout {
+            x: 0.,
+            y: 0.,
+            width: fw,
+            height: fh,
+            travel_x: 0.,
+            travel_y: 0.,
+        },
+    }
+}
 
 pub(super) fn parse_color(value: &str) -> Option<Color> {
     let value = u32::from_str_radix(value.strip_prefix('#')?, 16).ok()?;
@@ -15,18 +82,17 @@ pub(super) fn parse_color(value: &str) -> Option<Color> {
         a: 1.,
     })
 }
-fn reposition(start: f32, delta: f32, overflow: f32, cancelled: bool) -> f32 {
-    if cancelled || overflow <= 0. {
+fn reposition_axis(start: f32, delta: f32, travel: f32, cancelled: bool) -> f32 {
+    if cancelled || travel.abs() <= 0.5 {
         start
     } else {
-        (start - delta / overflow).clamp(0., 1.)
+        (start + delta / travel).clamp(0., 1.)
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum CoverToolbarTone {
     Light,
     Dark,
-    Image,
 }
 
 #[derive(Clone, Copy)]
@@ -76,7 +142,15 @@ pub(super) fn cover_toolbar_tone(cover: &PageCover, t: Theme) -> CoverToolbarTon
     let top_color = match cover {
         PageCover::Color { color } => parse_color(color).unwrap_or(t.sidebar),
         PageCover::Gradient { start, .. } => parse_color(start).unwrap_or(t.sidebar),
-        PageCover::Image { .. } => return CoverToolbarTone::Image,
+        PageCover::Image { fit, .. } => {
+            return if *fit == CoverFit::Contain {
+                CoverToolbarTone::Light
+            } else if t.dark {
+                CoverToolbarTone::Dark
+            } else {
+                CoverToolbarTone::Light
+            };
+        }
     };
     let luminance = 0.2126 * top_color.r + 0.7152 * top_color.g + 0.0722 * top_color.b;
     if luminance > 0.18 {
@@ -93,7 +167,7 @@ pub(super) fn cover_toolbar_colors(tone: CoverToolbarTone) -> CoverToolbarColors
             muted: Color::BLACK.alpha(0.72),
             hover: Color::BLACK.alpha(0.08),
         },
-        CoverToolbarTone::Dark | CoverToolbarTone::Image => CoverToolbarColors {
+        CoverToolbarTone::Dark => CoverToolbarColors {
             text: Color::WHITE.alpha(0.92),
             muted: Color::WHITE.alpha(0.84),
             hover: Color::WHITE.alpha(0.14),
@@ -219,7 +293,8 @@ pub fn view(s: &State, page: &Page, t: Theme, surface: &str) -> El {
             }
             s.page_cover.widths.insert(layout_key.clone(), rect[2]);
         });
-    let mut crop_overflow = 0.;
+    let mut travel_x = 0.;
+    let mut travel_y = 0.;
     let mut retry_button = None;
     let mut needs_alpha_fade = false;
     match cover {
@@ -308,8 +383,17 @@ pub fn view(s: &State, page: &Page, t: Theme, surface: &str) -> El {
                 needs_alpha_fade = true;
             }
         }
-        PageCover::Image { asset, position } => {
-            banner = banner.fill(t.sidebar);
+        PageCover::Image {
+            asset,
+            position,
+            position_x,
+            fit,
+        } => {
+            banner = banner.fill(if *fit == CoverFit::Contain {
+                Color::WHITE
+            } else {
+                t.sidebar
+            });
             needs_alpha_fade = true;
             if let Some(error) = s.page_cover.image_errors.get(asset) {
                 let asset = asset.clone();
@@ -332,17 +416,14 @@ pub fn view(s: &State, page: &Page, t: Theme, surface: &str) -> El {
                         .copied()
                         .unwrap_or(1.)
                         .max(1.);
-                    let scale = (width / w as f32).max(height / h as f32);
-                    let image_width = w as f32 * scale;
-                    let image_height = h as f32 * scale;
-                    crop_overflow = (image_height - height).max(0.);
+                    let layout = image_layout(width, height, w, h, *fit, *position_x, *position);
+                    travel_x = layout.travel_x;
+                    travel_y = layout.travel_y;
                     banner = banner.child(
-                        el().absolute(
-                            (width - image_width) / 2.,
-                            -(image_height - height) * position.clamp(0., 1.),
-                        )
-                        .size(image_width, image_height)
-                        .pixels(image.pixels()),
+                        el().key(format!("cover-banner-image-{}-{surface}", page.id))
+                            .absolute(layout.x, layout.y)
+                            .size(layout.width, layout.height)
+                            .pixels(image.pixels()),
                     );
                 }
             }
@@ -363,24 +444,6 @@ pub fn view(s: &State, page: &Page, t: Theme, surface: &str) -> El {
             .inert(),
         );
     }
-    if under_toolbar && matches!(cover, PageCover::Image { .. }) {
-        let scrim_stops = [
-            (0.00, Color::BLACK.alpha(0.42)),
-            (0.22, Color::BLACK.alpha(0.32)),
-            (0.45, Color::BLACK.alpha(0.20)),
-            (0.68, Color::BLACK.alpha(0.09)),
-            (0.86, Color::BLACK.alpha(0.025)),
-            (1.00, Color::BLACK.alpha(0.00)),
-        ];
-        banner = banner.child(
-            el().key(format!("cover-banner-scrim-{}-{surface}", page.id))
-                .pin(Some(0.), Some(0.), Some(0.), None)
-                .h(56.)
-                .linear_gradient(std::f32::consts::PI, scrim_stops)
-                .inert()
-                .a11y_hidden(),
-        );
-    }
     if let Some(retry) = retry_button {
         banner = banner.child(if under_toolbar {
             retry.mt(super::PAGE_TOOLBAR_HEIGHT + 8.).ml(16.)
@@ -391,12 +454,27 @@ pub fn view(s: &State, page: &Page, t: Theme, surface: &str) -> El {
     if editor.is_some_and(|e| e.reposition) {
         banner = banner.on_drag(move |s: &mut State, event, tx| {
             if let Some(editor) = &mut s.page_cover.editor {
-                if let Some(PageCover::Image { position, .. }) = &mut editor.draft {
+                if let Some(PageCover::Image {
+                    position,
+                    position_x,
+                    ..
+                }) = &mut editor.draft
+                {
                     if event.phase == Phase::Down {
-                        event.data = *position;
+                        editor.drag_start = (*position_x, *position);
                     } else {
-                        *position =
-                            reposition(event.data, event.dy, crop_overflow, event.cancelled());
+                        *position_x = reposition_axis(
+                            editor.drag_start.0,
+                            event.dx,
+                            travel_x,
+                            event.cancelled(),
+                        );
+                        *position = reposition_axis(
+                            editor.drag_start.1,
+                            event.dy,
+                            travel_y,
+                            event.cancelled(),
+                        );
                     }
                 }
             }
@@ -728,38 +806,148 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                     },
                 ),
             );
-        if editor.reposition {
+        let active_image = match editor.draft.as_ref().or(editor.expected.as_ref()) {
+            Some(PageCover::Image {
+                fit,
+                position,
+                position_x,
+                ..
+            }) => Some((*fit, *position_x, *position)),
+            _ => None,
+        };
+        if let Some((current_fit, cur_x, cur_y)) = active_image {
+            let mut fit_row = row().w_full().gap(4.);
+            for (key, label, value) in [
+                ("cover-fit-cover", "Cover", CoverFit::Cover),
+                ("cover-fit-contain", "Contain", CoverFit::Contain),
+                ("cover-fit-fill", "Fill", CoverFit::Fill),
+            ] {
+                let selected = current_fit == value;
+                fit_row = fit_row.child(
+                    row()
+                        .key(key)
+                        .grow(1.)
+                        .h(26.)
+                        .center()
+                        .radius(5.)
+                        .fill(if selected { t.selected } else { t.bg })
+                        .border(
+                            if selected { 1.5 } else { 1. },
+                            if selected { t.blue } else { t.line },
+                        )
+                        .hover(if selected { t.selected } else { t.hover })
+                        .role("button")
+                        .label(format!("Image fit: {label}"))
+                        .focusable(true)
+                        .child(t.sized_label(label, 12., if selected { t.text } else { t.muted }))
+                        .on_press_tx(move |s: &mut State, tx| {
+                            s.set_cover_fit(value);
+                            tx.instant();
+                        }),
+                );
+            }
             choices = choices
-                .child(
-                    option("cover-position-save", "Save position", &phosphor::CHECK, t)
-                        .on_press(|s: &mut State| s.save_cover_draft()),
-                )
-                .child(
-                    option("cover-position-cancel", "Cancel", &phosphor::X, t).on_press(
-                        |s: &mut State| {
+                .child(el().w_full().h(1.).fill(t.line))
+                .child(t.sized_label("Image fit", 12., t.muted))
+                .child(fit_row);
+            if editor.reposition {
+                let mut focal_grid = col().w_full().gap(4.);
+                for (yi, (y_val, y_name)) in
+                    [(0.0_f32, "Top"), (0.5_f32, "Middle"), (1.0_f32, "Bottom")]
+                        .into_iter()
+                        .enumerate()
+                {
+                    let mut line = row().w_full().gap(4.);
+                    for (xi, (x_val, x_name)) in
+                        [(0.0_f32, "left"), (0.5_f32, "center"), (1.0_f32, "right")]
+                            .into_iter()
+                            .enumerate()
+                    {
+                        let active = (cur_x - x_val).abs() < 0.1 && (cur_y - y_val).abs() < 0.1;
+                        line = line.child(
+                            row()
+                                .key(format!("cover-focal-{xi}-{yi}"))
+                                .grow(1.)
+                                .h(22.)
+                                .center()
+                                .radius(4.)
+                                .fill(if active { t.selected } else { t.bg })
+                                .border(
+                                    if active { 1.5 } else { 1. },
+                                    if active { t.blue } else { t.line },
+                                )
+                                .hover(t.hover)
+                                .role("button")
+                                .label(format!("Focus {y_name} {x_name}"))
+                                .focusable(true)
+                                .child(
+                                    el().size(
+                                        if active { 6. } else { 4. },
+                                        if active { 6. } else { 4. },
+                                    )
+                                    .radius(3.)
+                                    .fill(if active {
+                                        t.blue
+                                    } else {
+                                        t.muted
+                                    }),
+                                )
+                                .on_press_tx(move |s: &mut State, tx| {
+                                    s.set_cover_focal(x_val, y_val);
+                                    tx.instant();
+                                }),
+                        );
+                    }
+                    focal_grid = focal_grid.child(line);
+                }
+                choices = choices
+                    .child(t.sized_label("Focal point (or drag cover)", 12., t.muted))
+                    .child(focal_grid)
+                    .child(
+                        option("cover-position-save", "Save position", &phosphor::CHECK, t)
+                            .on_press_tx(|s: &mut State, tx| {
+                                s.save_cover_draft();
+                                tx.instant();
+                            }),
+                    )
+                    .child(
+                        option("cover-position-cancel", "Cancel", &phosphor::X, t).on_press_tx(
+                            |s: &mut State, tx| {
+                                if let Some(e) = &mut s.page_cover.editor {
+                                    e.draft = e.expected.clone();
+                                    e.reposition = false;
+                                }
+                                tx.instant();
+                            },
+                        ),
+                    );
+            } else {
+                if current_fit != CoverFit::Fill {
+                    choices = choices.child(
+                        option(
+                            "cover-reposition",
+                            "Reposition",
+                            &phosphor::ARROWS_OUT_SIMPLE,
+                            t,
+                        )
+                        .on_press_tx(|s: &mut State, tx| {
                             if let Some(e) = &mut s.page_cover.editor {
-                                e.draft = e.expected.clone();
-                                e.reposition = false;
+                                e.reposition = true;
                             }
+                            tx.instant();
+                        }),
+                    );
+                }
+                choices = choices.child(
+                    option("cover-remove", "Remove cover", &phosphor::TRASH, t).on_press_tx(
+                        |s: &mut State, tx| {
+                            s.set_cover_draft(None);
+                            tx.instant();
                         },
                     ),
                 );
-        } else {
-            if matches!(editor.expected, Some(PageCover::Image { .. })) {
-                choices = choices.child(
-                    option(
-                        "cover-reposition",
-                        "Reposition",
-                        &phosphor::ARROWS_OUT_LINE_VERTICAL,
-                        t,
-                    )
-                    .on_press(|s: &mut State| {
-                        if let Some(e) = &mut s.page_cover.editor {
-                            e.reposition = true;
-                        }
-                    }),
-                );
             }
+        } else {
             choices = choices.child(
                 option("cover-remove", "Remove cover", &phosphor::TRASH, t)
                     .on_press(|s: &mut State| s.set_cover_draft(None)),
@@ -829,10 +1017,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn drag_uses_crop_overflow_and_cancel_restores_start() {
-        assert!((reposition(0.5, 30., 300., false) - 0.4).abs() < 0.0001);
-        assert_eq!(reposition(0.5, 30., 300., true), 0.5);
-        assert_eq!(reposition(0.5, 30., 0., false), 0.5);
+    fn drag_uses_travel_and_cancel_restores_start() {
+        // Cover mode has negative travel (-overflow): dragging down moves focus toward 0.0 (top).
+        assert!((reposition_axis(0.5, 30., -300., false) - 0.4).abs() < 0.0001);
+        assert_eq!(reposition_axis(0.5, 30., -300., true), 0.5);
+        assert_eq!(reposition_axis(0.5, 30., 0., false), 0.5);
+        // Contain mode has positive travel (+spare): dragging right moves image right toward 1.0.
+        assert!((reposition_axis(0.5, 30., 300., false) - 0.6).abs() < 0.0001);
+    }
+
+    #[test]
+    fn image_layout_computes_cover_contain_and_fill_geometry() {
+        // Portrait 250x400 inside landscape 346x192 gallery card
+        let cover = image_layout(346., 192., 250, 400, CoverFit::Cover, 0.5, 0.5);
+        assert!((cover.width - 346.).abs() < 0.01);
+        assert!(cover.height > 192.);
+        assert!((cover.x - 0.).abs() < 0.01);
+        assert!(cover.y < 0.);
+
+        let contain = image_layout(346., 192., 250, 400, CoverFit::Contain, 0.5, 0.5);
+        assert!((contain.height - 192.).abs() < 0.01);
+        assert!((contain.width - 120.).abs() < 0.01);
+        assert!((contain.x - (346. - 120.) * 0.5).abs() < 0.01);
+        assert!((contain.y - 0.).abs() < 0.01);
+
+        let contain_left = image_layout(346., 192., 250, 400, CoverFit::Contain, 0.0, 0.5);
+        assert!((contain_left.x - 0.).abs() < 0.01);
+
+        let fill = image_layout(346., 192., 250, 400, CoverFit::Fill, 0.2, 0.8);
+        assert_eq!(
+            (fill.x, fill.y, fill.width, fill.height),
+            (0., 0., 346., 192.)
+        );
     }
 
     #[test]
@@ -870,13 +1086,7 @@ mod tests {
                         end: "#eab59b".into(),
                     },
                 ),
-                (
-                    "image",
-                    PageCover::Image {
-                        asset: "0".repeat(64),
-                        position: 0.5,
-                    },
-                ),
+                ("image", PageCover::image("0".repeat(64), 0.5)),
             ];
             for (kind, cover) in covers {
                 let path =
@@ -986,10 +1196,7 @@ mod tests {
         state.new_page(false, None);
         let page_id = state.tabs[state.active].page.id.clone();
         let asset = "0".repeat(64);
-        state.tabs[state.active].page.cover = Some(PageCover::Image {
-            asset: asset.clone(),
-            position: 0.5,
-        });
+        state.tabs[state.active].page.cover = Some(PageCover::image(asset.clone(), 0.5));
         let page = state.tabs[state.active].page.clone();
         state.open_page_cover(&page, &format!("page-cover-open-{page_id}-document"));
         state.page_cover.editor.as_mut().unwrap().reposition = true;
@@ -1003,6 +1210,10 @@ mod tests {
         let mut rt = Runtime::new(state, crate::ui::view, (1000., 800.), Env::default());
         rt.frame(0.);
         rt.frame(1. / 60.);
+        assert!(
+            rt.presented(&format!("cover-banner-scrim-{page_id}-document"))
+                .is_none()
+        );
         let fade = rt
             .presented(&format!("cover-banner-fade-{page_id}-document"))
             .unwrap()
@@ -1098,14 +1309,24 @@ mod tests {
             CoverToolbarTone::Dark
         );
         assert_eq!(
+            cover_toolbar_tone(&PageCover::image("0".repeat(64), 0.5), dark),
+            CoverToolbarTone::Dark
+        );
+        assert_eq!(
             cover_toolbar_tone(
                 &PageCover::Image {
                     asset: "0".repeat(64),
-                    position: 0.5
+                    position: 0.5,
+                    position_x: 0.5,
+                    fit: CoverFit::Contain,
                 },
                 dark
             ),
-            CoverToolbarTone::Image
+            CoverToolbarTone::Light
+        );
+        assert_eq!(
+            cover_toolbar_tone(&PageCover::image("0".repeat(64), 0.5), light),
+            CoverToolbarTone::Light
         );
         let h = banner_height("document") + super::super::PAGE_TOOLBAR_HEIGHT;
         assert_eq!(toolbar_scroll_progress(0., h), 0.);

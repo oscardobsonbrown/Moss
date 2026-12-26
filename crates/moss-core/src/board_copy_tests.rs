@@ -98,10 +98,7 @@ fn board_copy_keeps_page_body_and_appearance_with_independent_ids() {
     let mut source_page = store.ensure_record_page(&source.id).unwrap();
     source_page.icon = "🧭".into();
     source_page.settings.small_text = true;
-    source_page.cover = Some(crate::PageCover::Image {
-        asset: "a".repeat(64),
-        position: 0.3,
-    });
+    source_page.cover = Some(crate::PageCover::image("a".repeat(64), 0.3));
     store.update_page(&source_page).unwrap();
     let child = store
         .create_page(

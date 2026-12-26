@@ -148,6 +148,42 @@ struct RenamePage {
     title: String,
 }
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct SetPageCover {
+    workspace_id: String,
+    /// Target document, database, or record page ID.
+    page_id: String,
+    /// Cover type: "image", "color", "gradient", or "none" (removes the cover).
+    kind: String,
+    /// Absolute local filesystem path to a PNG, JPEG, or WebP image file (up to 12 MiB) when kind="image". May be omitted to update fit or focal position on an existing image cover.
+    file_path: Option<String>,
+    /// Vertical focal position between 0.0 (top) and 1.0 (bottom) when kind="image" (defaults to 0.5, or current value when updating an existing image cover in place).
+    position: Option<f32>,
+    /// Horizontal focal position between 0.0 (left) and 1.0 (right) when kind="image" (defaults to 0.5, or current value when updating an existing image cover in place).
+    position_x: Option<f32>,
+    /// How the image fits its banner/card frame when kind="image": "cover" (crop-fill, default), "contain" (fit whole image, letterboxed), or "fill" (stretch).
+    fit: Option<String>,
+    /// Hex color "#rrggbb" when kind="color".
+    color: Option<String>,
+    /// Start hex color "#rrggbb" when kind="gradient".
+    start: Option<String>,
+    /// End hex color "#rrggbb" when kind="gradient".
+    end: Option<String>,
+    /// Optional expected current cover object from read_page (page.cover), or {"kind":"none"} to assert no cover is set. Omit or pass null to skip optimistic concurrency checks.
+    expected_cover: Option<Value>,
+}
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct SetPageIcon {
+    workspace_id: String,
+    /// Target document, database, or record page ID.
+    page_id: String,
+    /// Single emoji string (for example "🎁"), an existing "asset:<sha256>" icon, or "" to clear the icon. Mutually exclusive with file_path.
+    icon: Option<String>,
+    /// Absolute local filesystem path to a PNG, JPEG, or WebP image file (up to 12 MiB) to upload as a custom page icon. Mutually exclusive with icon.
+    file_path: Option<String>,
+    /// Optional expected current page.icon string from read_page for optimistic concurrency checks. Omit or pass null to skip optimistic checks.
+    expected_icon: Option<String>,
+}
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct ChangeTrash {
     workspace_id: String,
     page_id: String,
@@ -546,6 +582,44 @@ impl Bridge {
             p.workspace_id,
             "rename_page",
             json!({"page_id":p.page_id,"expected_title":p.expected_title,"title":p.title}),
+        )
+        .await
+    }
+    #[tool(
+        description = "Set or remove the cover banner on a document, database, or record page (image from local file_path, solid color, gradient, or none). Supports image fit ('cover', 'contain', 'fill') and 2D focal position (position_x, position). Omit file_path when kind='image' to update fit/focal on an existing image cover. Ingests PNG/JPEG/WebP files (up to 12 MiB) into Moss native cover-assets storage. Active cover editors are guarded."
+    )]
+    async fn set_page_cover(&self, Parameters(p): Parameters<SetPageCover>) -> CallToolResult {
+        self.call(
+            p.workspace_id,
+            "set_page_cover",
+            json!({
+                "page_id": p.page_id,
+                "kind": p.kind,
+                "file_path": p.file_path,
+                "position": p.position,
+                "position_x": p.position_x,
+                "fit": p.fit,
+                "color": p.color,
+                "start": p.start,
+                "end": p.end,
+                "expected_cover": p.expected_cover,
+            }),
+        )
+        .await
+    }
+    #[tool(
+        description = "Set or clear the icon on a document, database, or record page using a single emoji, empty string, or an uploaded local PNG/JPEG/WebP image file_path (up to 12 MiB). Active icon pickers are guarded."
+    )]
+    async fn set_page_icon(&self, Parameters(p): Parameters<SetPageIcon>) -> CallToolResult {
+        self.call(
+            p.workspace_id,
+            "set_page_icon",
+            json!({
+                "page_id": p.page_id,
+                "icon": p.icon,
+                "file_path": p.file_path,
+                "expected_icon": p.expected_icon,
+            }),
         )
         .await
     }

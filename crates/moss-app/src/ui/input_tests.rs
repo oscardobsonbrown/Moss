@@ -190,3 +190,66 @@ fn unboxed_line_stays_one_line_when_text_overflows() {
         }
     }
 }
+
+#[test]
+fn search_bar_and_menu_search_keep_centered_caret_at_both_scales() {
+    fn search_view(s: &Fixture, _: &mut Cx<Fixture>) -> El {
+        let t = Theme::new(s.dark);
+        let input = if s.multiline {
+            search_bar(&s.edit, "input", "Search…", t)
+        } else {
+            menu_search(&s.edit, "input", "Filter…", t)
+        };
+        col().padding(20.).child(
+            rune::row()
+                .w(240.)
+                .child(input.on_edit(|s: &mut Fixture| &mut s.edit)),
+        )
+    }
+    for is_bar in [false, true] {
+        let expected_h = if is_bar { 32. } else { 30. };
+        for dark in [false, true] {
+            for scale in [1., 2.] {
+                let mut edit = TextEdit::new("");
+                edit.focused = true;
+                let mut rt = Runtime::with_text(
+                    Fixture {
+                        edit,
+                        dark,
+                        multiline: is_bar,
+                    },
+                    search_view,
+                    (320., 200.),
+                    Env {
+                        system_dark: dark,
+                        scale,
+                    },
+                    rune::text::TextSystem::new(crate::fonts::all(), crate::fonts::FAMILIES),
+                );
+                rt.frame(0.);
+                key(
+                    &mut rt,
+                    Key::Text("Roadmap café 🌿".into()),
+                    Mods::default(),
+                );
+                let field = element(&rt, "input");
+                let caret = field.caret.expect("focused search input has a caret");
+                let [x, y, w, h] = field.rect;
+                assert!((h - expected_h).abs() < 0.1, "field: {:?}", field.rect);
+                assert!(
+                    caret[0] >= x && caret[0] + caret[2] <= x + w + 0.1,
+                    "caret {caret:?}, field {:?}",
+                    field.rect
+                );
+                let top = caret[1] - y;
+                let bottom = y + h - caret[1] - caret[3];
+                assert!(
+                    top >= 0. && bottom >= 0.,
+                    "caret {caret:?}, field {:?}",
+                    field.rect
+                );
+                assert!((top - bottom).abs() <= 2.5, "caret insets {top}, {bottom}");
+            }
+        }
+    }
+}

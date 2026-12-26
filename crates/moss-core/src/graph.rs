@@ -445,7 +445,7 @@ pub fn simple_table_projection(
         groups.insert((None, None), TableGroup::default());
     }
 
-    let points = order
+    let mut points: Vec<ChartPoint> = order
         .into_iter()
         .filter_map(|key| {
             let g = groups.remove(&key)?;
@@ -478,6 +478,7 @@ pub fn simple_table_projection(
             })
         })
         .collect();
+    crate::chart::apply_cumulative(&mut points, config).map_err(|e| e.to_string())?;
 
     Ok(ChartProjection {
         config: config.clone(),

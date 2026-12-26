@@ -449,11 +449,7 @@ impl State {
             PropertyKind::Relation => {
                 serde_json::json!({"target_database_id": draft.target_database_id})
             }
-            PropertyKind::Rollup => serde_json::json!({
-                "relation_property_id": draft.relation_property_id,
-                "target_property_id": draft.target_property_id,
-                "operation": draft.operation,
-            }),
+            PropertyKind::Rollup => crate::advanced_properties::rollup_config(draft),
             _ => serde_json::json!({}),
         };
         match self

@@ -136,6 +136,8 @@ fn stdio_mcp_client_routes_to_local_socket() {
         "read_page",
         "create_page",
         "rename_page",
+        "set_page_cover",
+        "set_page_icon",
         "list_trash",
         "trash_page",
         "restore_page",
@@ -644,6 +646,8 @@ fn stdio_exposes_and_routes_database_record_and_block_tools() {
         "move_page",
         "append_blocks",
         "rename_page",
+        "set_page_cover",
+        "set_page_icon",
         "list_trash",
         "trash_page",
         "restore_page",
@@ -744,6 +748,28 @@ fn stdio_exposes_and_routes_database_record_and_block_tools() {
                 "offset": 5
             }),
         ),
+        (
+            17,
+            "set_page_cover",
+            json!({
+                "workspace_id": "ws-1",
+                "page_id": "rec-page-1",
+                "kind": "image",
+                "file_path": "/tmp/example.png",
+                "position": 0.4,
+                "position_x": 0.25,
+                "fit": "contain"
+            }),
+        ),
+        (
+            18,
+            "set_page_icon",
+            json!({
+                "workspace_id": "ws-1",
+                "page_id": "rec-page-1",
+                "icon": "🎁"
+            }),
+        ),
     ];
 
     for (id, name, arguments) in cases {
@@ -759,6 +785,10 @@ fn stdio_exposes_and_routes_database_record_and_block_tools() {
         if name == "read_page" {
             assert_eq!(payload["args"]["limit"], 25);
             assert_eq!(payload["args"]["offset"], 5);
+        }
+        if name == "set_page_cover" {
+            assert_eq!(payload["args"]["fit"], "contain");
+            assert_eq!(payload["args"]["position_x"], 0.25);
         }
     }
 

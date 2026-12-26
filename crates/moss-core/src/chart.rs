@@ -51,6 +51,38 @@ pub struct ChartConfig {
     pub aggregation: Aggregate,
     pub date_bucket: DateBucket,
     pub series_property_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cumulative: bool,
+}
+
+impl ChartConfig {
+    pub fn supports_cumulative(&self) -> bool {
+        matches!(
+            self.kind,
+            ChartType::Line | ChartType::VerticalBar | ChartType::HorizontalBar
+        ) && matches!(self.aggregation, Aggregate::Count | Aggregate::Sum)
+    }
+}
+
+pub(crate) fn apply_cumulative(points: &mut [ChartPoint], config: &ChartConfig) -> Result<()> {
+    if !config.cumulative || !config.supports_cumulative() {
+        return Ok(());
+    }
+    let mut running: BTreeMap<Option<String>, f64> = BTreeMap::new();
+    for point in points.iter_mut() {
+        if point.category_key.is_none() {
+            continue;
+        }
+        if let Some(value) = point.value {
+            let acc = running.entry(point.series_key.clone()).or_insert(0.0);
+            *acc += value;
+            if !acc.is_finite() {
+                return Err(invalid("Chart total is too large."));
+            }
+            point.value = Some(*acc);
+        }
+    }
+    Ok(())
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChartRecord {
@@ -930,7 +962,8 @@ impl Store {
             groups.none.none = Some(Group::default());
             groups.len = 1;
         }
-        let points = groups.into_points(config);
+        let mut points = groups.into_points(config);
+        apply_cumulative(&mut points, config)?;
         let value_format = value.and_then(|p| crate::NumberFormatSpec::from_config(&p.config));
         Ok(ChartProjection {
             config: config.clone(),

@@ -793,6 +793,9 @@ impl State {
             chart.value_property_id = property;
         });
     }
+    pub fn dashboard_chart_cumulative(&mut self, id: &str, cumulative: bool) {
+        self.dashboard_edit_chart(id, |_, chart| chart.cumulative = cumulative);
+    }
     pub fn dashboard_remove_widget(&mut self, id: &str) {
         if let Some((_, _, mut c)) = self.dashboard_target() {
             c.widgets.retain(|w| w.id != id);

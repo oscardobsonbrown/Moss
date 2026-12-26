@@ -21,7 +21,12 @@ pub fn line(edit: &TextEdit, style: TextStyle, t: Theme) -> El {
 }
 
 pub fn link_hit_layer(edit: &TextEdit, style: TextStyle, hidden: &[Span], t: Theme) -> Option<El> {
-    if edit.focused || !edit.marks().iter().any(|mark| mark.mark.link_url().is_some()) {
+    if edit.focused
+        || !edit
+            .marks()
+            .iter()
+            .any(|mark| mark.mark.link_url().is_some())
+    {
         return None;
     }
     // shortcut: Rune consumes primary link presses in editable fields, remove this layer when it can route them.
@@ -48,6 +53,41 @@ pub fn link_hit_layer(edit: &TextEdit, style: TextStyle, hidden: &[Span], t: The
 
 pub fn field(edit: &TextEdit, key: impl Into<String>, placeholder: &str, t: Theme) -> El {
     field_with_style(edit, key, placeholder, TextStyle::new(14., 400.).lh(20.), t)
+}
+
+pub fn search_bar(edit: &TextEdit, key: impl Into<String>, placeholder: &str, t: Theme) -> El {
+    let style = TextStyle::new(15.5, 400.)
+        .family(rune::Family::Sans)
+        .lh(22.);
+    let line_height = style.line_px();
+    let height = 32.;
+    text(edit, style, t)
+        .key(key)
+        .single_line()
+        .grow(1.)
+        .min_w(0.)
+        .h(height)
+        .py((height - line_height) / 2.)
+        .placeholder(placeholder, t.input_hint)
+}
+
+pub fn menu_search(edit: &TextEdit, key: impl Into<String>, placeholder: &str, t: Theme) -> El {
+    let style = TextStyle::new(13., 400.).family(rune::Family::Sans).lh(18.);
+    let line_height = style.line_px();
+    let height = 30.;
+    text(edit, style, t)
+        .key(key)
+        .single_line()
+        .w_full()
+        .h(height)
+        .pl(28.)
+        .pr(8.)
+        .py((height - line_height) / 2.)
+        .radius(6.)
+        .fill(t.sidebar)
+        .border(1., t.line)
+        .focus_within_ring(1., -1., t.blue)
+        .placeholder(placeholder, t.input_hint)
 }
 
 pub fn field_with_style(

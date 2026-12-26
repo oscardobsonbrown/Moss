@@ -1568,6 +1568,22 @@ fn popover_data_main(
         );
     }
 
+    if chart.supports_cumulative() {
+        let t_cum = target.clone();
+        rows = rows.child(
+            toggle_switch_row(
+                format!("graph-toggle-cumulative-{id}"),
+                "Cumulative",
+                chart.cumulative,
+                t,
+            )
+            .on_press_tx(move |s: &mut State, tx| {
+                s.graph_toggle_cumulative(t_cum.clone());
+                tx.instant();
+            }),
+        );
+    }
+
     col()
         .w_full()
         .gap(8.)

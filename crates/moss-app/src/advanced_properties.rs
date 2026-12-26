@@ -10,10 +10,12 @@ pub struct AdvancedDraft {
     pub database_search: TextEdit,
     pub target_database_id: Option<String>,
     pub target_database_name: Option<String>,
+    pub source_database_id: Option<String>,
     pub relation_property_id: Option<String>,
     pub target_property_id: Option<String>,
     pub operation: String,
     pub databases: Vec<Database>,
+    pub incoming_relations: Vec<moss_core::IncomingRelation>,
     pub target_properties: Vec<Property>,
     pub error: Option<String>,
 }
@@ -39,14 +41,30 @@ impl Default for AdvancedDraft {
             database_search: TextEdit::new(""),
             target_database_id: None,
             target_database_name: None,
+            source_database_id: None,
             relation_property_id: None,
             target_property_id: None,
             operation: "count".into(),
             databases: Vec::new(),
+            incoming_relations: Vec::new(),
             target_properties: Vec::new(),
             error: None,
         }
     }
+}
+
+pub(crate) fn rollup_config(draft: &AdvancedDraft) -> Value {
+    let mut cfg = serde_json::Map::new();
+    if let Some(source_db_id) = &draft.source_database_id {
+        cfg.insert("source_database_id".into(), json!(source_db_id));
+    }
+    cfg.insert(
+        "relation_property_id".into(),
+        json!(draft.relation_property_id),
+    );
+    cfg.insert("target_property_id".into(), json!(draft.target_property_id));
+    cfg.insert("operation".into(), json!(draft.operation));
+    Value::Object(cfg)
 }
 
 impl State {
@@ -63,12 +81,14 @@ impl State {
         editor.advanced = AdvancedDraft {
             expression: TextEdit::new(value("expression").as_deref().unwrap_or("")),
             target_database_id: value("target_database_id"),
+            source_database_id: value("source_database_id"),
             relation_property_id: value("relation_property_id"),
             target_property_id: value("target_property_id"),
             operation: value("operation").unwrap_or_else(|| "count".into()),
             ..Default::default()
         };
         let kind = editor.kind;
+        let db_id = editor.database_id.clone();
         let target_db = editor.advanced.target_database_id.clone();
         if kind == PropertyKind::Relation {
             self.search_advanced_databases();
@@ -90,6 +110,13 @@ impl State {
             }
         }
         if kind == PropertyKind::Rollup {
+            let incoming = self
+                .store
+                .incoming_relations_for(&self.workspace.id, &db_id)
+                .unwrap_or_default();
+            if let Some(editor) = self.database_property_editor.as_mut() {
+                editor.advanced.incoming_relations = incoming;
+            }
             self.refresh_advanced_target_properties();
         }
     }
@@ -118,20 +145,20 @@ impl State {
     }
 
     pub fn refresh_advanced_target_properties(&mut self) {
-        let target = self
-            .database_property_editor
-            .as_ref()
-            .and_then(|editor| {
-                let id = editor.advanced.relation_property_id.as_deref()?;
-                self.metadata_database(&editor.database_id)
-                    .or_else(|| self.tab().and_then(|tab| tab.database.as_ref()))?
-                    .properties
-                    .iter()
-                    .find(|p| p.id == id)
-            })
-            .and_then(|p| p.config.get("target_database_id"))
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        let target = self.database_property_editor.as_ref().and_then(|editor| {
+            if let Some(source_db_id) = editor.advanced.source_database_id.as_ref() {
+                return Some(source_db_id.clone());
+            }
+            let id = editor.advanced.relation_property_id.as_deref()?;
+            self.metadata_database(&editor.database_id)
+                .or_else(|| self.tab().and_then(|tab| tab.database.as_ref()))?
+                .properties
+                .iter()
+                .find(|p| p.id == id)
+                .and_then(|p| p.config.get("target_database_id"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
         if let Some(editor) = self.database_property_editor.as_mut() {
             editor.advanced.target_properties.clear();
         }
@@ -144,8 +171,7 @@ impl State {
                         editor.advanced.error = Some("Related database is not available.".into())
                     }
                     Err(error) => {
-                        editor.advanced.error =
-                            Some(format!("Properties are not loaded: {error}"))
+                        editor.advanced.error = Some(format!("Properties are not loaded: {error}"))
                     }
                 }
             }
@@ -166,9 +192,7 @@ impl State {
         let config = match editor.kind {
             PropertyKind::Formula => json!({"expression": draft.expression.text}),
             PropertyKind::Relation => json!({"target_database_id": draft.target_database_id}),
-            PropertyKind::Rollup => {
-                json!({"relation_property_id": draft.relation_property_id, "target_property_id": draft.target_property_id, "operation": draft.operation})
-            }
+            PropertyKind::Rollup => rollup_config(draft),
             _ => return false,
         };
         let relative = editor
@@ -285,9 +309,9 @@ impl State {
         let Some(picker) = self.relation_picker() else {
             return;
         };
-        let result = self
-            .store
-            .search_relation_records(&picker.target_database_id, &picker.search.text, 50);
+        let result =
+            self.store
+                .search_relation_records(&picker.target_database_id, &picker.search.text, 50);
         let picker = self.relation_picker_mut().unwrap();
         match result {
             Ok(records) => {
@@ -347,7 +371,11 @@ impl State {
     }
 
     pub fn discard_relation_picker(&mut self) {
-        if self.cell_picker.as_ref().is_some_and(CellPicker::is_relation) {
+        if self
+            .cell_picker
+            .as_ref()
+            .is_some_and(CellPicker::is_relation)
+        {
             self.cell_picker = None;
         }
     }

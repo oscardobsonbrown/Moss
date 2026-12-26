@@ -149,6 +149,60 @@ impl Preferences {
             .unwrap_or(u8::from(self.start_week_on_monday))
     }
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchPreviewProp {
+    pub name: String,
+    pub value: String,
+    pub pill_color: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchPreview {
+    pub page_id: String,
+    pub title: String,
+    pub icon: String,
+    pub kind: PageKind,
+    pub breadcrumb: String,
+    pub workspace_name: String,
+    pub edited_label: String,
+    pub excerpt: String,
+    pub props: Vec<SearchPreviewProp>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SearchHitMeta {
+    pub path: String,
+    pub bucket: &'static str,
+    pub edited_label: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct SearchUiState {
+    pub show_preview: bool,
+    pub show_filters: bool,
+    pub title_only: bool,
+    pub kind_filter: Option<PageKind>,
+    pub rev: u64,
+    pub paths: std::collections::HashMap<String, String>,
+    pub hit_meta: Vec<SearchHitMeta>,
+    pub preview: Option<SearchPreview>,
+}
+
+impl Default for SearchUiState {
+    fn default() -> Self {
+        Self {
+            show_preview: true,
+            show_filters: false,
+            title_only: false,
+            kind_filter: None,
+            rev: 0,
+            paths: std::collections::HashMap::new(),
+            hit_meta: Vec::new(),
+            preview: None,
+        }
+    }
+}
+
 pub struct State {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub updates: crate::updater::Window,
@@ -207,6 +261,8 @@ pub struct State {
     pub all_workspaces: bool,
     pub search_new_tab: bool,
     pub search_selected: usize,
+    pub search_ui: SearchUiState,
+    pub page_actions_search: TextEdit,
     pub hits: Vec<SearchHit>,
     pub trash: Vec<Page>,
     pub filter: TextEdit,
@@ -229,7 +285,6 @@ pub struct State {
     pub record_peek: Option<RecordPeek>,
     pub new_item_drafts: BTreeMap<String, NewItemDraft>,
     pub pending_empty_items: Vec<String>,
-    pub gallery_settings_open: bool,
     pub database_new_open: bool,
     pub database_property_editor: Option<crate::database_properties::PropertyEditor>,
     pub filter_builder: Option<crate::filter_builder::FilterBuilderState>,
@@ -367,6 +422,8 @@ impl State {
             all_workspaces: false,
             search_new_tab: false,
             search_selected: 0,
+            search_ui: SearchUiState::default(),
+            page_actions_search: TextEdit::new(""),
             hits: vec![],
             trash: vec![],
             filter: TextEdit::new(""),
@@ -389,7 +446,6 @@ impl State {
             record_peek: None,
             new_item_drafts: BTreeMap::new(),
             pending_empty_items: Vec::new(),
-            gallery_settings_open: false,
             database_new_open: false,
             database_property_editor: None,
             filter_builder: None,
@@ -742,7 +798,6 @@ impl State {
             return false;
         }
         self.database_new_open = false;
-        self.gallery_settings_open = false;
         self.property_visibility = None;
         self.undated_open = false;
         self.undated_search = TextEdit::new("");
@@ -887,7 +942,6 @@ impl State {
         if self.cell_picker.is_some() {
             return;
         }
-        self.gallery_settings_open = false;
         self.property_visibility = None;
         self.undated_open = false;
         self.undated_search.focused = false;
@@ -906,7 +960,6 @@ impl State {
         if self.cell_picker.is_some() {
             return;
         }
-        self.gallery_settings_open = false;
         self.property_visibility = None;
         self.undated_open = false;
         self.undated_search.focused = false;
@@ -914,49 +967,303 @@ impl State {
         self.search.focused = true;
         self.all_workspaces = false;
         self.search_new_tab = new_tab;
+        self.search_ui.title_only = false;
+        self.search_ui.kind_filter = None;
+        self.search_ui.preview = None;
         self.modal = Some(Modal::Search);
         self.run_search();
     }
     pub fn run_search(&mut self) {
         self.search_selected =
             usize::from(self.search_new_tab && !self.search.text.trim().is_empty());
-        if self.search.text.trim().is_empty() {
+        let query = self.search.text.trim().to_owned();
+        if query.is_empty() {
             if self.all_workspaces {
                 self.hits.clear();
+                self.search_ui.paths.clear();
+                self.search_ui.hit_meta.clear();
+                self.search_ui.preview = None;
+                self.search_ui.rev = self.search_ui.rev.wrapping_add(1);
                 return;
             }
-            self.hits = self
+            let mut recent: Vec<&Page> = self
                 .pages
                 .iter()
-                .take(30)
+                .filter(|p| self.search_ui.kind_filter.is_none_or(|kind| p.kind == kind))
+                .collect();
+            if recent.len() > 30 {
+                recent.select_nth_unstable_by(30, |a, b| b.updated_at.cmp(&a.updated_at));
+                recent.truncate(30);
+            }
+            recent.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+            self.hits = recent
+                .into_iter()
                 .map(|p| SearchHit {
                     page_id: p.id.clone(),
                     workspace_id: p.workspace_id.clone(),
                     title: p.title.clone(),
                     snippet: String::new(),
                     kind: p.kind,
+                    icon: p.icon.clone(),
+                    parent_id: p.parent_id.clone(),
+                    updated_at: p.updated_at.clone(),
                 })
                 .collect();
+        } else {
+            match self.store.search(
+                &query,
+                if self.all_workspaces {
+                    None
+                } else {
+                    Some(&self.workspace.id)
+                },
+                50,
+            ) {
+                Ok(mut h) => {
+                    let needle = query.to_lowercase();
+                    h.retain(|hit| {
+                        let kind_ok = self
+                            .search_ui
+                            .kind_filter
+                            .is_none_or(|kind| hit.kind == kind);
+                        let title_ok = !self.search_ui.title_only
+                            || hit.title.to_lowercase().contains(&needle);
+                        kind_ok && title_ok
+                    });
+                    h.truncate(30);
+                    self.hits = h;
+                }
+                Err(e) => self.error = Some(e.to_string()),
+            }
+        }
+        self.rebuild_search_paths();
+        self.refresh_search_preview();
+        self.search_ui.rev = self.search_ui.rev.wrapping_add(1);
+    }
+    pub fn set_search_selected(&mut self, index: usize) {
+        let count = self.hits.len() + usize::from(self.search_new_tab);
+        if count == 0 {
+            self.search_selected = 0;
+            self.search_ui.preview = None;
             return;
         }
-        match self.store.search(
-            &self.search.text,
-            if self.all_workspaces {
-                None
-            } else {
-                Some(&self.workspace.id)
-            },
-            30,
-        ) {
-            Ok(h) => self.hits = h,
-            Err(e) => self.error = Some(e.to_string()),
+        let clamped = index.min(count - 1);
+        if self.search_selected != clamped {
+            self.search_selected = clamped;
+            self.refresh_search_preview();
+            self.search_ui.rev = self.search_ui.rev.wrapping_add(1);
         }
     }
+    fn rebuild_search_paths(&mut self) {
+        self.search_ui.paths.clear();
+        self.search_ui.hit_meta.clear();
+        self.search_ui.hit_meta.reserve(self.hits.len());
+        let now = chrono::Local::now();
+        let page_map: std::collections::HashMap<&str, &Page> =
+            self.pages.iter().map(|p| (p.id.as_str(), p)).collect();
+        let ws_map: std::collections::HashMap<&str, &str> = self
+            .workspaces
+            .iter()
+            .map(|w| (w.id.as_str(), w.name.as_str()))
+            .collect();
+        for hit in &self.hits {
+            let mut parts: Vec<String> = Vec::new();
+            let mut parent = hit.parent_id.clone();
+            let mut depth = 0;
+            while let Some(pid) = parent {
+                if depth >= 4 {
+                    break;
+                }
+                depth += 1;
+                if let Some(p) = page_map.get(pid.as_str()) {
+                    let t = if p.title.trim().is_empty() {
+                        "Untitled".to_owned()
+                    } else {
+                        p.title.clone()
+                    };
+                    parts.push(t);
+                    parent = p.parent_id.clone();
+                } else if let Ok(Some(p)) = self.store.get_page(&pid) {
+                    let t = if p.title.trim().is_empty() {
+                        "Untitled".to_owned()
+                    } else {
+                        p.title
+                    };
+                    parts.push(t);
+                    parent = p.parent_id;
+                } else {
+                    break;
+                }
+            }
+            parts.reverse();
+            let path = if parts.is_empty() {
+                ws_map
+                    .get(hit.workspace_id.as_str())
+                    .copied()
+                    .unwrap_or("Workspace")
+                    .to_owned()
+            } else {
+                parts.join(" / ")
+            };
+            let (bucket, edited_label) = format_timestamp_with_now(&hit.updated_at, now);
+            self.search_ui
+                .paths
+                .insert(hit.page_id.clone(), path.clone());
+            self.search_ui.hit_meta.push(SearchHitMeta {
+                path,
+                bucket,
+                edited_label,
+            });
+        }
+    }
+    pub fn refresh_search_preview(&mut self) {
+        if !self.search_ui.show_preview {
+            return;
+        }
+        let offset = usize::from(self.search_new_tab);
+        if self.search_selected < offset {
+            self.search_ui.preview = None;
+            return;
+        }
+        let Some(hit) = self.hits.get(self.search_selected - offset).cloned() else {
+            self.search_ui.preview = None;
+            return;
+        };
+        if self
+            .search_ui
+            .preview
+            .as_ref()
+            .is_some_and(|p| p.page_id == hit.page_id)
+        {
+            return;
+        }
+        let breadcrumb = self
+            .search_ui
+            .paths
+            .get(&hit.page_id)
+            .cloned()
+            .unwrap_or_default();
+        let workspace_name = self
+            .workspaces
+            .iter()
+            .find(|w| w.id == hit.workspace_id)
+            .map(|w| w.name.clone())
+            .unwrap_or_else(|| self.workspace.name.clone());
+        let edited_label = format_relative_edited(&hit.updated_at);
+        let mut props = Vec::new();
+        let mut excerpt = String::new();
+
+        match hit.kind {
+            PageKind::Database => {
+                if let Ok(Some(db)) = self.store.get_database_by_page(&hit.page_id) {
+                    let view_names: Vec<&str> =
+                        db.views.iter().take(4).map(|v| v.name.as_str()).collect();
+                    let count = db.views.len();
+                    let noun = if count == 1 { "view" } else { "views" };
+                    excerpt = if view_names.is_empty() {
+                        format!("{count} {noun}")
+                    } else {
+                        format!("{count} {noun} · {}", view_names.join(", "))
+                    };
+                }
+            }
+            PageKind::Record => {
+                if let Ok(Some(record)) = self.store.get_record_by_page(&hit.page_id) {
+                    if let Ok(Some(db)) = self.store.get_database(&record.database_id) {
+                        for prop in db
+                            .properties
+                            .iter()
+                            .filter(|p| p.kind != PropertyKind::Title)
+                        {
+                            if props.len() >= 3 {
+                                break;
+                            }
+                            let Some(val) = record.values.get(&prop.id) else {
+                                continue;
+                            };
+                            let (display, pill_color) = match prop.kind {
+                                PropertyKind::Status | PropertyKind::Select => {
+                                    let text = val.as_str().unwrap_or("").trim();
+                                    if text.is_empty() {
+                                        continue;
+                                    }
+                                    let color = moss_core::resolved_option_color(prop, text);
+                                    (text.to_owned(), Some(color.to_owned()))
+                                }
+                                PropertyKind::Date => {
+                                    let text = val
+                                        .as_str()
+                                        .or_else(|| val.get("start").and_then(|v| v.as_str()))
+                                        .unwrap_or("")
+                                        .trim();
+                                    if text.is_empty() {
+                                        continue;
+                                    }
+                                    (text.to_owned(), None)
+                                }
+                                PropertyKind::Number => match val {
+                                    serde_json::Value::Number(n) => (n.to_string(), None),
+                                    serde_json::Value::String(s) if !s.trim().is_empty() => {
+                                        (s.trim().to_owned(), None)
+                                    }
+                                    _ => continue,
+                                },
+                                PropertyKind::Text | PropertyKind::Url | PropertyKind::Email => {
+                                    let text = val.as_str().unwrap_or("").trim();
+                                    if text.is_empty() {
+                                        continue;
+                                    }
+                                    (text.chars().take(40).collect(), None)
+                                }
+                                _ => continue,
+                            };
+                            props.push(SearchPreviewProp {
+                                name: prop.name.clone(),
+                                value: display,
+                                pill_color,
+                            });
+                        }
+                    }
+                }
+                if let Ok(blocks) = self.store.get_blocks(&hit.page_id) {
+                    excerpt = blocks_excerpt(&blocks);
+                }
+            }
+            PageKind::Document => {
+                if let Ok(blocks) = self.store.get_blocks(&hit.page_id) {
+                    excerpt = blocks_excerpt(&blocks);
+                }
+            }
+        }
+        if excerpt.is_empty()
+            && !hit.snippet.trim().is_empty()
+            && hit.snippet.trim() != hit.title.trim()
+        {
+            excerpt = hit.snippet.trim().chars().take(200).collect();
+        }
+        self.search_ui.preview = Some(SearchPreview {
+            page_id: hit.page_id,
+            title: if hit.title.trim().is_empty() {
+                "Untitled".into()
+            } else {
+                hit.title
+            },
+            icon: hit.icon,
+            kind: hit.kind,
+            breadcrumb,
+            workspace_name,
+            edited_label,
+            excerpt,
+            props,
+        });
+    }
     pub fn open_search_hit(&mut self, index: usize) {
+        self.open_search_hit_in_tab(index, self.search_new_tab);
+    }
+    pub fn open_search_hit_in_tab(&mut self, index: usize, new_tab: bool) {
         let Some(hit) = self.hits.get(index).cloned() else {
             return;
         };
-        let new_tab = self.search_new_tab;
         if hit.workspace_id == self.workspace.id {
             self.open_page(&hit.page_id, new_tab);
             if self.modal == Some(Modal::Search) && self.error.is_some() {
@@ -1062,6 +1369,67 @@ pub fn display_value(v: &Value) -> String {
         }
         _ => v.to_string(),
     }
+}
+
+pub fn blocks_excerpt(blocks: &[Block]) -> String {
+    let mut out = String::new();
+    for block in blocks {
+        let trimmed = block.text.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(trimmed);
+        if out.chars().count() >= 220 {
+            break;
+        }
+    }
+    if out.chars().count() > 220 {
+        let mut s: String = out.chars().take(219).collect();
+        s.push('…');
+        s
+    } else {
+        out
+    }
+}
+
+pub fn format_timestamp_with_now(
+    updated_at: &str,
+    now: chrono::DateTime<chrono::Local>,
+) -> (&'static str, String) {
+    let Ok(dt) = chrono::DateTime::parse_from_rfc3339(updated_at) else {
+        return ("Older", String::new());
+    };
+    let local = dt.with_timezone(&chrono::Local);
+    let delta = now.signed_duration_since(local);
+    let days = (now.date_naive() - local.date_naive()).num_days();
+    let bucket = if days <= 0 {
+        "Today"
+    } else if days <= 7 {
+        "Past week"
+    } else if days <= 30 {
+        "Past 30 days"
+    } else {
+        "Older"
+    };
+    let edited = if delta.num_minutes() < 1 {
+        "Edited just now".into()
+    } else if delta.num_minutes() < 60 {
+        format!("Edited {}m ago", delta.num_minutes())
+    } else if delta.num_hours() < 24 && local.date_naive() == now.date_naive() {
+        format!("Edited {}h ago", delta.num_hours())
+    } else if delta.num_days() < 7 {
+        format!("Edited {}d ago", delta.num_days().max(1))
+    } else {
+        format!("Edited {}", local.format("%-d %b"))
+    };
+    (bucket, edited)
+}
+
+pub fn format_relative_edited(updated_at: &str) -> String {
+    format_timestamp_with_now(updated_at, chrono::Local::now()).1
 }
 
 impl Drop for State {

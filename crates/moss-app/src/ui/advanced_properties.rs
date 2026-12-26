@@ -170,12 +170,39 @@ pub fn editor_fields(s: &State, t: Theme) -> Option<El> {
                     choice(
                         format!("rollup-relation-{id}"),
                         &p.name,
-                        draft.relation_property_id.as_deref() == Some(&id),
+                        draft.source_database_id.is_none()
+                            && draft.relation_property_id.as_deref() == Some(&id),
                         t,
                     )
                     .on_press_tx(move |s: &mut State, tx| {
                         if let Some(editor) = &mut s.database_property_editor {
+                            editor.advanced.source_database_id = None;
                             editor.advanced.relation_property_id = Some(id.clone());
+                            editor.advanced.target_property_id = None;
+                        }
+                        s.refresh_advanced_target_properties();
+                        tx.instant();
+                    })
+                }))
+                .children(draft.incoming_relations.iter().map(|inc| {
+                    let src_db_id = inc.source_database_id.clone();
+                    let rel_id = inc.relation_property_id.clone();
+                    let label = format!(
+                        "{} · {}",
+                        inc.source_database_name, inc.relation_property_name
+                    );
+                    let selected = draft.source_database_id.as_deref() == Some(src_db_id.as_str())
+                        && draft.relation_property_id.as_deref() == Some(rel_id.as_str());
+                    choice(
+                        format!("rollup-incoming-{src_db_id}-{rel_id}"),
+                        &label,
+                        selected,
+                        t,
+                    )
+                    .on_press_tx(move |s: &mut State, tx| {
+                        if let Some(editor) = &mut s.database_property_editor {
+                            editor.advanced.source_database_id = Some(src_db_id.clone());
+                            editor.advanced.relation_property_id = Some(rel_id.clone());
                             editor.advanced.target_property_id = None;
                         }
                         s.refresh_advanced_target_properties();

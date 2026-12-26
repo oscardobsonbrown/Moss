@@ -1034,6 +1034,16 @@ fn validate_with_assets(p: &Payload, assets: &HashSet<&str>) -> Result<(), Archi
                         return Err(invalid("external relation target is unsupported"));
                     }
                 }
+            } else if prop.kind == PropertyKind::Rollup {
+                if let Some(source) = prop
+                    .config
+                    .get("source_database_id")
+                    .and_then(Value::as_str)
+                {
+                    if !dbs.contains_key(source) {
+                        return Err(invalid("external rollup source is unsupported"));
+                    }
+                }
             }
         }
     }

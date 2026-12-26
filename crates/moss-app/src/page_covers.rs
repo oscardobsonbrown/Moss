@@ -1,10 +1,10 @@
 use crate::state::State;
-use moss_core::{Page, PageCover, Store};
+use moss_core::{CoverFit, Page, PageCover, Store};
 use rune::{Image, ImageCache, TextEdit, Tx, Waker};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
-    sync::mpsc,
+    sync::{Arc, Mutex, mpsc},
 };
 
 pub const DEFAULT_GRADIENT: (&str, &str) = ("#acc7df", "#efd3c2");
@@ -16,6 +16,7 @@ pub struct CoverEditor {
     pub expected: Option<PageCover>,
     pub draft: Option<PageCover>,
     pub reposition: bool,
+    pub drag_start: (f32, f32),
     pub gradient_picker: bool,
     pub gradient_start: TextEdit,
     pub gradient_end: TextEdit,
@@ -33,7 +34,7 @@ pub struct CoverState {
     pub gallery_viewport: [f32; 4],
     editor_generation: u64,
     image_tx: Option<mpsc::SyncSender<(String, PathBuf)>>,
-    image_worker: Option<std::thread::JoinHandle<()>>,
+    image_workers: Vec<std::thread::JoinHandle<()>>,
     cache: Option<ImageCache>,
     wake: Option<Waker>,
     pending_images: BTreeSet<String>,
@@ -64,34 +65,68 @@ impl CoverState {
     }
     pub fn set_waker(&mut self, wake: Waker) {
         self.image_tx.take();
-        if let Some(worker) = self.image_worker.take() {
+        for worker in self.image_workers.drain(..) {
             let _ = worker.join();
         }
         self.cache = Some(ImageCache::new(wake.clone()));
         self.wake = Some(wake.clone());
         let (tx, rx) = mpsc::channel();
-        let (image_tx, image_rx) = mpsc::sync_channel::<(String, PathBuf)>(2);
-        let results = tx.clone();
-        self.image_worker = Some(std::thread::spawn(move || {
-            while let Ok((asset, db)) = image_rx.recv() {
-                let result = Store::open_read_only(db)
-                    .and_then(|store| store.read_cover_image(&asset))
-                    .map_err(|e| e.to_string());
-                if results.send(CoverResult::Loaded(asset, result)).is_err() {
-                    break;
+        let (image_tx, image_rx) = mpsc::sync_channel::<(String, PathBuf)>(64);
+        let shared_rx = Arc::new(Mutex::new(image_rx));
+        for _ in 0..2 {
+            let rx = Arc::clone(&shared_rx);
+            let results = tx.clone();
+            let wake = wake.clone();
+            self.image_workers.push(std::thread::spawn(move || {
+                loop {
+                    let next = {
+                        let Ok(guard) = rx.lock() else { break };
+                        guard.recv()
+                    };
+                    let Ok((asset, data_dir)) = next else { break };
+                    let result = moss_core::read_cover_image_bytes(&data_dir, &asset)
+                        .map_err(|e| e.to_string());
+                    if results.send(CoverResult::Loaded(asset, result)).is_err() {
+                        break;
+                    }
+                    wake();
                 }
-                wake();
-            }
-        }));
+            }));
+        }
         self.image_tx = Some(image_tx);
         self.result_tx = Some(tx);
         self.result_rx = Some(rx);
+    }
+
+    pub(crate) fn wake_if_unloaded(&self, asset: &str, tx: &mut Tx) {
+        if !self.images.contains_key(asset)
+            && !self.pending_images.contains(asset)
+            && !self.image_errors.contains_key(asset)
+        {
+            tx.wake_after(std::time::Duration::ZERO);
+            if let Some(wake) = &self.wake {
+                wake();
+            }
+        }
+    }
+
+    pub(crate) fn wake_for_viewport(&self, tx: &mut Tx) {
+        if self.gallery_covers.values().any(|(asset, _)| {
+            !self.images.contains_key(asset)
+                && !self.pending_images.contains(asset)
+                && !self.image_errors.contains_key(asset)
+        }) {
+            tx.wake_after(std::time::Duration::ZERO);
+            if let Some(wake) = &self.wake {
+                wake();
+            }
+        }
     }
 }
 impl Drop for CoverState {
     fn drop(&mut self) {
         self.image_tx.take();
-        if let Some(worker) = self.image_worker.take() {
+        for worker in self.image_workers.drain(..) {
             let _ = worker.join();
         }
     }
@@ -132,6 +167,7 @@ impl State {
             expected: page.cover.clone(),
             draft: page.cover.clone(),
             reposition: false,
+            drag_start: (0.5, 0.5),
             gradient_picker: false,
             gradient_start: TextEdit::new(start),
             gradient_end: TextEdit::new(end),
@@ -248,6 +284,58 @@ impl State {
             editor.error = None;
         }
         self.save_cover_draft();
+    }
+    pub fn set_cover_fit(&mut self, fit: CoverFit) {
+        let next = {
+            let Some(editor) = &mut self.page_cover.editor else {
+                return;
+            };
+            let current = editor.draft.as_ref().or(editor.expected.as_ref());
+            match current {
+                Some(PageCover::Image {
+                    asset,
+                    position,
+                    position_x,
+                    ..
+                }) => {
+                    if fit == CoverFit::Fill {
+                        editor.reposition = false;
+                    }
+                    Some(PageCover::Image {
+                        asset: asset.clone(),
+                        position: *position,
+                        position_x: *position_x,
+                        fit,
+                    })
+                }
+                _ => return,
+            }
+        };
+        self.set_cover_draft(next);
+    }
+    pub fn set_cover_focal(&mut self, x: f32, y: f32) {
+        let x = x.clamp(0., 1.);
+        let y = y.clamp(0., 1.);
+        let save_immediately = {
+            let Some(editor) = &mut self.page_cover.editor else {
+                return;
+            };
+            let Some(PageCover::Image {
+                position,
+                position_x,
+                ..
+            }) = &mut editor.draft
+            else {
+                return;
+            };
+            *position_x = x;
+            *position = y;
+            editor.error = None;
+            !editor.reposition
+        };
+        if save_immediately {
+            self.save_cover_draft();
+        }
     }
     pub fn save_cover_draft(&mut self) {
         let Some(editor) = &self.page_cover.editor else {
@@ -796,7 +884,7 @@ pub(crate) fn sync_saved_image_assets(
         }
     }
 }
-pub fn poll(s: &mut State, _time: f64, _tx: &mut Tx) -> bool {
+pub fn poll(s: &mut State, _time: f64, tx: &mut Tx) -> bool {
     let mut wanted = Vec::new();
     if let Some(tab) = s.tab() {
         if let Some(PageCover::Image { asset, .. }) = &tab.page.cover {
@@ -842,13 +930,57 @@ pub fn poll(s: &mut State, _time: f64, _tx: &mut Tx) -> bool {
             .filter(|view| view.kind == moss_core::ViewKind::Gallery)
         {
             let viewport = s.page_cover.gallery_viewport;
-            wanted.extend(s.page_cover.gallery_covers.iter().filter(|(id, (asset, rect))| {
-                let preview = view.config.get("gallery_preview").and_then(serde_json::Value::as_str);
-                let shows_cover = preview == Some("page_cover") || (matches!(preview, None | Some("page_content")) && tab.gallery_previews.get(*id).is_none_or(|text| text.trim().is_empty()));
-                shows_cover && matches!(tab.gallery_covers.get(*id), Some(PageCover::Image { asset: current, .. }) if current == asset)
-                    && rect[0] < viewport[0] + viewport[2] && rect[0] + rect[2] > viewport[0]
-                    && rect[1] < viewport[1] + viewport[3] && rect[1] + rect[3] > viewport[1]
-            }).take(12).map(|(_, (asset, _))| asset.clone()));
+            let has_viewport = viewport[2] > 0. && viewport[3] > 0.;
+            let overscan = 200.;
+            let preview = view
+                .config
+                .get("gallery_preview")
+                .and_then(serde_json::Value::as_str);
+            // Pass 1: prioritize cards currently intersecting the viewport (+ overscan).
+            // Pass 2: queue remaining covers on the bounded Gallery page (<= 100) so pagination,
+            // filtering, search, or skipped layout callbacks can never leave a card stuck blank.
+            let mut deferred = Vec::new();
+            let mut queued_count = 0usize;
+            for record in &tab.records {
+                let preview_text = tab
+                    .gallery_previews
+                    .get(&record.id)
+                    .map(String::as_str)
+                    .unwrap_or("");
+                let cover = tab.gallery_covers.get(&record.id);
+                if !crate::ui::gallery::shows_cover(preview, cover.is_some(), preview_text) {
+                    continue;
+                }
+                let Some(PageCover::Image { asset, .. }) = cover else {
+                    continue;
+                };
+                let visible = has_viewport
+                    && s.page_cover.gallery_covers.get(&record.id).is_some_and(
+                        |(drawn_asset, rect)| {
+                            drawn_asset == asset
+                                && rect[0] < viewport[0] + viewport[2]
+                                && rect[0] + rect[2] > viewport[0]
+                                && rect[1] < viewport[1] + viewport[3] + overscan
+                                && rect[1] + rect[3] > viewport[1] - overscan
+                        },
+                    );
+                if visible {
+                    wanted.push(asset.clone());
+                    queued_count += 1;
+                    if queued_count >= 100 {
+                        break;
+                    }
+                } else if deferred.len() < 100 {
+                    deferred.push(asset.clone());
+                }
+            }
+            for asset in deferred {
+                if queued_count >= 100 {
+                    break;
+                }
+                wanted.push(asset);
+                queued_count += 1;
+            }
         }
     }
     let current_gallery_ids: BTreeSet<_> = s
@@ -876,6 +1008,7 @@ pub fn poll(s: &mut State, _time: f64, _tx: &mut Tx) -> bool {
                 .projection_for(&db.id, &db.views[view].id)
             {
                 let viewport = s.database_views.board_ui.viewport;
+                let overscan = 200.;
                 wanted.extend(
                     s.database_views
                         .board_ui
@@ -885,10 +1018,10 @@ pub fn poll(s: &mut State, _time: f64, _tx: &mut Tx) -> bool {
                             projection.covers.contains_key(*id)
                                 && rect[0] < viewport[0] + viewport[2]
                                 && rect[0] + rect[2] > viewport[0]
-                                && rect[1] < viewport[1] + viewport[3]
-                                && rect[1] + rect[3] > viewport[1]
+                                && rect[1] < viewport[1] + viewport[3] + overscan
+                                && rect[1] + rect[3] > viewport[1] - overscan
                         })
-                        .take(12)
+                        .take(100)
                         .map(|(_, (asset, _))| asset.clone()),
                 );
             }
@@ -896,6 +1029,7 @@ pub fn poll(s: &mut State, _time: f64, _tx: &mut Tx) -> bool {
     }
     collect_wanted_icon_assets(s, &mut wanted);
     let keep: BTreeSet<_> = wanted.iter().cloned().collect();
+    let mut overflowed = false;
     for asset in wanted {
         if s.page_cover.images.contains_key(&asset)
             || s.page_cover.image_errors.contains_key(&asset)
@@ -906,17 +1040,22 @@ pub fn poll(s: &mut State, _time: f64, _tx: &mut Tx) -> bool {
         let Some(sender) = &s.page_cover.image_tx else {
             continue;
         };
-        match sender.try_send((asset.clone(), s.path.join("workspace.sqlite3"))) {
+        match sender.try_send((asset.clone(), s.path.clone())) {
             Ok(()) => {
                 s.page_cover.pending_images.insert(asset);
             }
-            Err(mpsc::TrySendError::Full(_)) => {}
+            Err(mpsc::TrySendError::Full(_)) => {
+                overflowed = true;
+            }
             Err(mpsc::TrySendError::Disconnected(_)) => {
                 s.page_cover
                     .image_errors
                     .insert(asset, "Image worker stopped.".into());
             }
         }
+    }
+    if overflowed {
+        tx.wake_after(std::time::Duration::from_millis(16));
     }
     let mut results = Vec::new();
     if let Some(rx) = &s.page_cover.result_rx {
@@ -933,7 +1072,7 @@ pub fn poll(s: &mut State, _time: f64, _tx: &mut Tx) -> bool {
                 match result {
                     Ok(bytes) => {
                         if let Some(cache) = &s.page_cover.cache {
-                            if s.page_cover.images.len() >= 64 {
+                            if s.page_cover.images.len() >= 128 {
                                 if let Some(key) = s
                                     .page_cover
                                     .images
@@ -1080,10 +1219,7 @@ pub fn poll(s: &mut State, _time: f64, _tx: &mut Tx) -> bool {
                         && e.draft == expected
                 }) {
                     match result {
-                        Ok(asset) => s.set_cover_draft(Some(PageCover::Image {
-                            asset,
-                            position: 0.5,
-                        })),
+                        Ok(asset) => s.set_cover_draft(Some(PageCover::image(asset, 0.5))),
                         Err(error) => {
                             s.page_cover.editor.as_mut().unwrap().error =
                                 Some(format!("Image is not imported: {error}"))
@@ -1093,10 +1229,19 @@ pub fn poll(s: &mut State, _time: f64, _tx: &mut Tx) -> bool {
             }
         }
     }
+    let mut decode_failed = Vec::new();
     for (asset, image) in &s.page_cover.images {
-        if image.is_ready() && s.page_cover.ready_images.insert(asset.clone()) {
+        if let Some(err) = image.error() {
+            decode_failed.push((asset.clone(), err.to_string()));
+        } else if image.is_ready() && s.page_cover.ready_images.insert(asset.clone()) {
             changed = true;
         }
+    }
+    for (asset, err) in decode_failed {
+        s.page_cover.images.remove(&asset);
+        s.page_cover.ready_images.remove(&asset);
+        s.page_cover.image_errors.insert(asset, err);
+        changed = true;
     }
     s.page_cover
         .ready_images
@@ -1190,28 +1335,17 @@ mod tests {
             130,
         ];
         let asset = rt.state.store.import_cover_image(&png).unwrap();
-        rt.update(|s, _| {
-            s.set_cover_draft(Some(PageCover::Image {
-                asset: asset.clone(),
-                position: 0.5,
-            }))
-        });
+        rt.update(|s, _| s.set_cover_draft(Some(PageCover::image(asset.clone(), 0.5))));
         rt.frame(1. / 60.);
         click(&mut rt, "cover-reposition");
         if let Some(editor) = &mut rt.state.page_cover.editor {
-            editor.draft = Some(PageCover::Image {
-                asset: asset.clone(),
-                position: 0.9,
-            });
+            editor.draft = Some(PageCover::image(asset.clone(), 0.9));
         }
         rt.frame(1. / 60.);
         click(&mut rt, "cover-position-cancel");
         assert_eq!(
             rt.state.tab().unwrap().page.cover,
-            Some(PageCover::Image {
-                asset,
-                position: 0.5
-            })
+            Some(PageCover::image(asset, 0.5))
         );
         assert!(!rt.state.page_cover.editor.as_ref().unwrap().reposition);
         drop(rt);
@@ -1451,10 +1585,7 @@ mod tests {
             130,
         ];
         let asset = state.store.import_cover_image(&png).unwrap();
-        state.tabs[state.active].page.cover = Some(PageCover::Image {
-            asset: asset.clone(),
-            position: 0.5,
-        });
+        state.tabs[state.active].page.cover = Some(PageCover::image(asset.clone(), 0.5));
         std::fs::remove_file(path.join("cover-assets").join(&asset)).unwrap();
         state.page_cover.set_waker(Arc::new(|| {}));
         let mut rt = Runtime::new(state, crate::ui::view, (1000., 800.), Env::default());
@@ -1584,6 +1715,144 @@ mod tests {
                 end: "#abcdef".into(),
             })
         );
+        drop(rt);
+        let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn gallery_poll_loads_more_than_twelve_visible_covers_without_starvation() {
+        use std::time::{Duration, Instant};
+
+        let path = std::env::temp_dir().join(format!("moss-gallery-many-{}", moss_core::new_id()));
+        let mut state = State::open(path.clone(), None).unwrap();
+        state.page_cover.set_waker(std::sync::Arc::new(|| {}));
+        let workspace = state.workspace.id.clone();
+
+        let title_id = moss_core::new_id();
+        let db_page = state
+            .store
+            .create_database_page(
+                &workspace,
+                None,
+                "GalleryMany",
+                "",
+                moss_core::Database {
+                    id: moss_core::new_id(),
+                    page_id: String::new(),
+                    name: "GalleryMany".into(),
+                    properties: vec![moss_core::Property {
+                        id: title_id,
+                        name: "Name".into(),
+                        kind: moss_core::PropertyKind::Title,
+                        config: serde_json::json!({}),
+                    }],
+                    views: vec![moss_core::DatabaseView {
+                        id: moss_core::new_id(),
+                        name: "Gallery".into(),
+                        kind: moss_core::ViewKind::Gallery,
+                        query: moss_core::RecordQuery::default(),
+                        config: serde_json::json!({
+                            "gallery_card_size": "small",
+                            "gallery_preview": "page_cover"
+                        }),
+                    }],
+                },
+            )
+            .unwrap();
+        let db = state
+            .store
+            .get_database_by_page(&db_page.id)
+            .unwrap()
+            .unwrap();
+
+        let base_png: [u8; 69] = [
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+            8, 2, 0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 156, 99, 248, 207,
+            192, 0, 0, 3, 1, 1, 0, 201, 254, 146, 239, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96,
+            130,
+        ];
+        let png_with_tag = |tag: u8| {
+            let chunk_type = *b"tEXt";
+            let data = [b'i', b'd', 0, b'A' + tag];
+            let mut crc = 0xFFFF_FFFFu32;
+            for byte in chunk_type.iter().chain(data.iter()) {
+                crc ^= u32::from(*byte);
+                for _ in 0..8 {
+                    crc = if crc & 1 != 0 {
+                        (crc >> 1) ^ 0xEDB8_8320
+                    } else {
+                        crc >> 1
+                    };
+                }
+            }
+            crc ^= 0xFFFF_FFFF;
+            let mut out = Vec::with_capacity(base_png.len() + 16);
+            out.extend_from_slice(&base_png[..57]);
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            out.extend_from_slice(&chunk_type);
+            out.extend_from_slice(&data);
+            out.extend_from_slice(&crc.to_be_bytes());
+            out.extend_from_slice(&base_png[57..]);
+            out
+        };
+
+        let mut expected_assets = Vec::new();
+        for idx in 0..18u8 {
+            let record = state
+                .store
+                .create_record(&db.id, &format!("Item {idx}"), &BTreeMap::new())
+                .unwrap();
+            let record_page = state.store.ensure_record_page(&record.id).unwrap();
+            let png = png_with_tag(idx);
+            let digest = state.store.import_cover_image(&png).unwrap();
+            state
+                .store
+                .set_page_cover_if_unchanged(
+                    &workspace,
+                    &record_page.id,
+                    &None,
+                    Some(PageCover::image(digest.clone(), 0.5)),
+                )
+                .unwrap();
+            expected_assets.push((record.id, digest));
+        }
+
+        state.open_page(&db_page.id, true);
+        state.page_cover.gallery_viewport = [0., 0., 1600., 1200.];
+        for (index, (record_id, asset)) in expected_assets.iter().enumerate() {
+            let col = (index % 6) as f32;
+            let row = (index / 6) as f32;
+            state.page_cover.gallery_covers.insert(
+                record_id.clone(),
+                (asset.clone(), [col * 230., row * 170., 220., 125.]),
+            );
+        }
+
+        let mut rt = rune::Runtime::new(
+            state,
+            crate::ui::view,
+            (1600., 1200.),
+            rune::Env::new(false, 1.),
+        );
+        rt.poll = Some(crate::poll);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            rt.frame(1. / 60.);
+            if expected_assets
+                .iter()
+                .all(|(_, asset)| rt.state.page_cover.images.contains_key(asset))
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        for (_, asset) in &expected_assets {
+            assert!(
+                rt.state.page_cover.images.contains_key(asset),
+                "expected visible gallery cover asset {asset} to load"
+            );
+        }
+
         drop(rt);
         let _ = std::fs::remove_dir_all(path);
     }

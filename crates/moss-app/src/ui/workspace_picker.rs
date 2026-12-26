@@ -1,4 +1,7 @@
-use super::theme::{Theme, label};
+use super::{
+    menu, phosphor,
+    theme::{Theme, label},
+};
 use crate::state::State;
 use rune::*;
 
@@ -34,25 +37,41 @@ pub fn popup(s: &State, t: Theme) -> El {
                         .color(t.text)
                         .truncate(),
                 )
-                .child(label("Local workspace", t.muted)),
+                .child(
+                    text("Local workspace")
+                        .font(TextStyle::new(11.5, 400.).family(Family::Sans).lh(15.))
+                        .color(t.muted),
+                ),
         );
     let settings = item("workspace-settings", "Settings", t)
         .child(
             el().key("workspace-settings-icon")
                 .size(20., 24.)
                 .center()
-                .child(rune::icon(&super::phosphor::GEAR_SIX, 16.).color(t.muted)),
+                .child(rune::icon(&phosphor::GEAR_SIX, 16.).color(t.muted)),
         )
-        .child(label("Settings", t.text).key("workspace-settings-label"))
+        .child(
+            text("Settings")
+                .key("workspace-settings-label")
+                .font(TextStyle::new(13.5, 400.).family(Family::Sans).lh(19.))
+                .color(t.text)
+                .grow(1.),
+        )
+        .child(menu::shortcut("⌘,", t))
         .on_press(|s: &mut State| s.open_settings());
     let trash = item("workspace-trash", "Trash", t)
         .child(
             el().key("workspace-trash-icon")
                 .size(20., 24.)
                 .center()
-                .child(rune::icon(&super::phosphor::TRASH, 16.).color(t.muted)),
+                .child(rune::icon(&phosphor::TRASH, 16.).color(t.muted)),
         )
-        .child(label("Trash", t.text).key("workspace-trash-label"))
+        .child(
+            text("Trash")
+                .key("workspace-trash-label")
+                .font(TextStyle::new(13.5, 400.).family(Family::Sans).lh(19.))
+                .color(t.text),
+        )
         .on_press(|s: &mut State| s.open_trash());
     let list = col()
         .key("workspace-list")
@@ -60,7 +79,7 @@ pub fn popup(s: &State, t: Theme) -> El {
         .min_h(0.)
         .max_h(260.)
         .shrink()
-        .gap(2.)
+        .gap(1.)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
@@ -70,6 +89,11 @@ pub fn popup(s: &State, t: Theme) -> El {
             item(format!("workspace-{id}"), &workspace.name, t)
                 .role("menuitemradio")
                 .checked(checked)
+                .fill(if checked {
+                    t.selected
+                } else {
+                    Color::TRANSPARENT
+                })
                 .child(
                     el().key(format!("workspace-icon-{id}"))
                         .size(20., 24.)
@@ -83,13 +107,15 @@ pub fn popup(s: &State, t: Theme) -> El {
                         )),
                 )
                 .child(
-                    label(&workspace.name, t.text)
+                    text(&workspace.name)
                         .key(format!("workspace-name-{id}"))
+                        .font(TextStyle::new(13.5, 400.).family(Family::Sans).lh(19.))
+                        .color(t.text)
                         .min_w(0.)
                         .grow(1.)
                         .truncate(),
                 )
-                .children(checked.then(|| rune::icon(&super::phosphor::CHECK, 16.).color(t.muted)))
+                .children(checked.then(|| rune::icon(&phosphor::CHECK, 15.).color(t.text)))
                 .on_press_tx(move |s: &mut State, tx| {
                     tx.instant();
                     s.switch_workspace(&id);
@@ -100,9 +126,14 @@ pub fn popup(s: &State, t: Theme) -> El {
             el().key("workspace-create-icon")
                 .size(20., 24.)
                 .center()
-                .child(rune::icon(&super::phosphor::PLUS, 16.).color(t.muted)),
+                .child(rune::icon(&phosphor::PLUS, 16.).color(t.blue)),
         )
-        .child(label("New workspace", t.text).key("workspace-create-label"))
+        .child(
+            text("New workspace")
+                .key("workspace-create-label")
+                .font(TextStyle::new(13.5, 400.).family(Family::Sans).lh(19.))
+                .color(t.blue),
+        )
         .on_press(|s: &mut State| s.open_create_workspace());
     col()
         .key("workspace-menu")
@@ -111,9 +142,13 @@ pub fn popup(s: &State, t: Theme) -> El {
         .min_h(0.)
         .padding(4.)
         .fill(t.menu)
-        .radius(10.)
+        .radius(menu::RADIUS)
         .border(1., t.line)
-        .shadow(4., 16., Color::BLACK.alpha(0.18))
+        .shadow(
+            8.,
+            28.,
+            Color::BLACK.alpha(if t.dark { 0.42 } else { 0.14 }),
+        )
         .role("menu")
         .label("Workspaces")
         .focus_group()
@@ -125,13 +160,14 @@ pub fn popup(s: &State, t: Theme) -> El {
                 .w_full()
                 .min_h(0.)
                 .shrink()
+                .gap(1.)
                 .instant_changes()
                 .child(header)
                 .child(rule(t))
                 .child(settings)
                 .child(trash)
                 .child(rule(t))
-                .child(label("On this Mac", t.muted).px(8.).py(6.))
+                .child(menu::section("On this Mac", true, t))
                 .child(list)
                 .child(rule(t))
                 .child(create)
@@ -533,20 +569,21 @@ fn create_icon_picker(s: &State, t: Theme) -> El {
 }
 
 fn rule(t: Theme) -> El {
-    el().h(1.).w_full().fill(t.line).my(6.)
+    menu::divider(t)
 }
 
 fn item(key: impl Into<String>, name: &str, t: Theme) -> El {
     row()
         .key(key)
         .w_full()
-        .h(30.)
+        .h(menu::ROW_HEIGHT)
         .px(8.)
         .gap(8.)
         .center_y()
-        .radius(5.)
-        .hover(t.hover)
-        .press(t.selected)
+        .radius(6.)
+        .hover(super::sidebar_actions::row_hover(t))
+        .hover_motion(Anim::INSTANT, Anim::INSTANT)
+        .press(super::sidebar_actions::row_press(t))
         .role("menuitem")
         .label(name)
         .focusable(true)

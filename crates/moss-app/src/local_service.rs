@@ -415,6 +415,7 @@ fn dispatch(
     let Some(handle) = handle else {
         return Response::error("Workspace is unavailable in this Moss session");
     };
+    let preloaded = preload_request_image(&request);
     let (send, recv) = mpsc::sync_channel(1);
     let presence = presence.clone();
     let stop = stop.clone();
@@ -422,7 +423,7 @@ fn dispatch(
         let result = if stop.load(Ordering::Acquire) {
             Response::error("Moss local service stopped")
         } else {
-            process(state, &request, &presence)
+            process_with_preloaded(state, &request, &presence, &preloaded)
         };
         let _ = send.send(result);
     });
@@ -430,6 +431,38 @@ fn dispatch(
         .unwrap_or_else(|_| {
             Response::error("Moss did not respond; the operation outcome is unknown")
         })
+}
+
+enum PreloadedImage {
+    None,
+    Cover(String, Result<moss_core::ValidatedImage, String>),
+    Icon(String, Result<moss_core::ValidatedImage, String>),
+}
+
+fn preload_request_image(request: &Request) -> PreloadedImage {
+    match request.method.as_str() {
+        "set_page_cover" => {
+            if request.args.get("kind").and_then(Value::as_str) == Some("image")
+                && let Some(path) = request.args.get("file_path").and_then(Value::as_str)
+            {
+                return PreloadedImage::Cover(
+                    path.to_owned(),
+                    moss_core::ValidatedImage::from_file(Path::new(path)),
+                );
+            }
+            PreloadedImage::None
+        }
+        "set_page_icon" => {
+            if let Some(path) = request.args.get("file_path").and_then(Value::as_str) {
+                return PreloadedImage::Icon(
+                    path.to_owned(),
+                    moss_core::prepare_icon_image_from_file(Path::new(path)),
+                );
+            }
+            PreloadedImage::None
+        }
+        _ => PreloadedImage::None,
+    }
 }
 
 fn within_subtree(store: &moss_core::Store, page_id: &str, root: &str) -> Result<bool, String> {
@@ -879,8 +912,23 @@ fn build_appended_block(
     Ok(block)
 }
 
+#[cfg(test)]
 fn process(s: &mut State, request: &Request, presence: &Presence) -> Response {
-    fn run(s: &mut State, request: &Request, presence: &Presence) -> Result<Value, String> {
+    process_with_preloaded(s, request, presence, &PreloadedImage::None)
+}
+
+fn process_with_preloaded(
+    s: &mut State,
+    request: &Request,
+    presence: &Presence,
+    preloaded: &PreloadedImage,
+) -> Response {
+    fn run(
+        s: &mut State,
+        request: &Request,
+        presence: &Presence,
+        preloaded: &PreloadedImage,
+    ) -> Result<Value, String> {
         let workspace = &request.workspace_id;
         if s.workspace.id != *workspace {
             return Err("Workspace mismatch".into());
@@ -1034,6 +1082,8 @@ fn process(s: &mut State, request: &Request, presence: &Presence) -> Response {
                 | "reply_comment"
                 | "resolve_comment"
                 | "rename_page"
+                | "set_page_cover"
+                | "set_page_icon"
                 | "trash_page"
                 | "restore_page"
         );
@@ -1089,6 +1139,255 @@ fn process(s: &mut State, request: &Request, presence: &Presence) -> Response {
                     s.update_child_page(&updated);
                     s.refresh_pages();
                     Ok(json!({"page":updated}))
+                }
+                "set_page_cover" => {
+                    if s.page_cover
+                        .editor
+                        .as_ref()
+                        .is_some_and(|editor| editor.page_id == page_id)
+                    {
+                        return Err(
+                            "The page cover is being edited in Moss; retry after closing the cover editor"
+                                .into(),
+                        );
+                    }
+                    let expected = match args.get("expected_cover") {
+                        None | Some(Value::Null) => page.cover.clone(),
+                        Some(val) if val.get("kind").and_then(Value::as_str) == Some("none") => {
+                            None
+                        }
+                        Some(val) => {
+                            let parsed: moss_core::PageCover = serde_json::from_value(val.clone())
+                                .map_err(|e| format!("Invalid expected_cover: {e}"))?;
+                            Some(parsed)
+                        }
+                    };
+                    if page.cover != expected {
+                        return Err("Cover changed; read the page again".into());
+                    }
+                    let kind = field("kind")?;
+                    let has_field = |name: &str| args.get(name).is_some_and(|v| !v.is_null());
+                    if kind != "image"
+                        && (has_field("file_path")
+                            || has_field("position")
+                            || has_field("position_x")
+                            || has_field("fit"))
+                    {
+                        return Err(
+                            "Only 'image' covers accept 'file_path', 'position', 'position_x', or 'fit'"
+                                .into(),
+                        );
+                    }
+                    if kind != "color" && has_field("color") {
+                        return Err("Only 'color' covers accept 'color'".into());
+                    }
+                    if kind != "gradient" && (has_field("start") || has_field("end")) {
+                        return Err("Only 'gradient' covers accept 'start' or 'end'".into());
+                    }
+                    let (next_cover, asset_digest) = match kind {
+                        "none" => (None, None),
+                        "color" => {
+                            let color = field("color")?.trim().to_ascii_lowercase();
+                            (Some(moss_core::PageCover::Color { color }), None)
+                        }
+                        "gradient" => {
+                            let start = field("start")?.trim().to_ascii_lowercase();
+                            let end = field("end")?.trim().to_ascii_lowercase();
+                            (Some(moss_core::PageCover::Gradient { start, end }), None)
+                        }
+                        "image" => {
+                            let parse_unit = |name: &str| -> Result<Option<f32>, String> {
+                                match args.get(name) {
+                                    None | Some(Value::Null) => Ok(None),
+                                    Some(val) => {
+                                        let pos = val.as_f64().ok_or_else(|| {
+                                            format!(
+                                                "Cover '{name}' must be a number between 0.0 and 1.0"
+                                            )
+                                        })?;
+                                        if !pos.is_finite() || !(0.0..=1.0).contains(&pos) {
+                                            return Err(format!(
+                                                "Cover '{name}' must be between 0.0 and 1.0"
+                                            ));
+                                        }
+                                        Ok(Some(pos as f32))
+                                    }
+                                }
+                            };
+                            let parsed_position = parse_unit("position")?;
+                            let parsed_position_x = parse_unit("position_x")?;
+                            let parsed_fit = match args.get("fit") {
+                                None | Some(Value::Null) => None,
+                                Some(val) => {
+                                    let raw = val.as_str().ok_or(
+                                        "Cover 'fit' must be 'cover', 'contain', or 'fill'",
+                                    )?;
+                                    Some(match raw {
+                                        "cover" => moss_core::CoverFit::Cover,
+                                        "contain" => moss_core::CoverFit::Contain,
+                                        "fill" => moss_core::CoverFit::Fill,
+                                        other => {
+                                            return Err(format!(
+                                                "Unsupported cover fit '{other}'; expected 'cover', 'contain', or 'fill'"
+                                            ));
+                                        }
+                                    })
+                                }
+                            };
+                            let file_path = match args.get("file_path") {
+                                None | Some(Value::Null) => None,
+                                Some(Value::String(s)) if !s.trim().is_empty() => Some(s.as_str()),
+                                Some(_) => {
+                                    return Err(
+                                        "Cover 'file_path' must be a non-empty string".into()
+                                    );
+                                }
+                            };
+                            let (digest, default_pos, default_pos_x, default_fit) =
+                                if let Some(path) = file_path {
+                                    let validated = match preloaded {
+                                        PreloadedImage::Cover(loaded_path, result)
+                                            if loaded_path == path =>
+                                        {
+                                            result.clone()?
+                                        }
+                                        _ => moss_core::ValidatedImage::from_file(Path::new(path))?,
+                                    };
+                                    let digest = s
+                                        .store
+                                        .store_validated_image(&validated)
+                                        .map_err(|e| e.to_string())?;
+                                    s.page_cover.image_errors.remove(&digest);
+                                    (digest, 0.5_f32, 0.5_f32, moss_core::CoverFit::Cover)
+                                } else if let Some(moss_core::PageCover::Image {
+                                    asset,
+                                    position,
+                                    position_x,
+                                    fit,
+                                }) = &page.cover
+                                {
+                                    (asset.clone(), *position, *position_x, *fit)
+                                } else {
+                                    return Err(
+                                    "Cover 'file_path' is required when setting a new image cover"
+                                        .into(),
+                                );
+                                };
+                            (
+                                Some(moss_core::PageCover::Image {
+                                    asset: digest.clone(),
+                                    position: parsed_position.unwrap_or(default_pos),
+                                    position_x: parsed_position_x.unwrap_or(default_pos_x),
+                                    fit: parsed_fit.unwrap_or(default_fit),
+                                }),
+                                Some(digest),
+                            )
+                        }
+                        other => {
+                            return Err(format!(
+                                "Unsupported cover kind '{other}'; expected 'image', 'color', 'gradient', or 'none'"
+                            ));
+                        }
+                    };
+                    let updated = s
+                        .store
+                        .set_page_cover_if_unchanged(workspace, page_id, &expected, next_cover)
+                        .map_err(|e| e.to_string())?;
+                    for tab in &mut s.tabs {
+                        if tab.page.id == updated.id {
+                            tab.page.cover = updated.cover.clone();
+                            tab.page.updated_at = updated.updated_at.clone();
+                        }
+                        for record in &tab.records {
+                            if record.page_id.as_deref() == Some(updated.id.as_str()) {
+                                if let Some(cover) = &updated.cover {
+                                    tab.gallery_covers.insert(record.id.clone(), cover.clone());
+                                } else {
+                                    tab.gallery_covers.remove(&record.id);
+                                }
+                            }
+                        }
+                    }
+                    if let Some(peek) = &mut s.record_peek
+                        && peek.page.id == updated.id
+                    {
+                        peek.page.cover = updated.cover.clone();
+                        peek.page.updated_at = updated.updated_at.clone();
+                    }
+                    s.keep_draft_for_page(page_id);
+                    s.database_views.board.invalidate();
+                    s.external_refresh_pending = true;
+                    Ok(json!({"page": updated, "asset": asset_digest}))
+                }
+                "set_page_icon" => {
+                    if s.page_icon_picker
+                        .as_ref()
+                        .is_some_and(|picker| picker.page_id == page_id)
+                    {
+                        return Err(
+                            "The page icon is being edited in Moss; retry after closing the icon picker"
+                                .into(),
+                        );
+                    }
+                    let expected = match args.get("expected_icon") {
+                        None | Some(Value::Null) => page.icon.as_str(),
+                        Some(Value::String(expected)) => expected.as_str(),
+                        Some(_) => return Err("expected_icon must be a string or null".into()),
+                    };
+                    if page.icon != expected {
+                        return Err("Icon changed; read the page again".into());
+                    }
+                    let icon_arg = match args.get("icon") {
+                        None | Some(Value::Null) => None,
+                        Some(Value::String(val)) => Some(val.as_str()),
+                        Some(_) => return Err("icon must be a string or null".into()),
+                    };
+                    let file_path = match args.get("file_path") {
+                        None | Some(Value::Null) => None,
+                        Some(Value::String(val)) => Some(val.as_str()),
+                        Some(_) => return Err("file_path must be a string or null".into()),
+                    };
+                    let (new_icon, asset_digest) = match (icon_arg, file_path) {
+                        (Some(_), Some(_)) => {
+                            return Err("Provide either 'icon' or 'file_path', not both".into());
+                        }
+                        (None, None) => {
+                            return Err(
+                                "Provide 'icon' (emoji or empty string) or 'file_path'".into()
+                            );
+                        }
+                        (Some(icon), None) => (
+                            icon.to_owned(),
+                            moss_core::custom_icon_asset(icon).map(str::to_owned),
+                        ),
+                        (None, Some(path)) => {
+                            let prepared = match preloaded {
+                                PreloadedImage::Icon(loaded_path, result)
+                                    if loaded_path == path =>
+                                {
+                                    result.clone()?
+                                }
+                                _ => moss_core::prepare_icon_image_from_file(Path::new(path))?,
+                            };
+                            let digest = s
+                                .store
+                                .store_validated_image(&prepared)
+                                .map_err(|e| e.to_string())?;
+                            s.page_cover.image_errors.remove(&digest);
+                            (moss_core::format_custom_icon(&digest), Some(digest))
+                        }
+                    };
+                    let updated = s
+                        .store
+                        .set_page_icon_if_unchanged(workspace, page_id, expected, &new_icon)
+                        .map_err(|e| e.to_string())?;
+                    s.propagate_page_icon(updated.clone());
+                    s.keep_draft_for_page(page_id);
+                    s.database_views.board.invalidate();
+                    s.database_views.calendar.invalidate();
+                    s.refresh_pages();
+                    s.external_refresh_pending = true;
+                    Ok(json!({"page": updated, "asset": asset_digest}))
                 }
                 "trash_page" | "restore_page" => {
                     let expected: moss_core::Page = serde_json::from_value(
@@ -1914,7 +2213,7 @@ fn process(s: &mut State, request: &Request, presence: &Presence) -> Response {
         }
         result
     }
-    match run(s, request, presence) {
+    match run(s, request, presence, preloaded) {
         Ok(value) => Response::ok(value),
         Err(error) => Response::error(error),
     }
@@ -2812,6 +3111,353 @@ mod tests {
         );
         assert!(to_root.ok, "{:?}", to_root.result);
         assert!(to_root.result["page"]["parent_id"].is_null());
+
+        drop(s);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    const TEST_PNG_1X1: &[u8] = &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2,
+        0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 0,
+        3, 1, 1, 0, 201, 254, 146, 239, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+
+    #[test]
+    fn set_page_cover_and_icon_sync_gallery_and_guard_active_editors() {
+        let root =
+            PathBuf::from("/tmp").join(format!("mcp-cover-icon-{}", uuid::Uuid::new_v4().simple()));
+        let mut s = State::open(root.clone(), None).unwrap();
+        let presence = Arc::new(Mutex::new(HashMap::new()));
+        let ws = s.workspace.id.clone();
+
+        let call = |s: &mut State, method: &str, args: Value| {
+            let req = Request {
+                token: String::new(),
+                session_id: "session".into(),
+                actor_name: "Agent".into(),
+                workspace_id: ws.clone(),
+                method: method.into(),
+                args,
+            };
+            let preloaded = preload_request_image(&req);
+            process_with_preloaded(s, &req, &presence, &preloaded)
+        };
+
+        let img_path = root.join("cover.png");
+        fs::write(&img_path, TEST_PNG_1X1).unwrap();
+
+        let db_res = call(
+            &mut s,
+            "create_database",
+            json!({"parent_id": null, "title": "Wishlist"}),
+        );
+        assert!(db_res.ok, "{:?}", db_res.result);
+        let db_page_id = db_res.result["page"]["id"].as_str().unwrap().to_owned();
+
+        let rec_res = call(
+            &mut s,
+            "create_record",
+            json!({"page_id": db_page_id, "title": "Leather Jacket"}),
+        );
+        assert!(rec_res.ok, "{:?}", rec_res.result);
+        let rec_id = rec_res.result["record"]["id"].as_str().unwrap().to_owned();
+        let rec_page_id = rec_res.result["page"]["id"].as_str().unwrap().to_owned();
+
+        // Open the database in a tab so live gallery_covers and record_icons sync can be verified.
+        s.open_page(&db_page_id, true);
+        assert!(!s.tab().unwrap().gallery_covers.contains_key(&rec_id));
+
+        // Setting an image cover with expected_cover={"kind":"none"} succeeds and updates live gallery_covers.
+        let cover_res = call(
+            &mut s,
+            "set_page_cover",
+            json!({
+                "page_id": rec_page_id,
+                "kind": "image",
+                "file_path": img_path.to_str().unwrap(),
+                "position": 0.35,
+                "expected_cover": {"kind": "none"}
+            }),
+        );
+        assert!(cover_res.ok, "{:?}", cover_res.result);
+        let digest = cover_res.result["asset"].as_str().unwrap().to_owned();
+        assert_eq!(s.store.read_cover_image(&digest).unwrap(), TEST_PNG_1X1);
+        assert_eq!(
+            s.tab().unwrap().gallery_covers.get(&rec_id),
+            Some(&moss_core::PageCover::image(digest.clone(), 0.35))
+        );
+
+        // Update fit and horizontal focal point in place without re-uploading file_path.
+        let fit_res = call(
+            &mut s,
+            "set_page_cover",
+            json!({
+                "page_id": rec_page_id,
+                "kind": "image",
+                "fit": "contain",
+                "position_x": 0.25,
+                "expected_cover": {"kind": "image", "asset": digest, "position": 0.35}
+            }),
+        );
+        assert!(fit_res.ok, "{:?}", fit_res.result);
+        assert_eq!(
+            s.tab().unwrap().gallery_covers.get(&rec_id),
+            Some(&moss_core::PageCover::Image {
+                asset: digest.clone(),
+                position: 0.35,
+                position_x: 0.25,
+                fit: moss_core::CoverFit::Contain,
+            })
+        );
+        assert_eq!(fit_res.result["page"]["cover"]["fit"], "contain");
+        assert_eq!(fit_res.result["page"]["cover"]["position_x"], 0.25);
+
+        // Invalid fit and position_x are rejected.
+        assert!(
+            !call(
+                &mut s,
+                "set_page_cover",
+                json!({
+                    "page_id": rec_page_id,
+                    "kind": "image",
+                    "fit": "zoom"
+                })
+            )
+            .ok
+        );
+        assert!(
+            !call(
+                &mut s,
+                "set_page_cover",
+                json!({
+                    "page_id": rec_page_id,
+                    "kind": "image",
+                    "position_x": -0.1
+                })
+            )
+            .ok
+        );
+        // Reset back to default fit & position_x so downstream expected_cover check stays accurate.
+        let reset_res = call(
+            &mut s,
+            "set_page_cover",
+            json!({
+                "page_id": rec_page_id,
+                "kind": "image",
+                "fit": "cover",
+                "position_x": 0.5
+            }),
+        );
+        assert!(reset_res.ok, "{:?}", reset_res.result);
+
+        // Stale expected_cover is rejected cleanly.
+        assert!(
+            !call(
+                &mut s,
+                "set_page_cover",
+                json!({
+                    "page_id": rec_page_id,
+                    "kind": "color",
+                    "color": "#112233",
+                    "expected_cover": {"kind": "none"}
+                })
+            )
+            .ok
+        );
+
+        // Invalid fields (bad position, relative path, extra field on wrong kind) are rejected.
+        assert!(
+            !call(
+                &mut s,
+                "set_page_cover",
+                json!({
+                    "page_id": rec_page_id,
+                    "kind": "image",
+                    "file_path": img_path.to_str().unwrap(),
+                    "position": 1.5
+                })
+            )
+            .ok
+        );
+        assert!(
+            !call(
+                &mut s,
+                "set_page_cover",
+                json!({
+                    "page_id": rec_page_id,
+                    "kind": "image",
+                    "file_path": "relative.png"
+                })
+            )
+            .ok
+        );
+        assert!(
+            !call(
+                &mut s,
+                "set_page_cover",
+                json!({
+                    "page_id": rec_page_id,
+                    "kind": "color",
+                    "color": "#112233",
+                    "file_path": img_path.to_str().unwrap()
+                })
+            )
+            .ok
+        );
+
+        // Active cover editor on the target page blocks MCP cover edits.
+        let rec_page = s.store.get_page(&rec_page_id).unwrap().unwrap();
+        s.open_page_cover(&rec_page, "anchor");
+        assert!(
+            !call(
+                &mut s,
+                "set_page_cover",
+                json!({
+                    "page_id": rec_page_id,
+                    "kind": "none"
+                })
+            )
+            .ok
+        );
+        assert!(s.finish_page_cover());
+
+        // Switching to gradient and then removing cover updates gallery_covers.
+        let grad_res = call(
+            &mut s,
+            "set_page_cover",
+            json!({
+                "page_id": rec_page_id,
+                "kind": "gradient",
+                "start": "#ACC7DF",
+                "end": "#EFD3C2",
+                "expected_cover": {"kind": "image", "asset": digest, "position": 0.35}
+            }),
+        );
+        assert!(grad_res.ok, "{:?}", grad_res.result);
+        assert_eq!(
+            s.tab().unwrap().gallery_covers.get(&rec_id),
+            Some(&moss_core::PageCover::Gradient {
+                start: "#acc7df".into(),
+                end: "#efd3c2".into(),
+            })
+        );
+        let clear_res = call(
+            &mut s,
+            "set_page_cover",
+            json!({
+                "page_id": rec_page_id,
+                "kind": "none"
+            }),
+        );
+        assert!(clear_res.ok, "{:?}", clear_res.result);
+        assert!(!s.tab().unwrap().gallery_covers.contains_key(&rec_id));
+
+        // set_page_icon sets emoji on database and record pages, propagates live record_icons, and checks expected_icon.
+        let db_icon = call(
+            &mut s,
+            "set_page_icon",
+            json!({
+                "page_id": db_page_id,
+                "icon": "🎁"
+            }),
+        );
+        assert!(db_icon.ok, "{:?}", db_icon.result);
+        assert_eq!(db_icon.result["page"]["icon"], "🎁");
+
+        let rec_icon = call(
+            &mut s,
+            "set_page_icon",
+            json!({
+                "page_id": rec_page_id,
+                "icon": "🧥",
+                "expected_icon": ""
+            }),
+        );
+        assert!(rec_icon.ok, "{:?}", rec_icon.result);
+        assert_eq!(
+            s.tab()
+                .unwrap()
+                .record_icons
+                .get(&rec_id)
+                .map(String::as_str),
+            Some("🧥")
+        );
+
+        // Stale expected_icon or conflicting icon + file_path is rejected.
+        assert!(
+            !call(
+                &mut s,
+                "set_page_icon",
+                json!({
+                    "page_id": rec_page_id,
+                    "icon": "🎁",
+                    "expected_icon": ""
+                })
+            )
+            .ok
+        );
+        assert!(
+            !call(
+                &mut s,
+                "set_page_icon",
+                json!({
+                    "page_id": rec_page_id,
+                    "icon": "🎁",
+                    "file_path": img_path.to_str().unwrap()
+                })
+            )
+            .ok
+        );
+
+        // Custom image icon upload via file_path stores an asset:<sha256> icon.
+        let custom_icon = call(
+            &mut s,
+            "set_page_icon",
+            json!({
+                "page_id": rec_page_id,
+                "file_path": img_path.to_str().unwrap(),
+                "expected_icon": "🧥"
+            }),
+        );
+        assert!(custom_icon.ok, "{:?}", custom_icon.result);
+        let icon_digest = custom_icon.result["asset"].as_str().unwrap();
+        assert_eq!(
+            custom_icon.result["page"]["icon"],
+            format!("asset:{icon_digest}")
+        );
+        assert_eq!(
+            s.tab()
+                .unwrap()
+                .record_icons
+                .get(&rec_id)
+                .map(String::as_str),
+            Some(format!("asset:{icon_digest}").as_str())
+        );
+
+        // Active icon picker blocks MCP icon edits; closing it allows clearing the icon.
+        s.open_page_icon_picker(&rec_page_id, "anchor");
+        assert!(
+            !call(
+                &mut s,
+                "set_page_icon",
+                json!({
+                    "page_id": rec_page_id,
+                    "icon": ""
+                })
+            )
+            .ok
+        );
+        s.page_icon_picker = None;
+        let cleared_icon = call(
+            &mut s,
+            "set_page_icon",
+            json!({
+                "page_id": rec_page_id,
+                "icon": ""
+            }),
+        );
+        assert!(cleared_icon.ok, "{:?}", cleared_icon.result);
+        assert_eq!(cleared_icon.result["page"]["icon"], "");
 
         drop(s);
         fs::remove_dir_all(root).unwrap();

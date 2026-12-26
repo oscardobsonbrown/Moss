@@ -173,6 +173,7 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                         e.pane = match e.kind {
                             ViewKind::Board => ViewPane::BoardLayout,
                             ViewKind::Calendar => ViewPane::CalendarLayout,
+                            ViewKind::Gallery => ViewPane::GalleryLayout,
                             _ => ViewPane::Layout,
                         };
                     }
@@ -578,6 +579,36 @@ pub fn popup(s: &State, t: Theme) -> Option<El> {
                                 ),
                         ),
                 );
+        }
+        ViewPane::GalleryLayout => {
+            body = body
+                .child(
+                    item("gallery-layout-back", "Back", "", &menu::BACK, t.text, t).on_press_tx(
+                        |s: &mut State, tx| {
+                            if let Some(e) = &mut s.view_management {
+                                e.pane = ViewPane::Main;
+                            }
+                            tx.instant();
+                        },
+                    ),
+                )
+                .child(
+                    item(
+                        "gallery-layout-type",
+                        "Layout",
+                        "Gallery",
+                        super::view_icons::icon(ViewKind::Gallery),
+                        t.text,
+                        t,
+                    )
+                    .on_press_tx(|s: &mut State, tx| {
+                        if let Some(e) = &mut s.view_management {
+                            e.pane = ViewPane::Layout;
+                        }
+                        tx.instant();
+                    }),
+                )
+                .children(super::gallery::layout_controls(s, t));
         }
         ViewPane::CalendarLayout => {
             let tab = s.tab()?;

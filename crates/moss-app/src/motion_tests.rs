@@ -210,11 +210,11 @@ fn pointer_gallery_and_undated_popovers_fade_outside_instant_content() {
     assert!(rt.state.select_database_view(4));
     rt.invalidate();
     rt.frame(0.);
-    click(&mut rt, "gallery-settings-button");
-    let start = opacity(&rt, "gallery-settings");
+    click(&mut rt, "db-view-settings");
+    let start = opacity(&rt, "view-management-menu");
     assert!(start < 0.95);
     rt.frame(0.05);
-    assert!(opacity(&rt, "gallery-settings") > start);
+    assert!(opacity(&rt, "view-management-menu") > start);
     drop(rt);
     std::fs::remove_dir_all(path).unwrap();
     let (mut rt, path) = fixture(true);
@@ -234,7 +234,7 @@ fn pointer_gallery_and_undated_popovers_fade_outside_instant_content() {
 #[test]
 fn keyboard_gallery_and_undated_popovers_open_instantly() {
     for (view, button, panel) in [
-        (4, "gallery-settings-button", "gallery-settings"),
+        (4, "db-view-settings", "view-management-menu"),
         (2, "calendar-no-date", "calendar-no-date-panel"),
     ] {
         let (mut rt, path) = fixture(true);
@@ -247,7 +247,13 @@ fn keyboard_gallery_and_undated_popovers_open_instantly() {
             press(&mut rt, Key::Tab);
             press(&mut rt, Key::End);
             for _ in 0..30 {
-                if rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some(button)) { break; }
+                if rt
+                    .elements()
+                    .iter()
+                    .any(|e| e.focused && e.key.as_deref() == Some(button))
+                {
+                    break;
+                }
                 press(&mut rt, Key::Up);
             }
         }
