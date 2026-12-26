@@ -3,7 +3,7 @@ use crate::{
     board_interaction::{DropZone, MenuTarget},
     state::{State, Tab},
 };
-use moss_core::{Database, PageCover, PropertyKind, Record, board::BoardProjection};
+use moss_core::{CoverFit, Database, PageCover, PropertyKind, Record, board::BoardProjection};
 use rune::*;
 use serde_json::Value;
 use std::rc::Rc;
@@ -83,7 +83,8 @@ fn preview(
                 .w_full()
                 .h(104.)
                 .padding(12.)
-                .clip_rounded(0.)
+                .corners([10., 10., 0., 0.])
+                .clip_corners([10., 10., 0., 0.])
                 .fill(t.sidebar)
                 .child(
                     t.label(
@@ -104,7 +105,8 @@ fn preview(
                 .key(format!("board-preview-{}", record.id))
                 .w_full()
                 .h(112.)
-                .clip_rounded(0.)
+                .corners([10., 10., 0., 0.])
+                .clip_corners([10., 10., 0., 0.])
                 .fill(t.sidebar);
             match cover {
                 PageCover::Color { color } => {
@@ -120,26 +122,46 @@ fn preview(
                         frame = frame.gradient(a, b);
                     }
                 }
-                PageCover::Image { asset, position } => {
+                PageCover::Image {
+                    asset,
+                    position,
+                    position_x,
+                    fit,
+                } => {
+                    if *fit == CoverFit::Contain {
+                        frame = frame.fill(Color::WHITE);
+                    }
                     let id = record.id.clone();
                     let asset_copy = asset.clone();
                     if !floating {
-                        frame = frame.on_drawn_layout_tx(move |s: &mut State, r, tx| {
-                            s.database_views
-                                .board_ui
-                                .covers
-                                .insert(id.clone(), (asset_copy.clone(), r));
-                            tx.live_only();
-                        });
+                        frame = frame.child(
+                            el().key(format!("board-cover-track-{}-{asset}", record.id))
+                                .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                                .inert()
+                                .on_drawn_layout_tx(move |s: &mut State, r, tx| {
+                                    s.database_views
+                                        .board_ui
+                                        .covers
+                                        .insert(id.clone(), (asset_copy.clone(), r));
+                                    s.page_cover.wake_if_unloaded(&asset_copy, tx);
+                                    tx.live_only();
+                                }),
+                        );
                     }
                     if let Some(image) = s.page_cover.images.get(asset) {
                         if let Some([iw, ih]) = image.size() {
-                            let scale = (w / iw as f32).max(112. / ih as f32);
-                            let iw = iw as f32 * scale;
-                            let ih = ih as f32 * scale;
+                            let layout = super::page_cover::image_layout(
+                                w,
+                                112.,
+                                iw,
+                                ih,
+                                *fit,
+                                *position_x,
+                                *position,
+                            );
                             frame = frame.child(
-                                el().absolute((w - iw) / 2., -(ih - 112.) * position.clamp(0., 1.))
-                                    .size(iw, ih)
+                                el().absolute(layout.x, layout.y)
+                                    .size(layout.width, layout.height)
                                     .pixels(image.pixels()),
                             );
                         }

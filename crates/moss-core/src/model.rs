@@ -50,13 +50,65 @@ impl PageSettings {
     }
 }
 
+/// How a cover image fits inside its banner or card frame.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CoverFit {
+    /// Scale to fill the frame and crop overflow along the focal point.
+    #[default]
+    Cover,
+    /// Scale to show the whole image inside the frame without cropping.
+    Contain,
+    /// Stretch to fill the frame on both axes.
+    Fill,
+}
+impl CoverFit {
+    pub fn is_default(&self) -> bool {
+        *self == Self::Cover
+    }
+}
+
+fn default_cover_position() -> f32 {
+    0.5
+}
+fn is_default_cover_position_x(value: &f32) -> bool {
+    (*value - 0.5).abs() < 1e-6
+}
+
 /// A page banner. Managed image identifiers are lowercase SHA-256 digests.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PageCover {
-    Color { color: String },
-    Gradient { start: String, end: String },
-    Image { asset: String, position: f32 },
+    Color {
+        color: String,
+    },
+    Gradient {
+        start: String,
+        end: String,
+    },
+    Image {
+        asset: String,
+        #[serde(default = "default_cover_position")]
+        position: f32,
+        #[serde(
+            default = "default_cover_position",
+            skip_serializing_if = "is_default_cover_position_x"
+        )]
+        position_x: f32,
+        #[serde(default, skip_serializing_if = "CoverFit::is_default")]
+        fit: CoverFit,
+    },
+}
+impl PageCover {
+    /// Construct an image cover with default cover fit and centered horizontal focus.
+    pub fn image(asset: String, position: f32) -> Self {
+        Self::Image {
+            asset,
+            position,
+            position_x: 0.5,
+            fit: CoverFit::Cover,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

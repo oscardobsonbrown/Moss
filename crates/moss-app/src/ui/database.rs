@@ -165,11 +165,21 @@ pub fn view(s: &State, t: Theme, width: f32) -> El {
             let viewport = if kind == Some(ViewKind::Board) {
                 viewport.on_drawn_layout_tx(|s: &mut State, r, tx| {
                     s.database_views.board_ui.viewport = r;
+                    if let Some((asset, _)) =
+                        s.database_views.board_ui.covers.values().find(|(a, _)| {
+                            !s.page_cover.images.contains_key(a)
+                                && !s.page_cover.image_errors.contains_key(a)
+                        })
+                    {
+                        let asset = asset.clone();
+                        s.page_cover.wake_if_unloaded(&asset, tx);
+                    }
                     tx.live_only();
                 })
             } else if is_gallery {
                 viewport.on_drawn_layout_tx(|s: &mut State, r, tx| {
                     s.page_cover.gallery_viewport = r;
+                    s.page_cover.wake_for_viewport(tx);
                     tx.live_only();
                 })
             } else {

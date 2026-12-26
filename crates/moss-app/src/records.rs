@@ -202,7 +202,6 @@ impl State {
             tab.calendar_month = old_calendar;
             return false;
         }
-        self.gallery_settings_open = false;
         self.database_property_editor = None;
         self.database_new_open = false;
         self.property_visibility = None;

@@ -201,7 +201,10 @@ fn gallery_settings_merge_latest_view_config_and_keep_other_edits() {
     newer.views[4].config = json!({"unrelated": "keep", "gallery_preview": "none"});
     newer.views.swap(0, 4);
     rt.state.store.save_database(&newer).unwrap();
-    click(&mut rt, "gallery-settings-button");
+    click(&mut rt, "db-view-settings");
+    rt.frame(0.5);
+    click(&mut rt, "view-layout");
+    rt.frame(0.5);
     click(&mut rt, "gallery-size-small");
     let saved = rt.state.store.get_database(&old.id).unwrap().unwrap();
     assert_eq!(
@@ -232,9 +235,12 @@ fn gallery_setting_rejects_view_changed_in_another_window() {
     let id = db.views[4].id.clone();
     db.views[4].kind = ViewKind::Table;
     rt.state.store.save_database(&db).unwrap();
-    click(&mut rt, "gallery-settings-button");
+    click(&mut rt, "db-view-settings");
+    rt.frame(0.5);
+    click(&mut rt, "view-layout");
+    rt.frame(0.5);
     click(&mut rt, "gallery-size-small");
-    assert!(rt.state.gallery_settings_open);
+    assert!(rt.state.view_management.is_some());
     assert!(rt.state.error.as_deref().unwrap().contains("not saved"));
     let saved = rt.state.store.get_database(&db.id).unwrap().unwrap();
     assert_eq!(

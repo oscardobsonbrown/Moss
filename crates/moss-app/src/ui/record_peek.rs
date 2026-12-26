@@ -44,6 +44,32 @@ pub fn center(s: &State, cx: &Cx<State>, t: Theme) -> Option<El> {
     } else {
         panel(s, cx, t)
     };
+    let repositioning = s
+        .page_cover
+        .editor
+        .as_ref()
+        .is_some_and(|editor| editor.reposition);
+    let dialog = contents
+        .key("record-peek-center")
+        .w_full()
+        .max_w(800.)
+        .h_full()
+        .max_h(760.)
+        .radius(8.)
+        .clip_rounded(8.)
+        .border(1., t.line)
+        .shadow(12., 40., Color::BLACK.alpha(0.18))
+        .role("dialog")
+        .label("Record page")
+        .transition(super::motion::modal());
+    let dialog = if repositioning {
+        dialog
+    } else {
+        dialog.modal(true, |s: &mut State| {
+            s.dismiss_cell_picker();
+            s.close_peek();
+        })
+    };
     Some(
         el().key("record-peek-scrim")
             .pin(Some(0.), Some(0.), Some(0.), Some(0.))
@@ -54,24 +80,7 @@ pub fn center(s: &State, cx: &Cx<State>, t: Theme) -> Option<El> {
                 s.dismiss_cell_picker();
                 s.close_peek();
             })
-            .child(
-                contents
-                    .key("record-peek-center")
-                    .w_full()
-                    .max_w(800.)
-                    .h_full()
-                    .max_h(760.)
-                    .radius(8.)
-                    .border(1., t.line)
-                    .shadow(12., 40., Color::BLACK.alpha(0.18))
-                    .role("dialog")
-                    .label("Record page")
-                    .transition(super::motion::modal())
-                    .modal(true, |s: &mut State| {
-                        s.dismiss_cell_picker();
-                        s.close_peek();
-                    }),
-            ),
+            .child(dialog),
     )
 }
 

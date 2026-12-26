@@ -20,7 +20,7 @@ mod editor;
 mod editor_colors;
 pub(crate) mod editor_layout;
 mod filter_builder;
-mod gallery;
+pub(crate) mod gallery;
 mod graph_block;
 mod history;
 mod icons;
@@ -247,7 +247,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     .children(text_toolbar::view(s, cx, t).map(El::raise))
     .children(database_new::menu(s, t).map(El::raise))
     .children(database::undated_overlay(s, t).map(El::raise))
-    .children(gallery::settings(s, t).map(El::raise))
     .children(property_controls::cell_picker_popup(s, t).map(El::raise))
     .children(property_visibility::overlay(s, t).map(El::raise))
     .children(overlays::overlay(s, t).map(El::raise))

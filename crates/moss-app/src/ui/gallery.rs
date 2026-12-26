@@ -1,6 +1,6 @@
 use super::theme::{Theme, button};
 use crate::state::{State, Tab};
-use moss_core::{Database, PageCover, PropertyKind, Record, ViewKind};
+use moss_core::{CoverFit, Database, PageCover, PropertyKind, Record, ViewKind};
 use rune::*;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -29,11 +29,29 @@ impl CardSize {
     }
 }
 
+pub(crate) fn shows_cover(preview: Option<&str>, has_cover: bool, preview_text: &str) -> bool {
+    match preview {
+        Some("page_cover") => true,
+        Some("page_content") => has_cover && preview_text.trim().is_empty(),
+        None => has_cover,
+        _ => false,
+    }
+}
+
 fn page_preview(config: &Value) -> bool {
     matches!(
         config.get("gallery_preview").and_then(Value::as_str),
         None | Some("page_content") | Some("page_cover")
     )
+}
+
+fn card_fit(config: &Value, page_fit: CoverFit) -> CoverFit {
+    match config.get("gallery_fit").and_then(Value::as_str) {
+        Some("cover") => CoverFit::Cover,
+        Some("contain") => CoverFit::Contain,
+        Some("fill") => CoverFit::Fill,
+        _ => page_fit,
+    }
 }
 
 pub fn view(s: &State, tab: &Tab, db: &Database, t: Theme) -> El {
@@ -105,7 +123,6 @@ fn card(
         .key(format!("record-card-{index}"))
         .w(width)
         .min_w(0.)
-        .border(1., t.line)
         .radius(10.)
         .clip_rounded(10.)
         .fill(t.bg)
@@ -115,17 +132,17 @@ fn card(
         .focusable(true);
     if preview {
         let cover = tab.gallery_covers.get(&record.id);
-        let cover_mode = db.views[tab.view]
+        let preview_mode = db.views[tab.view]
             .config
             .get("gallery_preview")
-            .and_then(Value::as_str)
-            == Some("page_cover");
-        let show_cover = cover_mode || (preview_text.trim().is_empty() && cover.is_some());
+            .and_then(Value::as_str);
+        let show_cover = shows_cover(preview_mode, cover.is_some(), preview_text);
         let mut preview_frame = col()
             .key(format!("gallery-preview-{index}"))
             .w_full()
             .h(preview_height)
-            .clip_rounded(0.)
+            .corners([10., 10., 0., 0.])
+            .clip_corners([10., 10., 0., 0.])
             .fill(t.sidebar);
         if show_cover {
             if let Some(cover) = cover {
@@ -143,31 +160,56 @@ fn card(
                             preview_frame = preview_frame.gradient(a, b);
                         }
                     }
-                    PageCover::Image { asset, position } => {
+                    PageCover::Image {
+                        asset,
+                        position,
+                        position_x,
+                        fit,
+                    } => {
+                        let effective_fit = card_fit(&db.views[tab.view].config, *fit);
+                        if effective_fit == CoverFit::Contain {
+                            preview_frame = preview_frame.fill(Color::WHITE);
+                        }
                         let id = record.id.clone();
                         let drawn_asset = asset.clone();
-                        preview_frame =
-                            preview_frame.on_drawn_layout_tx(move |s: &mut State, rect, tx| {
-                                s.page_cover
-                                    .gallery_covers
-                                    .insert(id.clone(), (drawn_asset.clone(), rect));
-                                tx.live_only();
-                            });
+                        // Key the layout tracker by (record.id, asset) so pagination, filtering,
+                        // search, and cover replacement never reuse a stale slot NodeId.
+                        preview_frame = preview_frame.child(
+                            el().key(format!("gallery-cover-track-{}-{asset}", record.id))
+                                .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                                .inert()
+                                .on_drawn_layout_tx(move |s: &mut State, rect, tx| {
+                                    s.page_cover
+                                        .gallery_covers
+                                        .insert(id.clone(), (drawn_asset.clone(), rect));
+                                    s.page_cover.wake_if_unloaded(&drawn_asset, tx);
+                                    tx.live_only();
+                                }),
+                        );
                         if let Some(image) = s.page_cover.images.get(asset) {
                             if let Some([iw, ih]) = image.size() {
-                                let scale = (width / iw as f32).max(preview_height / ih as f32);
-                                let iw = iw as f32 * scale;
-                                let ih = ih as f32 * scale;
+                                let layout = super::page_cover::image_layout(
+                                    width,
+                                    preview_height,
+                                    iw,
+                                    ih,
+                                    effective_fit,
+                                    *position_x,
+                                    *position,
+                                );
                                 preview_frame = preview_frame.child(
                                     el().key(format!("gallery-cover-image-{index}"))
-                                        .absolute(
-                                            (width - iw) / 2.,
-                                            -(ih - preview_height) * position.clamp(0., 1.),
-                                        )
-                                        .size(iw, ih)
+                                        .absolute(layout.x, layout.y)
+                                        .size(layout.width, layout.height)
                                         .pixels(image.pixels()),
                                 );
                             }
+                        } else if s.page_cover.image_errors.contains_key(asset) {
+                            preview_frame = preview_frame.center().child(t.sized_label(
+                                "Cover unavailable",
+                                12.,
+                                t.muted,
+                            ));
                         }
                     }
                 }
@@ -243,7 +285,15 @@ fn card(
             content = content.child(property_row);
         }
     }
-    content.on_press(move |s: &mut State| s.open_record(index))
+    content
+        // Paint the crisp 1 px card border over the cover preview so rounded edges stay clean.
+        .child(
+            el().pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                .radius(10.)
+                .border(1., t.line)
+                .inert(),
+        )
+        .on_press(move |s: &mut State| s.open_record(index))
 }
 
 fn selected_button(key: impl Into<String>, label: &str, selected: bool, t: Theme) -> El {
@@ -257,26 +307,15 @@ fn selected_button(key: impl Into<String>, label: &str, selected: bool, t: Theme
         .children(selected.then(|| super::icons::glyph("✓", 14., t.text)))
 }
 
-pub fn settings(s: &State, t: Theme) -> Option<El> {
-    if !s.gallery_settings_open {
-        return None;
-    }
+pub(crate) fn layout_controls(s: &State, t: Theme) -> Option<El> {
     let config = &s.tab()?.database.as_ref()?.views.get(s.tab()?.view)?.config;
     let size = CardSize::from_view(config);
     let preview = config.get("gallery_preview").and_then(Value::as_str);
     let mut panel = col()
-        .key("gallery-settings")
-        .w(250.)
-        .padding(8.)
+        .key("gallery-layout-controls")
+        .w_full()
         .gap(4.)
-        .fill(t.menu)
-        .radius(8.)
-        .border(1., t.line)
-        .shadow(4., 16., Color::BLACK.alpha(0.15))
-        .role("dialog")
-        .label("Gallery layout")
-        .modal(true, |s: &mut State| s.gallery_settings_open = false)
-        .child(t.label("Card size", t.muted));
+        .child(t.label("Card size", t.muted).px(8.).pt(4.));
     for (label, value, selected) in [
         ("Small", "small", size == CardSize::Small),
         ("Medium", "medium", size == CardSize::Medium),
@@ -291,14 +330,18 @@ pub fn settings(s: &State, t: Theme) -> Option<El> {
                 }),
         );
     }
-    panel = panel.child(t.label("Card preview", t.muted));
+    panel = panel.child(t.label("Card preview", t.muted).px(8.).pt(4.));
     for (label, value, selected) in [
         (
             "Page content",
             "page_content",
-            matches!(preview, None | Some("page_content")),
+            preview == Some("page_content"),
         ),
-        ("Page cover", "page_cover", preview == Some("page_cover")),
+        (
+            "Page cover",
+            "page_cover",
+            matches!(preview, None | Some("page_cover")),
+        ),
         ("None", "none", preview == Some("none")),
     ] {
         panel = panel.child(
@@ -318,7 +361,47 @@ pub fn settings(s: &State, t: Theme) -> Option<El> {
                 .wrap(),
         );
     }
-    panel = panel.child(t.label("Load limit", t.muted));
+    panel = panel.child(t.label("Image fit", t.muted).px(8.).pt(4.));
+    let gallery_fit = config.get("gallery_fit").and_then(Value::as_str);
+    let mut fit_row = row().w_full().px(8.).gap(4.);
+    for (label, value, selected) in [
+        (
+            "Cover",
+            "cover",
+            matches!(gallery_fit, None | Some("cover")),
+        ),
+        ("Contain", "contain", gallery_fit == Some("contain")),
+        ("Fill", "fill", gallery_fit == Some("fill")),
+    ] {
+        fit_row = fit_row.child(
+            row()
+                .key(format!("gallery-fit-{value}"))
+                .grow(1.)
+                .h(28.)
+                .center()
+                .radius(5.)
+                .fill(if selected { t.selected } else { t.bg })
+                .border(
+                    if selected { 1.5 } else { 1. },
+                    if selected { t.blue } else { t.line },
+                )
+                .hover(if selected { t.selected } else { t.hover })
+                .role("button")
+                .label(if selected {
+                    format!("Image fit: {label} ✓")
+                } else {
+                    format!("Image fit: {label}")
+                })
+                .focusable(true)
+                .child(t.sized_label(label, 12., if selected { t.text } else { t.muted }))
+                .on_press_tx(move |s: &mut State, tx| {
+                    save_setting(s, "gallery_fit", json!(value));
+                    tx.instant();
+                }),
+        );
+    }
+    panel = panel.child(fit_row);
+    panel = panel.child(t.label("Load limit", t.muted).px(8.).pt(4.));
     let limit = crate::records::view_load_limit(&s.tab()?.database.as_ref()?.views[s.tab()?.view]);
     for value in [10, 25, 50, 100] {
         panel = panel.child(
@@ -337,11 +420,7 @@ pub fn settings(s: &State, t: Theme) -> Option<El> {
             }),
         );
     }
-    Some(
-        panel
-            .transition(super::motion::popover(Side::Bottom, Align::End))
-            .anchored("gallery-settings-button", Side::Bottom, Align::End, 4.),
-    )
+    Some(panel)
 }
 
 fn save_setting(s: &mut State, key: &str, value: Value) -> bool {
@@ -367,6 +446,14 @@ fn save_setting(s: &mut State, key: &str, value: Value) -> bool {
     match result {
         Ok(db) => {
             super::property_visibility::sync_database(s, &db);
+            if let Some(editor) = &mut s.view_management {
+                if editor.database_id == db_id {
+                    if let Some(saved_view) = db.views.iter().find(|v| v.id == view_id) {
+                        editor.expected = Some(saved_view.clone());
+                        editor.error = None;
+                    }
+                }
+            }
             s.error = None;
             true
         }

@@ -701,10 +701,7 @@ fn delete_workspace_cascades_data_preserves_other_workspaces_and_blocks_last() {
             &first.id,
             &doc_a.id,
             &None,
-            Some(crate::PageCover::Image {
-                asset: unique_digest.clone(),
-                position: 0.5,
-            }),
+            Some(crate::PageCover::image(unique_digest.clone(), 0.5)),
         )
         .unwrap();
     let mut img_block = Block::paragraph(&doc_a.id, "", 0);
@@ -716,10 +713,7 @@ fn delete_workspace_cascades_data_preserves_other_workspaces_and_blocks_last() {
             &second.id,
             &doc_b.id,
             &None,
-            Some(crate::PageCover::Image {
-                asset: shared_digest.clone(),
-                position: 0.5,
-            }),
+            Some(crate::PageCover::image(shared_digest.clone(), 0.5)),
         )
         .unwrap();
 
