@@ -117,8 +117,17 @@ pub(crate) fn valid_cover(cover: &PageCover) -> bool {
     match cover {
         PageCover::Color { color } => valid_color(color),
         PageCover::Gradient { start, end } => valid_color(start) && valid_color(end),
-        PageCover::Image { asset, position } => {
-            valid_digest(asset) && position.is_finite() && (0. ..=1.).contains(position)
+        PageCover::Image {
+            asset,
+            position,
+            position_x,
+            fit: _,
+        } => {
+            valid_digest(asset)
+                && position.is_finite()
+                && (0. ..=1.).contains(position)
+                && position_x.is_finite()
+                && (0. ..=1.).contains(position_x)
         }
     }
 }
@@ -160,6 +169,32 @@ pub(crate) fn asset_path(conn: &rusqlite::Connection, digest: &str) -> Result<Pa
         return Err(invalid("invalid cover asset"));
     }
     Ok(asset_directory(conn)?.join(digest))
+}
+
+/// Read a managed cover image directly from the workspace directory, verifying its SHA-256
+/// digest and format header without full pixel decoding (the renderer decodes once).
+pub fn read_cover_image_bytes(data_dir: &Path, digest: &str) -> Result<Vec<u8>> {
+    if !valid_digest(digest) {
+        return Err(invalid("invalid cover asset"));
+    }
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(data_dir.join("cover-assets").join(digest))
+        .map_err(io_error)?
+        .take((MAX_IMAGE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(io_error)?;
+    if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
+        return Err(invalid("cover asset exceeds size limit"));
+    }
+    match image::guess_format(&bytes) {
+        Ok(image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::WebP) => {}
+        _ => return Err(invalid("unsupported cover asset format")),
+    }
+    if format!("{:x}", Sha256::digest(&bytes)) != digest {
+        return Err(invalid("cover asset checksum mismatch"));
+    }
+    Ok(bytes)
 }
 pub(crate) fn write_asset(
     conn: &rusqlite::Connection,
@@ -366,6 +401,8 @@ mod tests {
         let cover = Some(PageCover::Image {
             asset: digest.clone(),
             position: 0.4,
+            position_x: 0.25,
+            fit: crate::CoverFit::Contain,
         });
         store
             .set_page_cover_if_unchanged(&workspace.id, &page.id, &None, cover.clone())
@@ -378,9 +415,53 @@ mod tests {
         let pages = imported.list_pages(&new_workspace.id).unwrap();
         assert_eq!(pages[0].cover, cover);
         assert_eq!(imported.read_cover_image(&digest).unwrap(), png);
+        assert_eq!(read_cover_image_bytes(&destination, &digest).unwrap(), png);
         drop(imported);
         drop(store);
         let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn legacy_cover_json_defaults_fit_to_cover_and_omits_default_fields() {
+        let digest = "a".repeat(64);
+        let legacy = serde_json::json!({
+            "kind": "image",
+            "asset": digest,
+            "position": 0.5
+        });
+        let parsed: PageCover = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(
+            parsed,
+            PageCover::Image {
+                asset: digest.clone(),
+                position: 0.5,
+                position_x: 0.5,
+                fit: crate::CoverFit::Cover,
+            }
+        );
+        // Default fit and position_x are omitted to preserve backward-compatible JSON and archive checksums.
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), legacy);
+
+        let custom = PageCover::Image {
+            asset: digest.clone(),
+            position: 0.2,
+            position_x: 0.8,
+            fit: crate::CoverFit::Contain,
+        };
+        let encoded = serde_json::to_value(&custom).unwrap();
+        assert_eq!(encoded["fit"], "contain");
+        assert!((encoded["position_x"].as_f64().unwrap() - 0.8).abs() < 1e-6);
+        assert_eq!(
+            serde_json::from_value::<PageCover>(encoded).unwrap(),
+            custom
+        );
+
+        assert!(!valid_cover(&PageCover::Image {
+            asset: digest,
+            position: 0.5,
+            position_x: 1.5,
+            fit: crate::CoverFit::Cover,
+        }));
     }
     #[test]
     fn validated_image_accepts_png_jpeg_webp_and_rejects_invalid_inputs() {

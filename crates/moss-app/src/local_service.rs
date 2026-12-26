@@ -1167,8 +1167,16 @@ fn process_with_preloaded(
                     }
                     let kind = field("kind")?;
                     let has_field = |name: &str| args.get(name).is_some_and(|v| !v.is_null());
-                    if kind != "image" && (has_field("file_path") || has_field("position")) {
-                        return Err("Only 'image' covers accept 'file_path' or 'position'".into());
+                    if kind != "image"
+                        && (has_field("file_path")
+                            || has_field("position")
+                            || has_field("position_x")
+                            || has_field("fit"))
+                    {
+                        return Err(
+                            "Only 'image' covers accept 'file_path', 'position', 'position_x', or 'fit'"
+                                .into(),
+                        );
                     }
                     if kind != "color" && has_field("color") {
                         return Err("Only 'color' covers accept 'color'".into());
@@ -1188,38 +1196,89 @@ fn process_with_preloaded(
                             (Some(moss_core::PageCover::Gradient { start, end }), None)
                         }
                         "image" => {
-                            let path = field("file_path")?;
-                            let position = match args.get("position") {
-                                None | Some(Value::Null) => 0.5_f32,
-                                Some(val) => {
-                                    let pos = val.as_f64().ok_or(
-                                        "Cover 'position' must be a number between 0.0 and 1.0",
-                                    )?;
-                                    if !pos.is_finite() || !(0.0..=1.0).contains(&pos) {
-                                        return Err(
-                                            "Cover 'position' must be between 0.0 and 1.0".into()
-                                        );
+                            let parse_unit = |name: &str| -> Result<Option<f32>, String> {
+                                match args.get(name) {
+                                    None | Some(Value::Null) => Ok(None),
+                                    Some(val) => {
+                                        let pos = val.as_f64().ok_or_else(|| {
+                                            format!(
+                                                "Cover '{name}' must be a number between 0.0 and 1.0"
+                                            )
+                                        })?;
+                                        if !pos.is_finite() || !(0.0..=1.0).contains(&pos) {
+                                            return Err(format!(
+                                                "Cover '{name}' must be between 0.0 and 1.0"
+                                            ));
+                                        }
+                                        Ok(Some(pos as f32))
                                     }
-                                    pos as f32
                                 }
                             };
-                            let validated = match preloaded {
-                                PreloadedImage::Cover(loaded_path, result)
-                                    if loaded_path == path =>
+                            let parsed_position = parse_unit("position")?;
+                            let parsed_position_x = parse_unit("position_x")?;
+                            let parsed_fit = match args.get("fit") {
+                                None | Some(Value::Null) => None,
+                                Some(val) => {
+                                    let raw = val.as_str().ok_or(
+                                        "Cover 'fit' must be 'cover', 'contain', or 'fill'",
+                                    )?;
+                                    Some(match raw {
+                                        "cover" => moss_core::CoverFit::Cover,
+                                        "contain" => moss_core::CoverFit::Contain,
+                                        "fill" => moss_core::CoverFit::Fill,
+                                        other => {
+                                            return Err(format!(
+                                                "Unsupported cover fit '{other}'; expected 'cover', 'contain', or 'fill'"
+                                            ));
+                                        }
+                                    })
+                                }
+                            };
+                            let file_path = match args.get("file_path") {
+                                None | Some(Value::Null) => None,
+                                Some(Value::String(s)) if !s.trim().is_empty() => Some(s.as_str()),
+                                Some(_) => {
+                                    return Err(
+                                        "Cover 'file_path' must be a non-empty string".into()
+                                    );
+                                }
+                            };
+                            let (digest, default_pos, default_pos_x, default_fit) =
+                                if let Some(path) = file_path {
+                                    let validated = match preloaded {
+                                        PreloadedImage::Cover(loaded_path, result)
+                                            if loaded_path == path =>
+                                        {
+                                            result.clone()?
+                                        }
+                                        _ => moss_core::ValidatedImage::from_file(Path::new(path))?,
+                                    };
+                                    let digest = s
+                                        .store
+                                        .store_validated_image(&validated)
+                                        .map_err(|e| e.to_string())?;
+                                    s.page_cover.image_errors.remove(&digest);
+                                    (digest, 0.5_f32, 0.5_f32, moss_core::CoverFit::Cover)
+                                } else if let Some(moss_core::PageCover::Image {
+                                    asset,
+                                    position,
+                                    position_x,
+                                    fit,
+                                }) = &page.cover
                                 {
-                                    result.clone()?
-                                }
-                                _ => moss_core::ValidatedImage::from_file(Path::new(path))?,
-                            };
-                            let digest = s
-                                .store
-                                .store_validated_image(&validated)
-                                .map_err(|e| e.to_string())?;
-                            s.page_cover.image_errors.remove(&digest);
+                                    (asset.clone(), *position, *position_x, *fit)
+                                } else {
+                                    return Err(
+                                    "Cover 'file_path' is required when setting a new image cover"
+                                        .into(),
+                                );
+                                };
                             (
                                 Some(moss_core::PageCover::Image {
                                     asset: digest.clone(),
-                                    position,
+                                    position: parsed_position.unwrap_or(default_pos),
+                                    position_x: parsed_position_x.unwrap_or(default_pos_x),
+                                    fit: parsed_fit.unwrap_or(default_fit),
                                 }),
                                 Some(digest),
                             )
@@ -3125,11 +3184,71 @@ mod tests {
         assert_eq!(s.store.read_cover_image(&digest).unwrap(), TEST_PNG_1X1);
         assert_eq!(
             s.tab().unwrap().gallery_covers.get(&rec_id),
+            Some(&moss_core::PageCover::image(digest.clone(), 0.35))
+        );
+
+        // Update fit and horizontal focal point in place without re-uploading file_path.
+        let fit_res = call(
+            &mut s,
+            "set_page_cover",
+            json!({
+                "page_id": rec_page_id,
+                "kind": "image",
+                "fit": "contain",
+                "position_x": 0.25,
+                "expected_cover": {"kind": "image", "asset": digest, "position": 0.35}
+            }),
+        );
+        assert!(fit_res.ok, "{:?}", fit_res.result);
+        assert_eq!(
+            s.tab().unwrap().gallery_covers.get(&rec_id),
             Some(&moss_core::PageCover::Image {
                 asset: digest.clone(),
                 position: 0.35,
+                position_x: 0.25,
+                fit: moss_core::CoverFit::Contain,
             })
         );
+        assert_eq!(fit_res.result["page"]["cover"]["fit"], "contain");
+        assert_eq!(fit_res.result["page"]["cover"]["position_x"], 0.25);
+
+        // Invalid fit and position_x are rejected.
+        assert!(
+            !call(
+                &mut s,
+                "set_page_cover",
+                json!({
+                    "page_id": rec_page_id,
+                    "kind": "image",
+                    "fit": "zoom"
+                })
+            )
+            .ok
+        );
+        assert!(
+            !call(
+                &mut s,
+                "set_page_cover",
+                json!({
+                    "page_id": rec_page_id,
+                    "kind": "image",
+                    "position_x": -0.1
+                })
+            )
+            .ok
+        );
+        // Reset back to default fit & position_x so downstream expected_cover check stays accurate.
+        let reset_res = call(
+            &mut s,
+            "set_page_cover",
+            json!({
+                "page_id": rec_page_id,
+                "kind": "image",
+                "fit": "cover",
+                "position_x": 0.5
+            }),
+        );
+        assert!(reset_res.ok, "{:?}", reset_res.result);
 
         // Stale expected_cover is rejected cleanly.
         assert!(

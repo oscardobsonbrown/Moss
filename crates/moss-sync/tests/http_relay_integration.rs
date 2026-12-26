@@ -517,10 +517,7 @@ fn live_cloudflare_relay_smoke_test() {
         &ws.id,
         &page.id,
         &None,
-        Some(moss_core::PageCover::Image {
-            asset: digest.clone(),
-            position: 0.5,
-        }),
+        Some(moss_core::PageCover::image(digest.clone(), 0.5)),
     )
     .unwrap();
 

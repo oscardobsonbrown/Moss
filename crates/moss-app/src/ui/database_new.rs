@@ -58,7 +58,6 @@ pub fn button(s: &State, t: Theme) -> El {
                     if s.cell_picker.is_some() {
                         return;
                     }
-                    s.gallery_settings_open = false;
                     s.property_visibility = None;
                     s.undated_open = false;
                     s.modal = None;

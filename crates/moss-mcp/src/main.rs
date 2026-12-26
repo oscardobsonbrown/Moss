@@ -154,10 +154,14 @@ struct SetPageCover {
     page_id: String,
     /// Cover type: "image", "color", "gradient", or "none" (removes the cover).
     kind: String,
-    /// Absolute local filesystem path to a PNG, JPEG, or WebP image file (up to 12 MiB) when kind="image".
+    /// Absolute local filesystem path to a PNG, JPEG, or WebP image file (up to 12 MiB) when kind="image". May be omitted to update fit or focal position on an existing image cover.
     file_path: Option<String>,
-    /// Vertical crop focal position between 0.0 (top) and 1.0 (bottom) when kind="image" (defaults to 0.5).
+    /// Vertical focal position between 0.0 (top) and 1.0 (bottom) when kind="image" (defaults to 0.5, or current value when updating an existing image cover in place).
     position: Option<f32>,
+    /// Horizontal focal position between 0.0 (left) and 1.0 (right) when kind="image" (defaults to 0.5, or current value when updating an existing image cover in place).
+    position_x: Option<f32>,
+    /// How the image fits its banner/card frame when kind="image": "cover" (crop-fill, default), "contain" (fit whole image, letterboxed), or "fill" (stretch).
+    fit: Option<String>,
     /// Hex color "#rrggbb" when kind="color".
     color: Option<String>,
     /// Start hex color "#rrggbb" when kind="gradient".
@@ -582,7 +586,7 @@ impl Bridge {
         .await
     }
     #[tool(
-        description = "Set or remove the cover banner on a document, database, or record page (image from local file_path, solid color, gradient, or none). Ingests PNG/JPEG/WebP files (up to 12 MiB) into Moss native cover-assets storage. Active cover editors are guarded."
+        description = "Set or remove the cover banner on a document, database, or record page (image from local file_path, solid color, gradient, or none). Supports image fit ('cover', 'contain', 'fill') and 2D focal position (position_x, position). Omit file_path when kind='image' to update fit/focal on an existing image cover. Ingests PNG/JPEG/WebP files (up to 12 MiB) into Moss native cover-assets storage. Active cover editors are guarded."
     )]
     async fn set_page_cover(&self, Parameters(p): Parameters<SetPageCover>) -> CallToolResult {
         self.call(
@@ -593,6 +597,8 @@ impl Bridge {
                 "kind": p.kind,
                 "file_path": p.file_path,
                 "position": p.position,
+                "position_x": p.position_x,
+                "fit": p.fit,
                 "color": p.color,
                 "start": p.start,
                 "end": p.end,

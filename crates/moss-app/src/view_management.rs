@@ -23,6 +23,7 @@ pub enum ViewPane {
     BoardSubgroupProperty,
     BoardProperties,
     CalendarLayout,
+    GalleryLayout,
 }
 
 pub struct ViewEditor {

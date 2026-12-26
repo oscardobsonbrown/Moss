@@ -128,7 +128,6 @@ impl State {
             record_peek: None,
             new_item_drafts: BTreeMap::new(),
             pending_empty_items: Vec::new(),
-            gallery_settings_open: false,
             database_new_open: false,
             database_property_editor: None,
             filter_builder: None,
@@ -193,7 +192,6 @@ impl State {
         self.editing_cell = None;
         self.selected_cell = None;
         self.timeline_drag = None;
-        self.gallery_settings_open = false;
         self.database_new_open = false;
         self.undated_open = false;
         self.editor_selection = None;

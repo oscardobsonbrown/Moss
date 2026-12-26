@@ -113,7 +113,6 @@ pub fn view(s: &State, t: Theme) -> El {
         return row();
     };
     let kind = db.views.get(tab.view).map(|v| v.kind);
-    let is_gallery = kind == Some(ViewKind::Gallery);
     let is_list = kind == Some(ViewKind::List);
     let width = rune::memo::layout_with("db-toolbar", |r| r[2]).unwrap_or(360.);
     let filter_count = super::filter_builder::active_filter_count(s);
@@ -126,11 +125,6 @@ pub fn view(s: &State, t: Theme) -> El {
         + text_width("New")
         + 55.
         + 18.
-        + if is_gallery {
-            text_width("Layout") + 24.
-        } else {
-            0.
-        }
         + if is_list {
             text_width("Properties") + 24.
         } else {
@@ -281,10 +275,6 @@ pub fn view(s: &State, t: Theme) -> El {
             toolbar_button("list-properties-button", "Properties", t)
                 .on_press(|s: &mut State| super::property_visibility::open(s))
         }))
-        .children(is_gallery.then(|| {
-            toolbar_button("gallery-settings-button", "Layout", t)
-                .on_press(|s: &mut State| s.gallery_settings_open = !s.gallery_settings_open)
-        }))
         .child(super::database_new::button(s, t));
     if stacked {
         col()
@@ -411,7 +401,12 @@ mod tests {
         };
         let more = element("db-views");
         let new = element("db-new");
-        let layout = element("gallery-settings-button");
+        let settings = element("db-view-settings");
+        assert!(
+            elements
+                .iter()
+                .all(|e| e.key.as_deref() != Some("gallery-settings-button"))
+        );
         let shown = elements
             .iter()
             .filter(|e| {
@@ -439,12 +434,12 @@ mod tests {
                 .as_str()
             )
         );
-        assert!(more.visible[2] > 0. && new.visible[2] > 0. && layout.visible[2] > 0.);
+        assert!(more.visible[2] > 0. && new.visible[2] > 0. && settings.visible[2] > 0.);
         let follows = |a: &ElementInfo, b: &ElementInfo| {
             a.rect[1] + a.rect[3] <= b.rect[1] + 0.1 || a.rect[0] + a.rect[2] <= b.rect[0] + 0.1
         };
-        assert!(follows(more, layout));
-        assert!(follows(layout, new));
+        assert!(follows(more, settings));
+        assert!(follows(settings, new));
         let (x, y) = rt.find("db-views").unwrap();
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);

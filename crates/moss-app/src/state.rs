@@ -285,7 +285,6 @@ pub struct State {
     pub record_peek: Option<RecordPeek>,
     pub new_item_drafts: BTreeMap<String, NewItemDraft>,
     pub pending_empty_items: Vec<String>,
-    pub gallery_settings_open: bool,
     pub database_new_open: bool,
     pub database_property_editor: Option<crate::database_properties::PropertyEditor>,
     pub filter_builder: Option<crate::filter_builder::FilterBuilderState>,
@@ -447,7 +446,6 @@ impl State {
             record_peek: None,
             new_item_drafts: BTreeMap::new(),
             pending_empty_items: Vec::new(),
-            gallery_settings_open: false,
             database_new_open: false,
             database_property_editor: None,
             filter_builder: None,
@@ -800,7 +798,6 @@ impl State {
             return false;
         }
         self.database_new_open = false;
-        self.gallery_settings_open = false;
         self.property_visibility = None;
         self.undated_open = false;
         self.undated_search = TextEdit::new("");
@@ -945,7 +942,6 @@ impl State {
         if self.cell_picker.is_some() {
             return;
         }
-        self.gallery_settings_open = false;
         self.property_visibility = None;
         self.undated_open = false;
         self.undated_search.focused = false;
@@ -964,7 +960,6 @@ impl State {
         if self.cell_picker.is_some() {
             return;
         }
-        self.gallery_settings_open = false;
         self.property_visibility = None;
         self.undated_open = false;
         self.undated_search.focused = false;
