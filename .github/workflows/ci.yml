@@ -87,61 +87,21 @@ jobs:
             sh -n "$file"
           done
 
-  check:
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: macos-15
-    timeout-minutes: 15
-    env:
-      CARGO_INCREMENTAL: "0"
-      CARGO_TERM_COLOR: always
-    steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Configure Cargo environment
-        run: |
-          echo "CARGO_BUILD_JOBS=$(sysctl -n hw.ncpu)" >> "$GITHUB_ENV"
-          echo "MOSS_MAPLIBRE_CACHE_DIR=$RUNNER_TEMP/moss-maplibre-native" >> "$GITHUB_ENV"
-
-      - name: Cache MapLibre native SDK
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/moss-maplibre-native
-          key: maplibre-macos-arm64-${{ hashFiles('crates/moss-maplibre/build.rs') }}
-
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: test-macos-arm64
-          save-if: false
-
-      - name: Clippy
-        run: cargo clippy --workspace --lib --bins --tests --locked -- -D clippy::correctness
-
   test:
     needs: changes
     if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.scripts == 'true'
     runs-on: macos-15
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
+    timeout-minutes: 20
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_TERM_COLOR: always
     steps:
       - name: Check out source
-        if: needs.changes.outputs.rust == 'true' || matrix.shard == 1
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Test Python scripts
-        if: matrix.shard == 1
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
       - name: Configure Cargo environment
@@ -167,25 +127,29 @@ jobs:
         if: needs.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: test-macos-arm64
+          shared-key: ci-macos-arm64
           cache-on-failure: true
-          save-if: ${{ matrix.shard == 1 }}
+          save-if: true
 
-      - name: Test Rust workspace (shard ${{ matrix.shard }}/2)
+      - name: Clippy
+        if: needs.changes.outputs.rust == 'true'
+        run: cargo clippy --profile ci --workspace --lib --bins --tests --locked -- -D clippy::correctness
+
+      - name: Test Rust workspace
         if: needs.changes.outputs.rust == 'true'
         run: |
           cargo nextest run \
             --profile ci \
+            --cargo-profile ci \
             --workspace \
             --lib \
             --bins \
             --tests \
-            --locked \
-            --partition count:${{ matrix.shard }}/2
+            --locked
 
   ci-gate:
     if: always()
-    needs: [changes, format, check, test]
+    needs: [changes, format, test]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -193,13 +157,12 @@ jobs:
         env:
           CHANGES: ${{ needs.changes.result }}
           FORMAT: ${{ needs.format.result }}
-          CHECK: ${{ needs.check.result }}
           TEST: ${{ needs.test.result }}
         run: |
-          for status in "$CHANGES" "$FORMAT" "$CHECK" "$TEST"; do
+          for status in "$CHANGES" "$FORMAT" "$TEST"; do
             if [ "$status" != "success" ] && [ "$status" != "skipped" ]; then
-              echo "CI gate failed: changes=$CHANGES format=$FORMAT check=$CHECK test=$TEST" >&2
+              echo "CI gate failed: changes=$CHANGES format=$FORMAT test=$TEST" >&2
               exit 1
             fi
           done
-          echo "CI gate passed: changes=$CHANGES format=$FORMAT check=$CHECK test=$TEST"
+          echo "CI gate passed: changes=$CHANGES format=$FORMAT test=$TEST"
