@@ -840,6 +840,9 @@ fn dispatch(
                                     title: pg.title,
                                     snippet: String::new(),
                                     kind: pg.kind,
+                                    icon: pg.icon,
+                                    parent_id: pg.parent_id,
+                                    updated_at: pg.updated_at,
                                 });
                                 if hits.len() >= limit as usize {
                                     break;
