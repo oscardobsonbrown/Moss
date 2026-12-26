@@ -25,6 +25,16 @@ moss-updater = { path = "crates/moss-updater" }
 opt-level = 2
 debug = false
 
+[profile.ci]
+inherits = "dev"
+opt-level = 0
+debug = 0
+incremental = false
+
+[profile.ci.package."*"]
+opt-level = 0
+debug = false
+
 [profile.release]
 opt-level = 3
 debug = 1

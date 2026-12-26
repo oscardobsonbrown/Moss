@@ -115,33 +115,27 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: test-macos-arm64
+          shared-key: ci-macos-arm64
           save-if: false
 
       - name: Clippy
-        run: cargo clippy --workspace --lib --bins --tests --locked -- -D clippy::correctness
+        run: cargo clippy --profile ci --workspace --lib --bins --tests --locked -- -D clippy::correctness
 
   test:
     needs: changes
     if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.scripts == 'true'
     runs-on: macos-15
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
+    timeout-minutes: 20
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_TERM_COLOR: always
     steps:
       - name: Check out source
-        if: needs.changes.outputs.rust == 'true' || matrix.shard == 1
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Test Python scripts
-        if: matrix.shard == 1
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
       - name: Configure Cargo environment
@@ -167,21 +161,21 @@ jobs:
         if: needs.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: test-macos-arm64
+          shared-key: ci-macos-arm64
           cache-on-failure: true
-          save-if: ${{ matrix.shard == 1 }}
+          save-if: true
 
-      - name: Test Rust workspace (shard ${{ matrix.shard }}/2)
+      - name: Test Rust workspace
         if: needs.changes.outputs.rust == 'true'
         run: |
           cargo nextest run \
             --profile ci \
+            --cargo-profile ci \
             --workspace \
             --lib \
             --bins \
             --tests \
-            --locked \
-            --partition count:${{ matrix.shard }}/2
+            --locked
 
   ci-gate:
     if: always()
