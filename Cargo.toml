@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/moss-core", "crates/moss-sync", "crates/moss-engine", "crates/moss-maplibre", "crates/moss-audio", "crates/moss-app", "crates/moss-mcp", "crates/moss-updater"]
+members = ["crates/moss-core", "crates/moss-sync", "crates/moss-engine", "crates/moss-maplibre", "crates/moss-audio", "crates/moss-app", "crates/moss-mcp", "crates/moss-updater", "crates/moss-mobile-ffi"]
 default-members = ["crates/moss-app"]
 resolver = "3"
 
@@ -25,6 +25,16 @@ moss-updater = { path = "crates/moss-updater" }
 opt-level = 2
 debug = false
 
+[profile.ci]
+inherits = "dev"
+opt-level = 0
+debug = 0
+incremental = false
+
+[profile.ci.package."*"]
+opt-level = 0
+debug = false
+
 [profile.release]
 opt-level = 3
 debug = 1
@@ -39,4 +49,3 @@ incremental = false
 inherits = "release"
 debug = 0
 incremental = true
-
