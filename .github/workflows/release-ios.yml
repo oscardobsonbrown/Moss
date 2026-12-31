@@ -46,7 +46,7 @@ jobs:
           cache-on-failure: true
 
       - name: Test mobile FFI and sync crates
-        run: cargo test -p moss-core -p moss-sync -p moss-mobile-ffi --locked
+        run: cargo test --profile ci -p moss-core -p moss-sync -p moss-mobile-ffi --locked
 
   testflight:
     if: github.ref == 'refs/heads/main'
@@ -118,23 +118,26 @@ jobs:
           keychain="$RUNNER_TEMP/moss-ios-signing.keychain-db"
           keychain_pw="$(uuidgen)"
           cert_path="$RUNNER_TEMP/ios-dist.p12"
-          wwdr_path="$RUNNER_TEMP/AppleWWDRCAG4.cer"
+          wwdr_g3_path="$RUNNER_TEMP/AppleWWDRCAG3.cer"
+          wwdr_g4_path="$RUNNER_TEMP/AppleWWDRCAG4.cer"
           asc_key_path="$RUNNER_TEMP/AuthKey.p8"
 
           printf '%s' "$IOS_DISTRIBUTION_CERT_P12_B64" | base64 --decode > "$cert_path"
           printf '%s' "$ASC_PRIVATE_KEY_P8_B64" | base64 --decode > "$asc_key_path"
           chmod 600 "$asc_key_path"
-          curl -fsSL https://www.apple.com/certificateauthority/AppleWWDRCAG4.cer -o "$wwdr_path"
+          curl -fsSL https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer -o "$wwdr_g3_path"
+          curl -fsSL https://www.apple.com/certificateauthority/AppleWWDRCAG4.cer -o "$wwdr_g4_path"
 
           security create-keychain -p "$keychain_pw" "$keychain"
           security set-keychain-settings -lut 21600 "$keychain"
           security unlock-keychain -p "$keychain_pw" "$keychain"
-          security import "$wwdr_path" -k "$keychain" -T /usr/bin/codesign
+          security import "$wwdr_g3_path" -k "$keychain" -T /usr/bin/codesign
+          security import "$wwdr_g4_path" -k "$keychain" -T /usr/bin/codesign
           security import "$cert_path" -k "$keychain" -P "$IOS_DISTRIBUTION_CERT_PASSWORD" -f pkcs12 -T /usr/bin/codesign -T /usr/bin/security
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_pw" "$keychain"
           security list-keychains -d user -s "$keychain" login.keychain-db
           security default-keychain -s "$keychain"
-          rm -f "$cert_path" "$wwdr_path"
+          rm -f "$cert_path" "$wwdr_g3_path" "$wwdr_g4_path"
 
           echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
           echo "asc_key_path=$asc_key_path" >> "$GITHUB_OUTPUT"
@@ -160,10 +163,9 @@ jobs:
             -archivePath "$archive_path" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-            -authenticationKeyPath "$ASC_KEY_PATH" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            -allowProvisioningUpdates
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
 
           cat > "$export_plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
@@ -198,4 +200,4 @@ jobs:
           ASC_KEY_PATH: ${{ steps.signing.outputs.asc_key_path }}
         run: |
           security delete-keychain "$KEYCHAIN" 2>/dev/null || true
-          rm -f "$ASC_KEY_PATH" "$RUNNER_TEMP/ios-dist.p12" "$RUNNER_TEMP/AppleWWDRCAG4.cer" "$RUNNER_TEMP/ExportOptions.plist"
+          rm -f "$ASC_KEY_PATH" "$RUNNER_TEMP/ios-dist.p12" "$RUNNER_TEMP/AppleWWDRCAG3.cer" "$RUNNER_TEMP/AppleWWDRCAG4.cer" "$RUNNER_TEMP/ExportOptions.plist"

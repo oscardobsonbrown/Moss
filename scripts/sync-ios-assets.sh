@@ -25,26 +25,9 @@ cat > "${XCASSETS}/Contents.json" <<'EOF'
 }
 EOF
 
-# 3. AppIcon from Moss.png
-APPICON="${XCASSETS}/AppIcon.appiconset"
-mkdir -p "${APPICON}"
-cp "${ROOT_DIR}/crates/moss-app/assets/Moss.png" "${APPICON}/Moss-1024.png"
-cat > "${APPICON}/Contents.json" <<'EOF'
-{
-  "images": [
-    {
-      "filename": "Moss-1024.png",
-      "idiom": "universal",
-      "platform": "ios",
-      "size": "1024x1024"
-    }
-  ],
-  "info": {
-    "author": "xcode",
-    "version": 1
-  }
-}
-EOF
+# 3. Icon Composer Liquid Glass app icon (Light, Dark, and Tinted)
+rm -rf "${XCASSETS}/AppIcon.appiconset" "${IOS_RES}/Moss.icon"
+cp -R "${ROOT_DIR}/crates/moss-app/assets/Moss.icon" "${IOS_RES}/Moss.icon"
 
 # 4. Phosphor Regular SVGs as template vector imagesets
 PHOSPHOR_SRC="${ROOT_DIR}/crates/moss-app/assets/phosphor/regular"

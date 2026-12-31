@@ -14,7 +14,7 @@ ARCHIVE_DIR="${HOME}/Library/Developer/Xcode/Archives/${DATE_DIR}"
 ARCHIVE_PATH="${ARCHIVE_DIR}/MossMobile ${STAMP}.xcarchive"
 mkdir -p "${ARCHIVE_DIR}"
 
-echo "Archiving MossMobile (app.moss.mobile) -> ${ARCHIVE_PATH}..."
+echo "Archiving MossMobile (com.moss.mobile) -> ${ARCHIVE_PATH}..."
 xcodebuild archive \
   -project ios/MossMobile/MossMobile.xcodeproj \
   -scheme MossMobile \

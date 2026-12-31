@@ -18,6 +18,7 @@
 		2EC85225FDA14BEAF4F95592 /* CommentsSheetViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95C07A3BBBAF4692033B341A /* CommentsSheetViewController.swift */; };
 		3298999712FB5DC6A4C78A39 /* DatabaseViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73250C331ED967739663C2A0 /* DatabaseViewController.swift */; };
 		3ED49D0C041F3745974333F3 /* MossModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = EECF586A03115A1576BB45D5 /* MossModels.swift */; };
+		45EE8A6CD06A9C87E39A51A4 /* Moss.icon in Resources */ = {isa = PBXBuildFile; fileRef = 788D2C19E795633E982FF441 /* Moss.icon */; };
 		47D4FE285001CE9BB0DDF883 /* Geist.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 8CC53AF5D7531443F920217A /* Geist.ttf */; };
 		49CA67CB0CD1A83D7B276532 /* PageActionsSheetViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 045A1E49C6565260A93E5B5C /* PageActionsSheetViewController.swift */; };
 		50076D97589138C6B8223B59 /* MossBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 054568DA02B00D60BE013D0C /* MossBridge.swift */; };
@@ -86,6 +87,7 @@
 		73250C331ED967739663C2A0 /* DatabaseViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseViewController.swift; sourceTree = "<group>"; };
 		7404888E8B528CC497EA9862 /* GeistMono.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = GeistMono.ttf; sourceTree = "<group>"; };
 		763013315C3869581CF43F57 /* TrashSheetViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrashSheetViewController.swift; sourceTree = "<group>"; };
+		788D2C19E795633E982FF441 /* Moss.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = Moss.icon; sourceTree = "<group>"; };
 		7C922E2022F45C49BCFF5778 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		82FEAC0B26038886376A4D17 /* BlockCells.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlockCells.swift; sourceTree = "<group>"; };
 		88E90BB89519AB695486B2DE /* DatabaseSettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseSettingsSheet.swift; sourceTree = "<group>"; };
@@ -123,6 +125,7 @@
 			isa = PBXGroup;
 			children = (
 				4D77556F28CFD8DB8DDA15E2 /* Assets.xcassets */,
+				788D2C19E795633E982FF441 /* Moss.icon */,
 				1B6AFF1396EA337F3C5A3E21 /* Fonts */,
 			);
 			path = Resources;
@@ -354,6 +357,7 @@
 				70887C2E705F247E74B15F89 /* GeistMono-Italic.ttf in Resources */,
 				C61237FFB088B8598BADE177 /* GeistMono.ttf in Resources */,
 				68EDE783888AEC9BAF46A0FE /* GeistSerif.ttf in Resources */,
+				45EE8A6CD06A9C87E39A51A4 /* Moss.icon in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -513,7 +517,7 @@
 					"-lc++",
 					"-lz",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.moss.mobile.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.moss.mobile.tests;
 				SDKROOT = iphoneos;
 				SWIFT_INCLUDE_PATHS = "$(PROJECT_DIR)/Vendor/MossMobileFFI/include";
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -596,7 +600,7 @@
 		90E9B484A27C44657F6BF1BD /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = Moss;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
@@ -621,10 +625,10 @@
 					"-lc++",
 					"-lz",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.moss.mobile;
+				PRODUCT_BUNDLE_IDENTIFIER = com.moss.mobile;
 				SDKROOT = iphoneos;
 				SWIFT_INCLUDE_PATHS = "$(PROJECT_DIR)/Vendor/MossMobileFFI/include";
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;
 		};
@@ -638,7 +642,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.moss.mobile.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.moss.mobile.uitests;
 				SDKROOT = iphoneos;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -649,7 +653,7 @@
 		D08866F3061E2E96B13797AB /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = Moss;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
@@ -674,10 +678,10 @@
 					"-lc++",
 					"-lz",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.moss.mobile;
+				PRODUCT_BUNDLE_IDENTIFIER = com.moss.mobile;
 				SDKROOT = iphoneos;
 				SWIFT_INCLUDE_PATHS = "$(PROJECT_DIR)/Vendor/MossMobileFFI/include";
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
 		};
@@ -701,7 +705,7 @@
 					"-lc++",
 					"-lz",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.moss.mobile.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.moss.mobile.tests;
 				SDKROOT = iphoneos;
 				SWIFT_INCLUDE_PATHS = "$(PROJECT_DIR)/Vendor/MossMobileFFI/include";
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -719,7 +723,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.moss.mobile.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.moss.mobile.uitests;
 				SDKROOT = iphoneos;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
 				TARGETED_DEVICE_FAMILY = "1,2";

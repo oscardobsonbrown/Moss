@@ -4,8 +4,9 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TARGET="${1:-aarch64-apple-ios-sim}"
 PROFILE="${2:-release}"
+export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-26.0}"
 
-echo "Building moss-mobile-ffi for ${TARGET} (${PROFILE})..."
+echo "Building moss-mobile-ffi for ${TARGET} (${PROFILE}, iOS ${IPHONEOS_DEPLOYMENT_TARGET})..."
 cd "${ROOT_DIR}"
 
 if [ "${PROFILE}" = "release" ]; then
